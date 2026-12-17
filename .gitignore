@@ -1,0 +1,9 @@
+android/build-cli/
+android/app/build/
+android/.gradle/
+android/local.properties
+android/keystore/*.jks
+*.apk
+*.aab
+.DS_Store
+Thumbs.db
