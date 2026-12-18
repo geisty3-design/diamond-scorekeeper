@@ -1,0 +1,139 @@
+package com.chadgeist.diamondscorekeeper.wearsync
+
+import com.chadgeist.diamondscorekeeper.data.DiamondDatabase
+import com.chadgeist.diamondscorekeeper.data.GameEntity
+import com.chadgeist.diamondscorekeeper.data.PitchRulesJson
+import com.chadgeist.diamondscorekeeper.domain.GameEvent
+import com.chadgeist.diamondscorekeeper.domain.RunnerMove
+import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
+import com.chadgeist.diamondscorekeeper.util.LiveScoreNotifier
+import com.google.android.gms.wearable.MessageEvent
+import com.google.android.gms.wearable.WearableListenerService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+/**
+ * Background WearableListenerService on the Pixel 10 Pro XL that processes scoring commands
+ * tapped on the Pixel Watch 4 even while the phone is locked inside Chad's pocket!
+ */
+class PhoneWearListenerService : WearableListenerService() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onMessageReceived(messageEvent: MessageEvent) {
+        if (messageEvent.path != WearSyncBridge.PATH_CMD) return
+        val raw = runCatching { String(messageEvent.data, Charsets.UTF_8) }.getOrDefault("")
+        if (raw.isBlank()) return
+
+        scope.launch {
+            handleWatchCommand(raw)
+        }
+    }
+
+    private suspend fun handleWatchCommand(rawJson: String) {
+        val obj = runCatching { JSONObject(rawJson) }.getOrNull() ?: return
+        val cmd = obj.optString("cmd", "")
+        val dao = DiamondDatabase.get(applicationContext).dao()
+
+        if (cmd == "REQUEST_SYNC") {
+            WearSyncBridge.pushLatestDatabaseGameToWatch(applicationContext)
+            return
+        }
+
+        val activeId = dao.getSetting("active_game_id")
+        val pitchRules = PitchRulesJson.decode(dao.getSetting("pitch_rules_json"))
+        val allGames = dao.getAllGames().map { it.toModel() }
+        val game = allGames.find { it.id == activeId } ?: allGames.firstOrNull() ?: run {
+            WearSyncBridge.pushGameStateToWatch(applicationContext, null, pitchRules)
+            return
+        }
+
+        if (cmd == "UNDO") {
+            if (game.events.isNotEmpty()) {
+                val popped = game.events.last()
+                val updated = game.copy(
+                    status = "live",
+                    events = game.events.dropLast(1),
+                    redoStack = game.redoStack + popped,
+                    updatedAt = System.currentTimeMillis(),
+                )
+                dao.upsertGame(GameEntity.fromModel(updated))
+                val st = ScoreEngine.deriveGameState(updated)
+                LiveScoreNotifier.update(applicationContext, st)
+                WearSyncBridge.pushGameStateToWatch(applicationContext, st, pitchRules)
+            }
+            return
+        }
+
+        if (cmd == "REDO") {
+            if (game.redoStack.isNotEmpty()) {
+                val restored = game.redoStack.last()
+                val cand = game.copy(
+                    events = game.events + restored,
+                    redoStack = game.redoStack.dropLast(1),
+                    updatedAt = System.currentTimeMillis(),
+                )
+                val st = ScoreEngine.deriveGameState(cand)
+                val updated = if (st.isOver) cand.copy(status = "final") else cand
+                dao.upsertGame(GameEntity.fromModel(updated))
+                LiveScoreNotifier.update(applicationContext, st)
+                WearSyncBridge.pushGameStateToWatch(applicationContext, st, pitchRules)
+            }
+            return
+        }
+
+        val prevDerived = ScoreEngine.deriveGameState(game)
+        val newEvent: GameEvent = when (cmd) {
+            "PITCH" -> GameEvent(type = "PITCH", call = obj.optString("call", "BALL"))
+            "QUICK_PLAY" -> {
+                val code = obj.optString("code", "1B")
+                ScoreEngine.buildAutoPlayEvent(code, prevDerived, fromQuickMode = false)
+            }
+            "STEAL_LEAD" -> {
+                val leadBase = listOf(3, 2, 1).firstOrNull { prevDerived.bases[it] != null } ?: return
+                val nextBase = (leadBase + 1).coerceAtMost(4)
+                GameEvent(
+                    type = "RUNNER_EVENT",
+                    action = "SB",
+                    runnerMoves = listOf(RunnerMove(leadBase, nextBase, scored = nextBase == 4)),
+                )
+            }
+            "BOOTH" -> GameEvent(
+                type = "BOOTH_ADJUST",
+                target = obj.optString("target", "AWAY_RUN"),
+                delta = obj.optInt("delta", 1),
+            )
+            "END_HALF" -> GameEvent(type = "END_HALF")
+            else -> return
+        }
+
+        val mutEvents = (game.events + newEvent).toMutableList()
+        var candidate = game.copy(
+            events = mutEvents,
+            redoStack = emptyList(),
+            updatedAt = System.currentTimeMillis(),
+        )
+        var derived = ScoreEngine.deriveGameState(candidate)
+
+        // Apply Little League Reg VI(c) Auto Pitch-Threshold Lock even when scored from the watch!
+        val autoLock = (dao.getSetting("autopilot_pitch_lock") ?: "true") != "false"
+        if (autoLock && newEvent.type in setOf("PITCH", "PLAY")) {
+            ScoreEngine.detectAutoPitchThresholdLock(prevDerived, derived, pitchRules)?.let { (pid, tierMax) ->
+                mutEvents.add(GameEvent(type = "FINISH_BATTER_LOCK", pitcherId = pid, lockedCount = tierMax))
+                candidate = candidate.copy(events = mutEvents.toList())
+                derived = ScoreEngine.deriveGameState(candidate)
+            }
+        }
+
+        val finalGame = if (derived.isOver && candidate.status != "final") {
+            candidate.copy(status = "final")
+        } else candidate
+
+        dao.upsertGame(GameEntity.fromModel(finalGame))
+        LiveScoreNotifier.update(applicationContext, derived)
+        WearSyncBridge.pushGameStateToWatch(applicationContext, derived, pitchRules)
+    }
+}

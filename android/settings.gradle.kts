@@ -26,4 +26,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "DiamondScorekeeper"
-include(":app")
+include(":app", ":wear")

@@ -1,0 +1,675 @@
+package com.chadgeist.diamondscorekeeper.wear
+
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.material.MaterialTheme
+import androidx.wear.compose.material.Scaffold
+import androidx.wear.compose.material.Text
+import androidx.wear.compose.material.TimeText
+import androidx.wear.compose.material.Vignette
+import androidx.wear.compose.material.VignettePosition
+import kotlinx.coroutines.delay
+
+private val TurfBg = Color(0xFF071610)
+private val TurfSurface = Color(0xFF112A1F)
+private val TurfCard = Color(0xFF17382A)
+private val GoldAccent = Color(0xFFF3BE58)
+private val BallGreen = Color(0xFF22C55E)
+private val StrikeGold = Color(0xFFF59E0B)
+private val OutRed = Color(0xFFEF4444)
+private val MutedMint = Color(0xFFA7C7B8)
+
+class WearMainActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WearStateStore.init(applicationContext)
+
+        setContent {
+            val st by WearStateStore.state.collectAsStateWithLifecycle()
+            MaterialTheme {
+                DiamondWearApp(
+                    st = st,
+                    onKeepAwake = { awake ->
+                        if (awake) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        WearStateStore.requestSyncFromPhone(applicationContext)
+    }
+}
+
+@Composable
+private fun DiamondWearApp(
+    st: WearLiveState,
+    onKeepAwake: (Boolean) -> Unit,
+) {
+    val pagerState = rememberPagerState(pageCount = { 4 })
+
+    Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(TurfBg),
+        timeText = { TimeText() },
+        vignette = { Vignette(vignettePosition = VignettePosition.TopAndBottom) },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(TurfBg),
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize(),
+            ) { page ->
+                when (page) {
+                    0 -> WristLivePitchPage(st = st)
+                    1 -> WristQuickOutcomesPage(st = st)
+                    2 -> WristPitchClockPage(st = st, onKeepAwake = onKeepAwake)
+                    else -> WristModeSettingsPage(st = st)
+                }
+            }
+
+            // Round Bottom 4-Dot Page Indicator inside Pixel Watch 4 bezel
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (i in 0 until 4) {
+                    val active = pagerState.currentPage == i
+                    Box(
+                        modifier = Modifier
+                            .size(if (active) 7.dp else 5.dp)
+                            .clip(CircleShape)
+                            .background(if (active) GoldAccent else Color.White.copy(alpha = 0.28f)),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Page 1: Live Scoreboard + Mini Base-Runner Diamond + Tactile Ball / Strike / Swing / Foul / Undo Wrist Pad
+ */
+@Composable
+private fun WristLivePitchPage(st: WearLiveState) {
+    val context = LocalContext.current
+    val listState = rememberScalingLazyListState()
+
+    ScalingLazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 26.dp, bottom = 28.dp, start = 12.dp, end = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        // 1. Scoreboard + Inning Pill
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CircleShape)
+                    .background(TurfCard)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${st.awayShort} ${st.awayRuns}",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                    text = if (st.isOver) "FINAL"
+                    else "${if (st.half == "top") "▲" else "▼"}${st.inning}${if (st.isClutch) "🔥" else ""}",
+                    color = GoldAccent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                    text = "${st.homeRuns} ${st.homeShort}",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            }
+        }
+
+        // 2. Mini Base-Runner Diamond + Glowing B-S-O Dots + Pitch Count
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MiniBaseDiamond(b1 = st.base1, b2 = st.base2, b3 = st.base3)
+
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    WristLedRow("B", st.balls, 3, BallGreen)
+                    WristLedRow("S", st.strikes, 2, StrikeGold)
+                    WristLedRow("O", st.outs, 2, OutRed)
+                }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    val pCol = when (st.pitchLevel) {
+                        "danger" -> OutRed
+                        "warn" -> StrikeGold
+                        else -> GoldAccent
+                    }
+                    Text(
+                        text = "${st.pitches}P",
+                        color = pCol,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Text(
+                        text = st.pitchAlert.ifBlank { "Live" }.take(9),
+                        color = MutedMint,
+                        fontSize = 9.sp,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        // 3. Primary 2x2 Wrist Pitch Buttons
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                WristActionButton(
+                    label = "BALL",
+                    bg = BallGreen,
+                    fg = TurfBg,
+                    modifier = Modifier.weight(1f),
+                    onClick = { WearStateStore.dispatchAction(context, "PITCH", "call", "BALL") },
+                )
+                WristActionButton(
+                    label = "STRIKE",
+                    bg = StrikeGold,
+                    fg = TurfBg,
+                    modifier = Modifier.weight(1f),
+                    onClick = { WearStateStore.dispatchAction(context, "PITCH", "call", "CALLED_STRIKE") },
+                )
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                WristActionButton(
+                    label = "SWING",
+                    bg = OutRed,
+                    fg = Color.White,
+                    modifier = Modifier.weight(1f),
+                    onClick = { WearStateStore.dispatchAction(context, "PITCH", "call", "SWINGING_STRIKE") },
+                )
+                WristActionButton(
+                    label = "FOUL",
+                    bg = TurfCard,
+                    fg = Color.White,
+                    modifier = Modifier.weight(1f),
+                    onClick = { WearStateStore.dispatchAction(context, "PITCH", "call", "FOUL") },
+                )
+            }
+        }
+
+        // 4. Undo & Sync Row + Matchup Line
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                WristSmallPill(
+                    label = "↶ Undo",
+                    modifier = Modifier.weight(1f),
+                    onClick = { WearStateStore.dispatchAction(context, "UNDO") },
+                )
+                WristSmallPill(
+                    label = if (st.standaloneMode) "⌚ Local" else "⟳ Sync",
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        WearStateStore.buzzTick(context)
+                        WearStateStore.requestSyncFromPhone(context)
+                    },
+                )
+            }
+        }
+
+        item {
+            Text(
+                text = if (st.batterText != "—") "AB: ${st.batterText}" else st.lastPlay,
+                color = MutedMint,
+                fontSize = 10.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Page 2: Swipe Right -> 1-Tap Ball-In-Play Outcomes, Steal, Runs & End Half
+ */
+@Composable
+private fun WristQuickOutcomesPage(st: WearLiveState) {
+    val context = LocalContext.current
+    val listState = rememberScalingLazyListState()
+
+    ScalingLazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 26.dp, bottom = 28.dp, start = 12.dp, end = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        item {
+            Text(
+                text = "QUICK OUTCOMES",
+                color = GoldAccent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+            )
+        }
+
+        // Base Hits
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                listOf("1B", "2B", "3B", "HR").forEach { code ->
+                    WristSmallPill(
+                        label = code,
+                        bg = BallGreen.copy(alpha = 0.25f),
+                        fg = Color.White,
+                        modifier = Modifier.weight(1f),
+                        onClick = { WearStateStore.dispatchAction(context, "QUICK_PLAY", "code", code) },
+                    )
+                }
+            }
+        }
+
+        // Outs
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                listOf("GO", "FO", "LO", "K").forEach { code ->
+                    WristSmallPill(
+                        label = code,
+                        bg = OutRed.copy(alpha = 0.25f),
+                        fg = Color.White,
+                        modifier = Modifier.weight(1f),
+                        onClick = { WearStateStore.dispatchAction(context, "QUICK_PLAY", "code", code) },
+                    )
+                }
+            }
+        }
+
+        // Walks & Steal
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                WristSmallPill(
+                    label = "BB",
+                    modifier = Modifier.weight(1f),
+                    onClick = { WearStateStore.dispatchAction(context, "QUICK_PLAY", "code", "BB") },
+                )
+                WristSmallPill(
+                    label = "HBP",
+                    modifier = Modifier.weight(1f),
+                    onClick = { WearStateStore.dispatchAction(context, "QUICK_PLAY", "code", "HBP") },
+                )
+                WristSmallPill(
+                    label = "Steal",
+                    bg = GoldAccent.copy(alpha = 0.28f),
+                    modifier = Modifier.weight(1.2f),
+                    onClick = { WearStateStore.dispatchAction(context, "STEAL_LEAD") },
+                )
+            }
+        }
+
+        // Quick Scoreboard Run Adjust & End Half
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                WristSmallPill(
+                    label = "+1 ${st.awayShort}",
+                    modifier = Modifier.weight(1f),
+                    onClick = { WearStateStore.dispatchAction(context, "BOOTH", "target", "AWAY_RUN", 1) },
+                )
+                WristSmallPill(
+                    label = "+1 ${st.homeShort}",
+                    modifier = Modifier.weight(1f),
+                    onClick = { WearStateStore.dispatchAction(context, "BOOTH", "target", "HOME_RUN", 1) },
+                )
+            }
+        }
+
+        item {
+            WristSmallPill(
+                label = "Next Half-Inning →",
+                bg = TurfCard,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { WearStateStore.dispatchAction(context, "END_HALF") },
+            )
+        }
+    }
+}
+
+/**
+ * Page 3: Wrist 15s / 18s Pitch Clock (with 5s & 0s Haptic Buzz!) + Pitch Smart Monitor
+ */
+@Composable
+private fun WristPitchClockPage(
+    st: WearLiveState,
+    onKeepAwake: (Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    val targetSec = if (st.base1 || st.base2 || st.base3) 18 else st.pitchClockSec.coerceAtLeast(15)
+    var remaining by remember(targetSec, st.pitches) { mutableIntStateOf(targetSec) }
+    var running by remember { mutableStateOf(false) }
+
+    DisposableEffect(running) {
+        onKeepAwake(running)
+        onDispose { onKeepAwake(false) }
+    }
+
+    LaunchedEffect(running, remaining) {
+        if (running && remaining > 0) {
+            delay(1000L)
+            remaining -= 1
+            if (remaining == 5) {
+                WearStateStore.buzzTick(context)
+            } else if (remaining == 0) {
+                WearStateStore.buzzWrist(context, strong = true)
+                running = false
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 18.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = "WRIST PITCH CLOCK",
+            color = GoldAccent,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "${remaining}s",
+            color = if (remaining <= 5) OutRed else Color.White,
+            fontSize = 36.sp,
+            fontWeight = FontWeight.ExtraBold,
+        )
+        Text(
+            text = "Pitches: ${st.pitches}/${st.maxPitches} • ${st.pitchAlert.ifBlank { "OK" }}",
+            color = MutedMint,
+            fontSize = 10.sp,
+            maxLines = 1,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            WristActionButton(
+                label = if (running) "PAUSE" else "START",
+                bg = if (running) StrikeGold else BallGreen,
+                fg = TurfBg,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    WearStateStore.buzzTick(context)
+                    if (remaining == 0) remaining = targetSec
+                    running = !running
+                },
+            )
+            WristActionButton(
+                label = "RESET",
+                bg = TurfCard,
+                fg = Color.White,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    WearStateStore.buzzTick(context)
+                    running = false
+                    remaining = targetSec
+                },
+            )
+        }
+    }
+}
+
+/**
+ * Page 4: Paired Pixel 10 Pro XL Bluetooth Mode vs Standalone Coach / Umpire Mode
+ */
+@Composable
+private fun WristModeSettingsPage(st: WearLiveState) {
+    val context = LocalContext.current
+    val listState = rememberScalingLazyListState()
+
+    ScalingLazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 26.dp, bottom = 28.dp, start = 14.dp, end = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        item {
+            Text(
+                text = "WATCH MODE",
+                color = GoldAccent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+            )
+        }
+        item {
+            WristActionButton(
+                label = if (!st.standaloneMode) "✓ Paired w/ Pixel 10" else "Switch to Phone Sync",
+                bg = if (!st.standaloneMode) BallGreen else TurfCard,
+                fg = if (!st.standaloneMode) TurfBg else Color.White,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { WearStateStore.setStandaloneMode(context, false) },
+            )
+        }
+        item {
+            WristActionButton(
+                label = if (st.standaloneMode) "✓ Standalone Wrist" else "Use Standalone Mode",
+                bg = if (st.standaloneMode) GoldAccent else TurfCard,
+                fg = if (st.standaloneMode) TurfBg else Color.White,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { WearStateStore.setStandaloneMode(context, true) },
+            )
+        }
+        if (st.standaloneMode) {
+            item {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(50, 75, 85, 95).forEach { lim ->
+                        WristSmallPill(
+                            label = "${lim}P",
+                            bg = if (st.maxPitches == lim) GoldAccent else TurfSurface,
+                            fg = if (st.maxPitches == lim) TurfBg else Color.White,
+                            modifier = Modifier.weight(1f),
+                            onClick = { WearStateStore.setStandaloneMaxPitches(context, lim) },
+                        )
+                    }
+                }
+            }
+            item {
+                WristSmallPill(
+                    label = "Reset Standalone Game",
+                    bg = OutRed.copy(alpha = 0.3f),
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { WearStateStore.resetStandaloneGame(context) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniBaseDiamond(b1: Boolean, b2: Boolean, b3: Boolean) {
+    Canvas(modifier = Modifier.size(38.dp)) {
+        val w = size.width
+        val h = size.height
+        val home = Offset(w * 0.5f, h * 0.85f)
+        val first = Offset(w * 0.82f, h * 0.5f)
+        val second = Offset(w * 0.5f, h * 0.16f)
+        val third = Offset(w * 0.18f, h * 0.5f)
+
+        val path = Path().apply {
+            moveTo(home.x, home.y)
+            lineTo(first.x, first.y)
+            lineTo(second.x, second.y)
+            lineTo(third.x, third.y)
+            close()
+        }
+        drawPath(path, color = Color.White.copy(alpha = 0.35f), style = Stroke(width = 2f))
+
+        listOf(first to b1, second to b2, third to b3).forEach { (pt, occ) ->
+            rotate(45f, pivot = pt) {
+                drawRect(
+                    color = if (occ) GoldAccent else Color.White.copy(alpha = 0.35f),
+                    topLeft = Offset(pt.x - 4.5f, pt.y - 4.5f),
+                    size = Size(9f, 9f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WristLedRow(label: String, active: Int, total: Int, col: Color) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(text = label, color = MutedMint, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        for (i in 1..total) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(if (i <= active) col else Color.White.copy(alpha = 0.18f)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WristActionButton(
+    label: String,
+    bg: Color,
+    fg: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .height(36.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun WristSmallPill(
+    label: String,
+    modifier: Modifier = Modifier,
+    bg: Color = TurfSurface,
+    fg: Color = Color.White,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .height(28.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+    }
+}

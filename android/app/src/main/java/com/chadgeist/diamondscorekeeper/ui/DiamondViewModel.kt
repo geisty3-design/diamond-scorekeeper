@@ -32,6 +32,7 @@ import com.chadgeist.diamondscorekeeper.util.AutopilotSyncScheduler
 import com.chadgeist.diamondscorekeeper.util.BallparkAudioController
 import com.chadgeist.diamondscorekeeper.util.LiveScoreNotifier
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
+import com.chadgeist.diamondscorekeeper.wearsync.WearSyncBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -115,6 +116,7 @@ data class DiamondUiState(
     val isAutoLaunchingProGame: Boolean = false,
     val isSyncingLiveMlbFeed: Boolean = false,
     val paAnnouncerEnabled: Boolean = false,
+    val connectedWatches: List<String> = emptyList(),
     val postGameReport: PostGameAutopilotReport? = null,
     val updateState: UpdateUiState = UpdateUiState(),
     val toastMessage: String? = null,
@@ -258,6 +260,25 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(activeGameId = gameId, currentTab = goToTab) }
         viewModelScope.launch(Dispatchers.IO) {
             dao.setSetting(SettingEntity("active_game_id", gameId))
+            WearSyncBridge.pushLatestDatabaseGameToWatch(getApplication())
+        }
+    }
+
+    fun refreshWatchConnectionAndSync(silent: Boolean = true) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val names = withContext(Dispatchers.IO) {
+                WearSyncBridge.pushLatestDatabaseGameToWatch(app)
+                WearSyncBridge.queryConnectedWatchNames(app)
+            }
+            _state.update { it.copy(connectedWatches = names) }
+            if (!silent) {
+                if (names.isNotEmpty()) {
+                    showToast("Synced live score to ${names.joinToString(", ")}!")
+                } else {
+                    showToast("Broadcasted state — ensure Pixel Watch 4 Bluetooth is paired & Diamond Watch APK installed.")
+                }
+            }
         }
     }
 
@@ -1222,6 +1243,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         if (!_state.value.autoCheckUpdates) return
+        refreshWatchConnectionAndSync(silent = true)
         val now = System.currentTimeMillis()
         if (now - lastSilentUpdateCheckMs >= 10 * 60 * 1000L) {
             lastSilentUpdateCheckMs = now

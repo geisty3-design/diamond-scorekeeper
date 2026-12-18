@@ -68,9 +68,12 @@ object AppUpdater {
             for (i in 0 until assets.length()) {
                 val asset = assets.optJSONObject(i) ?: continue
                 val name = asset.optString("name", "")
-                if (name.endsWith(".apk", ignoreCase = true)) {
+                val isPhoneApk = name.endsWith(".apk", ignoreCase = true) &&
+                    !name.contains("watch", ignoreCase = true) &&
+                    !name.contains("wear", ignoreCase = true)
+                if (isPhoneApk) {
                     apkUrl = asset.optString("browser_download_url", "")
-                    break
+                    if (name.contains("pixel10", ignoreCase = true)) break
                 }
             }
         }

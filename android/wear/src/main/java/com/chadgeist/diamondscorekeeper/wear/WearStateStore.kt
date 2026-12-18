@@ -1,0 +1,448 @@
+package com.chadgeist.diamondscorekeeper.wear
+
+import android.content.Context
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import androidx.wear.tiles.TileService
+import com.google.android.gms.wearable.DataMapItem
+import com.google.android.gms.wearable.Wearable
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import org.json.JSONObject
+
+data class WearLiveState(
+    val standaloneMode: Boolean = false,
+    val phoneConnected: Boolean = false,
+    val hasActiveGame: Boolean = false,
+    val isOver: Boolean = false,
+    val endReason: String = "",
+    val awayShort: String = "VIS",
+    val awayRuns: Int = 0,
+    val awayHits: Int = 0,
+    val homeShort: String = "HOME",
+    val homeRuns: Int = 0,
+    val homeHits: Int = 0,
+    val inning: Int = 1,
+    val half: String = "top",
+    val outs: Int = 0,
+    val balls: Int = 0,
+    val strikes: Int = 0,
+    val base1: Boolean = false,
+    val base2: Boolean = false,
+    val base3: Boolean = false,
+    val batterText: String = "—",
+    val pitcherText: String = "—",
+    val pitches: Int = 0,
+    val strikesThrown: Int = 0,
+    val maxPitches: Int = 85,
+    val pitchLevel: String = "ok", // "ok" | "warn" | "danger"
+    val pitchAlert: String = "0d rest",
+    val pitchClockSec: Int = 15,
+    val isClutch: Boolean = false,
+    val lastPlay: String = "Tap Sync or use Standalone Mode",
+)
+
+object WearStateStore {
+
+    const val PATH_STATE = "/diamond/state"
+    const val PATH_CMD = "/diamond/cmd"
+    private const val PREFS = "diamond_wear_prefs"
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _state = MutableStateFlow(WearLiveState())
+    val state: StateFlow<WearLiveState> = _state.asStateFlow()
+
+    private var initialized = false
+    private var lastAlertLevel = "ok"
+
+    fun init(context: Context) {
+        if (initialized) return
+        initialized = true
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val standalone = prefs.getBoolean("standalone_mode", false)
+        val cachedJson = prefs.getString("last_phone_json", null)
+        if (!cachedJson.isNullOrBlank() && !standalone) {
+            applyParsedJson(cachedJson, standaloneOverride = false)
+        } else if (standalone) {
+            loadStandaloneFromPrefs(context)
+        }
+        requestSyncFromPhone(context)
+    }
+
+    fun onPhoneStateJson(context: Context, rawJson: String) {
+        val appCtx = context.applicationContext
+        appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString("last_phone_json", rawJson)
+            .apply()
+
+        val prevLevel = lastAlertLevel
+        if (!_state.value.standaloneMode) {
+            applyParsedJson(rawJson, standaloneOverride = false)
+        }
+        val nextLevel = _state.value.pitchLevel
+        if (nextLevel != prevLevel && (nextLevel == "warn" || nextLevel == "danger")) {
+            buzzWrist(appCtx, strong = nextLevel == "danger")
+        }
+        lastAlertLevel = nextLevel
+
+        runCatching {
+            TileService.getUpdater(appCtx).requestUpdate(DiamondWearTileService::class.java)
+        }
+    }
+
+    private fun applyParsedJson(rawJson: String, standaloneOverride: Boolean) {
+        val o = runCatching { JSONObject(rawJson) }.getOrNull() ?: return
+        val hasGame = o.optBoolean("hasActiveGame", false)
+        if (!hasGame) {
+            _state.update {
+                it.copy(
+                    standaloneMode = standaloneOverride,
+                    phoneConnected = true,
+                    hasActiveGame = false,
+                    lastPlay = "No active game on Pixel 10 Pro XL",
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                standaloneMode = standaloneOverride,
+                phoneConnected = true,
+                hasActiveGame = true,
+                isOver = o.optBoolean("isOver", false),
+                endReason = o.optString("endReason", ""),
+                awayShort = o.optString("awayShort", "VIS"),
+                awayRuns = o.optInt("awayRuns", 0),
+                awayHits = o.optInt("awayHits", 0),
+                homeShort = o.optString("homeShort", "HOME"),
+                homeRuns = o.optInt("homeRuns", 0),
+                homeHits = o.optInt("homeHits", 0),
+                inning = o.optInt("inning", 1),
+                half = o.optString("half", "top"),
+                outs = o.optInt("outs", 0),
+                balls = o.optInt("balls", 0),
+                strikes = o.optInt("strikes", 0),
+                base1 = o.optBoolean("base1", false),
+                base2 = o.optBoolean("base2", false),
+                base3 = o.optBoolean("base3", false),
+                batterText = o.optString("batterText", "—"),
+                pitcherText = o.optString("pitcherText", "—"),
+                pitches = o.optInt("pitches", 0),
+                strikesThrown = o.optInt("strikesThrown", 0),
+                maxPitches = o.optInt("maxPitches", 85).let { m -> if (m <= 0) 85 else m },
+                pitchLevel = o.optString("pitchLevel", "ok"),
+                pitchAlert = o.optString("pitchAlert", ""),
+                pitchClockSec = o.optInt("pitchClockSec", 15),
+                isClutch = o.optBoolean("isClutch", false),
+                lastPlay = o.optString("lastPlay", ""),
+            )
+        }
+    }
+
+    fun requestSyncFromPhone(context: Context) {
+        val appCtx = context.applicationContext
+        scope.launch {
+            runCatching {
+                // 1. Read cached DataItem from Wear OS DataClient immediately
+                val dataItems = Wearable.getDataClient(appCtx).getDataItems().await()
+                try {
+                    for (item in dataItems) {
+                        if (item.uri.path == PATH_STATE) {
+                            val json = DataMapItem.fromDataItem(item).dataMap.getString("json")
+                            if (!json.isNullOrBlank()) {
+                                onPhoneStateJson(appCtx, json)
+                            }
+                        }
+                    }
+                } finally {
+                    dataItems.release()
+                }
+
+                // 2. Ping connected Pixel 10 Pro XL node for fresh snapshot
+                val nodes = Wearable.getNodeClient(appCtx).connectedNodes.await()
+                _state.update { it.copy(phoneConnected = nodes.isNotEmpty()) }
+                val reqBytes = JSONObject().put("cmd", "REQUEST_SYNC").toString().toByteArray(Charsets.UTF_8)
+                nodes.forEach { node ->
+                    runCatching { Wearable.getMessageClient(appCtx).sendMessage(node.id, PATH_CMD, reqBytes).await() }
+                }
+            }
+        }
+    }
+
+    fun dispatchAction(context: Context, cmd: String, argKey: String = "", argVal: String = "", delta: Int = 1) {
+        val appCtx = context.applicationContext
+        buzzTick(appCtx)
+        if (_state.value.standaloneMode) {
+            applyStandaloneAction(appCtx, cmd, argVal, delta)
+            return
+        }
+
+        scope.launch {
+            val nodes = runCatching { Wearable.getNodeClient(appCtx).connectedNodes.await() }.getOrDefault(emptyList())
+            if (nodes.isEmpty()) {
+                // Automatic graceful fallback to Standalone Wrist Mode if phone is out of Bluetooth range!
+                setStandaloneMode(appCtx, true)
+                applyStandaloneAction(appCtx, cmd, argVal, delta)
+                return@launch
+            }
+            val payload = JSONObject().apply {
+                put("cmd", cmd)
+                if (argKey.isNotBlank()) put(argKey, argVal)
+                put("delta", delta)
+            }.toString().toByteArray(Charsets.UTF_8)
+
+            nodes.forEach { node ->
+                runCatching { Wearable.getMessageClient(appCtx).sendMessage(node.id, PATH_CMD, payload).await() }
+            }
+        }
+    }
+
+    // ---- Standalone Offline Umpire / Coach Wrist Clicker ----
+
+    fun setStandaloneMode(context: Context, enabled: Boolean) {
+        val appCtx = context.applicationContext
+        appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("standalone_mode", enabled)
+            .apply()
+        if (enabled) {
+            loadStandaloneFromPrefs(appCtx)
+        } else {
+            _state.update { it.copy(standaloneMode = false) }
+            requestSyncFromPhone(appCtx)
+        }
+    }
+
+    fun setStandaloneMaxPitches(context: Context, maxP: Int) {
+        _state.update { cur ->
+            val next = cur.copy(maxPitches = maxP)
+            recalcStandalonePitchAlert(context, next)
+        }
+    }
+
+    fun resetStandaloneGame(context: Context) {
+        val reset = WearLiveState(
+            standaloneMode = true,
+            hasActiveGame = true,
+            awayShort = "VIS",
+            homeShort = "HOME",
+            maxPitches = _state.value.maxPitches.coerceAtLeast(50),
+            lastPlay = "Standalone Wrist Indicator Ready",
+        )
+        _state.value = reset
+        saveStandaloneToPrefs(context, reset)
+        buzzTick(context)
+    }
+
+    private fun applyStandaloneAction(context: Context, cmd: String, argVal: String, delta: Int) {
+        val cur = _state.value
+        var b = cur.balls
+        var s = cur.strikes
+        var o = cur.outs
+        var inn = cur.inning
+        var half = cur.half
+        var ar = cur.awayRuns
+        var hr = cur.homeRuns
+        var p = cur.pitches
+        var stThrown = cur.strikesThrown
+        var note = cur.lastPlay
+
+        fun nextHalf() {
+            b = 0; s = 0; o = 0
+            if (half == "top") {
+                half = "bottom"
+            } else {
+                half = "top"
+                inn += 1
+            }
+        }
+
+        when (cmd) {
+            "PITCH" -> {
+                p += 1
+                when (argVal) {
+                    "BALL" -> {
+                        b += 1
+                        note = "Ball $b"
+                        if (b >= 4) { b = 0; s = 0; note = "Walk (4 Balls)" }
+                    }
+                    "FOUL" -> {
+                        stThrown += 1
+                        if (s < 2) s += 1
+                        note = "Foul ($b-$s)"
+                    }
+                    else -> {
+                        stThrown += 1
+                        s += 1
+                        note = "Strike $s"
+                        if (s >= 3) {
+                            b = 0; s = 0; o += 1; note = "Strikeout ($o Out)"
+                            if (o >= 3) nextHalf()
+                        }
+                    }
+                }
+            }
+            "QUICK_PLAY" -> {
+                p += 1
+                b = 0; s = 0
+                if (argVal in setOf("GO", "FO", "LO", "K")) {
+                    o += 1
+                    note = "$argVal ($o Out)"
+                    if (o >= 3) nextHalf()
+                } else {
+                    if (argVal == "HR") {
+                        if (half == "top") ar += 1 else hr += 1
+                    }
+                    note = "Recorded $argVal"
+                }
+            }
+            "BOOTH" -> {
+                when (argVal) {
+                    "AWAY_RUN" -> ar = (ar + delta).coerceAtLeast(0)
+                    "HOME_RUN" -> hr = (hr + delta).coerceAtLeast(0)
+                    "OUT" -> {
+                        o = (o + delta).coerceAtLeast(0)
+                        if (o >= 3) nextHalf()
+                    }
+                }
+            }
+            "END_HALF" -> nextHalf()
+            "UNDO" -> {
+                p = (p - 1).coerceAtLeast(0)
+                b = 0; s = 0
+                note = "Reset count"
+            }
+        }
+
+        val candidate = cur.copy(
+            standaloneMode = true,
+            hasActiveGame = true,
+            balls = b,
+            strikes = s,
+            outs = o,
+            inning = inn,
+            half = half,
+            awayRuns = ar,
+            homeRuns = hr,
+            pitches = p,
+            strikesThrown = stThrown,
+            lastPlay = note,
+        )
+        val updated = recalcStandalonePitchAlert(context, candidate)
+        _state.value = updated
+        saveStandaloneToPrefs(context, updated)
+        runCatching {
+            TileService.getUpdater(context.applicationContext).requestUpdate(DiamondWearTileService::class.java)
+        }
+    }
+
+    private fun recalcStandalonePitchAlert(context: Context, st: WearLiveState): WearLiveState {
+        val rem = st.maxPitches - st.pitches
+        val restDays = when {
+            st.pitches <= 20 -> 0
+            st.pitches <= 35 -> 1
+            st.pitches <= 50 -> 2
+            st.pitches <= 65 -> 3
+            else -> 4
+        }
+        val level = when {
+            rem <= 0 -> "danger"
+            rem <= 5 -> "warn"
+            else -> "ok"
+        }
+        val alert = when {
+            rem <= 0 -> "MAX (${st.maxPitches})!"
+            rem <= 5 -> "$rem P to Max (${st.maxPitches})"
+            else -> "${restDays}d rest"
+        }
+        if (level != st.pitchLevel && (level == "warn" || level == "danger")) {
+            buzzWrist(context, strong = level == "danger")
+        }
+        return st.copy(pitchLevel = level, pitchAlert = alert)
+    }
+
+    private fun saveStandaloneToPrefs(context: Context, st: WearLiveState) {
+        val o = JSONObject().apply {
+            put("awayRuns", st.awayRuns)
+            put("homeRuns", st.homeRuns)
+            put("inning", st.inning)
+            put("half", st.half)
+            put("outs", st.outs)
+            put("balls", st.balls)
+            put("strikes", st.strikes)
+            put("pitches", st.pitches)
+            put("strikesThrown", st.strikesThrown)
+            put("maxPitches", st.maxPitches)
+        }
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString("standalone_json", o.toString())
+            .apply()
+    }
+
+    private fun loadStandaloneFromPrefs(context: Context) {
+        val raw = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("standalone_json", null)
+        if (raw.isNullOrBlank()) {
+            _state.update { it.copy(standaloneMode = true, hasActiveGame = true) }
+            return
+        }
+        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        val loaded = WearLiveState(
+            standaloneMode = true,
+            hasActiveGame = true,
+            awayRuns = o.optInt("awayRuns", 0),
+            homeRuns = o.optInt("homeRuns", 0),
+            inning = o.optInt("inning", 1),
+            half = o.optString("half", "top"),
+            outs = o.optInt("outs", 0),
+            balls = o.optInt("balls", 0),
+            strikes = o.optInt("strikes", 0),
+            pitches = o.optInt("pitches", 0),
+            strikesThrown = o.optInt("strikesThrown", 0),
+            maxPitches = o.optInt("maxPitches", 85),
+            lastPlay = "Standalone Wrist Mode",
+        )
+        _state.value = recalcStandalonePitchAlert(context, loaded)
+    }
+
+    fun readSnapshotForTile(context: Context): WearLiveState {
+        init(context)
+        return _state.value
+    }
+
+    fun buzzTick(context: Context) {
+        runCatching {
+            val vib = getVibrator(context) ?: return
+            vib.vibrate(VibrationEffect.createOneShot(22L, VibrationEffect.DEFAULT_AMPLITUDE))
+        }
+    }
+
+    fun buzzWrist(context: Context, strong: Boolean) {
+        runCatching {
+            val vib = getVibrator(context) ?: return
+            val timings = if (strong) longArrayOf(0, 180, 90, 220) else longArrayOf(0, 110, 70, 110)
+            vib.vibrate(VibrationEffect.createWaveform(timings, -1))
+        }
+    }
+
+    private fun getVibrator(context: Context): Vibrator? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            vm?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+    }
+}

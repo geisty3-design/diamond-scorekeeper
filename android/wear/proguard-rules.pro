@@ -1,0 +1,2 @@
+-keep class com.chadgeist.diamondscorekeeper.wear.** { *; }
+-dontwarn com.google.common.**

@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Scoreboard
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SportsBaseball
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -828,6 +829,21 @@ fun DiamondApp(
                         ) {
                             Text("Download & Install ${latestRelease.tagName}", fontWeight = FontWeight.Bold)
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = { vm.refreshWatchConnectionAndSync(silent = false) },
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.Watch, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        val watchTxt = if (state.connectedWatches.isNotEmpty()) {
+                            "Sync to ${state.connectedWatches.first()} (Connected ✓)"
+                        } else {
+                            "Sync Live Score to Pixel Watch 4"
+                        }
+                        Text(watchTxt)
                     }
 
                     OutlinedButton(

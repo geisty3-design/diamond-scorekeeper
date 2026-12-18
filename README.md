@@ -14,8 +14,13 @@ Baseball, Fastpitch Softball, MiLB, and MLB scorekeeper built for Chad's **Pixel
 - **GitHub Releases OTA Auto-Updater & Geist Command Center Link:** Built-in `AppUpdater` checks `geisty3-design/diamond-scorekeeper/releases/latest` for one-tap APK updates and cross-launches `com.geist.commandcenter`.
 
 ### Install on Pixel 10 Pro XL
-- **Direct Download / OTA:** Grab `DiamondScorekeeper-pixel10.apk` from [GitHub Releases](https://github.com/geisty3-design/diamond-scorekeeper/releases/latest).
+- **Direct Download / OTA:** Grab `DiamondScorekeeper-pixel10.apk` from [GitHub Releases](https://github.com/geisty3-design/diamond-scorekeeper/releases/latest) (or tap the **OTA Auto-Update** icon inside the app).
 - **USB ADB:** Double-click **`Install to Pixel (USB ADB).bat`**.
+
+### Install on Pixel Watch 4 (Wear OS Companion & Standalone App — `wear/`)
+- **From PC (1-Click Wi-Fi ADB):** Enable **Wireless debugging** under *Settings → Developer options* on your Pixel Watch 4 and double-click **`Install to Pixel Watch 4 (Wi-Fi ADB).bat`**.
+- **From Your Pixel 10 Pro XL (No PC Needed):** Download `DiamondScorekeeper-pixelwatch4.apk` from [GitHub Releases](https://github.com/geisty3-design/diamond-scorekeeper/releases/latest) onto your Pixel 10 Pro XL and beam it to your watch with the free **Wear Installer 2** app.
+- **Features on Your Wrist:** Two-way Bluetooth sync with your Pixel 10 Pro XL (even while your phone is locked in your pocket!), Ball/Strike/Swing/Foul wrist pad, Quick At-Bat & Steal page, haptic 15s/18s Wrist Pitch Clock, automatic wrist buzz alerts when a youth pitcher approaches their Pitch Smart limit, Standalone Umpire/Coach mode, and a **Diamond Live Score** Wear OS Tile.
 
 ## Companion Web PWA
 
