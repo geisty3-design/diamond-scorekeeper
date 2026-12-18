@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SportsBaseball
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -87,6 +88,7 @@ import kotlinx.coroutines.launch
 fun GamesHomeScreen(
     state: DiamondUiState,
     vm: DiamondViewModel,
+    onOpenUpdater: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -192,6 +194,17 @@ fun GamesHomeScreen(
                     containerColor = Color.White.copy(alpha = 0.14f),
                     contentColor = Color.White,
                     onClick = { vm.selectTab(DiamondTab.TEAMS) },
+                )
+                SmallActionPill(
+                    text = if (state.updateState.latestInfo?.isNewer == true) {
+                        "Install ${state.updateState.latestInfo.tagName}"
+                    } else {
+                        "OTA Auto-Update"
+                    },
+                    icon = Icons.Rounded.SystemUpdate,
+                    containerColor = if (state.updateState.latestInfo?.isNewer == true) Gold500 else Color.White.copy(alpha = 0.14f),
+                    contentColor = if (state.updateState.latestInfo?.isNewer == true) Turf950 else Color.White,
+                    onClick = onOpenUpdater,
                 )
             }
         }

@@ -30,8 +30,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.DarkMode
@@ -44,14 +46,19 @@ import androidx.compose.material.icons.rounded.Scoreboard
 import androidx.compose.material.icons.rounded.SportsBaseball
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,12 +69,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.chadgeist.diamondscorekeeper.BuildConfig
-import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
+import com.chadgeist.diamondscorekeeper.network.AppUpdater
+import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
 import com.chadgeist.diamondscorekeeper.ui.components.rememberHapticTap
 import com.chadgeist.diamondscorekeeper.ui.screens.GamesHomeScreen
 import com.chadgeist.diamondscorekeeper.ui.screens.LiveScoringScreen
@@ -101,11 +114,19 @@ fun DiamondApp(
     vm: DiamondViewModel,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val tap = rememberHapticTap()
     var showUpdateDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        vm.checkForUpdates(silentIfUpToDate = true)
+    // Auto-check GitHub Releases on launch & resume (and auto-finish APK install if returning from Unknown Sources permission)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                vm.onAppResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(state.toastMessage) {
@@ -121,6 +142,9 @@ fun DiamondApp(
         "light" -> false
         else -> isSystemInDarkTheme()
     }
+
+    val updateState = state.updateState
+    val latestRelease = updateState.latestInfo
 
     Box(
         modifier = Modifier
@@ -224,8 +248,8 @@ fun DiamondApp(
 
                             HeaderCircleButton(
                                 icon = Icons.Rounded.SystemUpdate,
-                                contentDescription = "OTA App Updates",
-                                active = state.updateInfo?.isNewer == true,
+                                contentDescription = "OTA Auto-Update & Sync",
+                                active = latestRelease?.isNewer == true,
                                 onClick = {
                                     tap()
                                     showUpdateDialog = true
@@ -277,9 +301,8 @@ fun DiamondApp(
                         }
                     }
 
-                    // OTA Update Banner when a newer GitHub Release exists
-                    val latest = state.updateInfo
-                    if (latest != null && latest.isNewer) {
+                    // Floating Capsule Update Banner matching Geist Command Center
+                    if (latestRelease != null && latestRelease.isNewer) {
                         Surface(
                             shape = CircleShape,
                             color = Gold500,
@@ -289,16 +312,27 @@ fun DiamondApp(
                                 .clickable { showUpdateDialog = true },
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = "Update ${latest.tagName} ready for Pixel 10 Pro XL",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = Turf950,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.SystemUpdate,
+                                        contentDescription = null,
+                                        tint = Turf950,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                    Text(
+                                        text = "Update ${latestRelease.tagName} ready to install",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Turf950,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
                                 Text(
                                     text = "Install →",
                                     style = MaterialTheme.typography.labelLarge,
@@ -327,7 +361,11 @@ fun DiamondApp(
                         label = "diamondTabTransition",
                     ) { targetTab ->
                         when (targetTab) {
-                            DiamondTab.GAMES -> GamesHomeScreen(state = state, vm = vm)
+                            DiamondTab.GAMES -> GamesHomeScreen(
+                                state = state,
+                                vm = vm,
+                                onOpenUpdater = { showUpdateDialog = true },
+                            )
                             DiamondTab.NEW_GAME -> NewGameScreen(state = state, vm = vm)
                             DiamondTab.LIVE -> LiveScoringScreen(state = state, vm = vm)
                             DiamondTab.SCOREBOOK -> ScorebookScreen(state = state, vm = vm)
@@ -420,41 +458,85 @@ fun DiamondApp(
         }
     }
 
-    // OTA GitHub Releases Updater Dialog
+    // =========================================================================
+    // GEIST COMMAND CENTER STYLE OTA AUTO-UPDATE & SYNC DIALOG
+    // =========================================================================
     if (showUpdateDialog) {
+        var repoInput by remember(state.githubRepo) {
+            mutableStateOf(state.githubRepo.ifBlank { AppUpdater.DEFAULT_REPO })
+        }
+
         AlertDialog(
             onDismissRequest = { showUpdateDialog = false },
-            title = { Text("Diamond Scorekeeper OTA Updates") },
+            shape = RoundedCornerShape(30.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("OTA Auto-Update & Sync", fontWeight = FontWeight.ExtraBold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                    ) {
+                        Text(
+                            text = "Installed: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+
                     Text(
-                        text = "Installed: v${BuildConfig.VERSION_NAME} (Pure Native Kotlin + Jetpack Compose)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = "GitHub Repo: ${state.githubRepo}",
+                        text = "Checks GitHub Releases automatically on launch & resume and installs signed Pixel updates while preserving all Room SQLite rosters & scored games.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
 
-                    state.updateInfo?.let { info ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Auto-check on launch & resume",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Switch(
+                            checked = state.autoCheckUpdates,
+                            onCheckedChange = { vm.setAutoCheckUpdates(it) },
+                        )
+                    }
+
+                    ModernTextField(
+                        value = repoInput,
+                        onValueChange = { repoInput = it },
+                        label = "GitHub Repo (owner/repo)",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    if (updateState.statusMessage.isNotBlank()) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
                         ) {
                             Column(
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Text(
-                                    text = if (info.isNewer) "New Release Available: ${info.tagName}"
-                                    else "Up to date with latest release (${info.tagName})",
-                                    style = MaterialTheme.typography.titleSmall,
+                                    text = updateState.statusMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
-                                if (info.releaseNotes.isNotBlank()) {
+                                if (latestRelease != null && latestRelease.releaseNotes.isNotBlank()) {
                                     Text(
-                                        text = info.releaseNotes,
+                                        text = latestRelease.releaseNotes,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -463,35 +545,65 @@ fun DiamondApp(
                         }
                     }
 
-                    state.downloadProgress?.let { pct ->
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Downloading signed APK... $pct%", style = MaterialTheme.typography.labelMedium)
-                            LinearProgressIndicator(
-                                progress = { pct / 100f },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                    if (updateState.downloading) {
+                        LinearProgressIndicator(
+                            progress = { updateState.downloadProgress / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(10.dp),
+                            strokeCap = StrokeCap.Round,
+                        )
+                        Text(
+                            text = "${updateState.downloadProgress}% downloaded",
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+
+                    if (latestRelease != null && latestRelease.isNewer && latestRelease.apkDownloadUrl.isNotBlank()) {
+                        Button(
+                            onClick = { vm.downloadAndInstallUpdate(latestRelease.apkDownloadUrl) },
+                            enabled = !updateState.downloading,
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Gold500,
+                                contentColor = Turf950,
+                            ),
+                        ) {
+                            Text("Download & Install ${latestRelease.tagName}", fontWeight = FontWeight.Bold)
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            vm.loadMlbDirectory()
+                            vm.showToast("Syncing 150-club MLB & MiLB directory...")
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Refresh Live 150-Club MLB & MiLB Directory")
                     }
                 }
             },
             confirmButton = {
-                val info = state.updateInfo
-                if (info != null && info.isNewer && info.apkDownloadUrl.isNotBlank()) {
-                    ExpressivePrimaryButton(
-                        text = "Download & Install ${info.tagName}",
-                        enabled = state.downloadProgress == null,
-                        onClick = { vm.downloadAndInstallUpdate() },
-                    )
-                } else {
-                    ExpressivePrimaryButton(
-                        text = if (state.isCheckingUpdate) "Checking..." else "Check GitHub Releases",
-                        enabled = !state.isCheckingUpdate,
-                        onClick = { vm.checkForUpdates(silentIfUpToDate = false) },
-                    )
+                Button(
+                    onClick = { vm.checkForUpdates(repoSlug = repoInput, silentIfUpToDate = false) },
+                    enabled = !updateState.checking && !updateState.downloading,
+                    shape = CircleShape,
+                ) {
+                    Text(if (updateState.checking) "Checking..." else "Check Updates")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showUpdateDialog = false }) { Text("Close") }
+                TextButton(
+                    onClick = {
+                        vm.saveGithubRepo(repoInput)
+                        showUpdateDialog = false
+                    },
+                ) {
+                    Text("Close")
+                }
             },
         )
     }

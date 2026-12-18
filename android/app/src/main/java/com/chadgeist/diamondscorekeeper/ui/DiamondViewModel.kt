@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -45,6 +46,15 @@ enum class DiamondTab {
     TEAMS,
 }
 
+data class UpdateUiState(
+    val checking: Boolean = false,
+    val downloading: Boolean = false,
+    val downloadProgress: Int = 0,
+    val latestInfo: ReleaseUpdateInfo? = null,
+    val statusMessage: String = "",
+    val downloadedApkPath: String? = null,
+)
+
 data class DiamondUiState(
     val isReady: Boolean = false,
     val currentTab: DiamondTab = DiamondTab.GAMES,
@@ -55,14 +65,13 @@ data class DiamondUiState(
     val themeMode: String = "system", // "system" | "light" | "dark"
     val dynamicColor: Boolean = false,
     val githubRepo: String = AppUpdater.DEFAULT_REPO,
+    val autoCheckUpdates: Boolean = true,
     val pitchRules: PitchRulesConfig = Presets.DEFAULT_PITCH_RULES,
     val mlbDirectory: List<MlbDirectoryClub> = MlbStatsClient.offlineMlbDirectory(),
     val isLoadingDirectory: Boolean = false,
     val syncingClubIds: Set<Int> = emptySet(),
     val syncStatusMessage: String? = null,
-    val updateInfo: ReleaseUpdateInfo? = null,
-    val isCheckingUpdate: Boolean = false,
-    val downloadProgress: Int? = null,
+    val updateState: UpdateUiState = UpdateUiState(),
     val toastMessage: String? = null,
 ) {
     val activeGame: GameModel?
@@ -115,6 +124,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         themeMode = settingsMap["theme_mode"] ?: prev.themeMode,
                         dynamicColor = (settingsMap["dynamic_color"] ?: "false") == "true",
                         githubRepo = settingsMap["github_repo"]?.ifBlank { AppUpdater.DEFAULT_REPO } ?: AppUpdater.DEFAULT_REPO,
+                        autoCheckUpdates = (settingsMap["auto_check_updates"] ?: "true") != "false",
                         pitchRules = PitchRulesJson.decode(settingsMap["pitch_rules_json"]),
                     )
                 }
@@ -574,49 +584,165 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---- GitHub Releases OTA Auto-Updater ----
+    // ---- GitHub Releases OTA Auto-Updater (Geist Command Center Parity) ----
 
-    fun checkForUpdates(silentIfUpToDate: Boolean = false) {
-        if (_state.value.isCheckingUpdate) return
-        _state.update { it.copy(isCheckingUpdate = true) }
+    private var lastSilentUpdateCheckMs: Long = 0L
+
+    fun saveGithubRepo(repoSlug: String) {
+        val clean = repoSlug.trim().ifBlank { AppUpdater.DEFAULT_REPO }
+        _state.update { it.copy(githubRepo = clean) }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("github_repo", clean))
+        }
+    }
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        _state.update { it.copy(autoCheckUpdates = enabled) }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("auto_check_updates", enabled.toString()))
+        }
+    }
+
+    fun onAppResumed() {
+        val app = getApplication<Application>()
+        // If user just granted "Install unknown apps" permission in Settings, finish installing cached APK!
+        val pendingPath = _state.value.updateState.downloadedApkPath
+        if (!pendingPath.isNullOrBlank()) {
+            val f = File(pendingPath)
+            if (f.exists() && (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O || app.packageManager.canRequestPackageInstalls())) {
+                _state.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            downloadedApkPath = null,
+                            statusMessage = "Opening Android package installer...",
+                        )
+                    )
+                }
+                AppUpdater.promptInstallApk(app, f)
+                return
+            }
+        }
+
+        if (!_state.value.autoCheckUpdates) return
+        val now = System.currentTimeMillis()
+        if (now - lastSilentUpdateCheckMs >= 10 * 60 * 1000L) {
+            lastSilentUpdateCheckMs = now
+            checkForUpdates(repoSlug = _state.value.githubRepo, silentIfUpToDate = true)
+        }
+    }
+
+    fun checkForUpdates(
+        repoSlug: String = _state.value.githubRepo,
+        silentIfUpToDate: Boolean = false,
+    ) {
+        if (_state.value.updateState.checking) return
+        val cleanSlug = repoSlug.trim().ifBlank { AppUpdater.DEFAULT_REPO }
+        saveGithubRepo(cleanSlug)
+
+        _state.update {
+            it.copy(
+                updateState = it.updateState.copy(
+                    checking = true,
+                    statusMessage = if (silentIfUpToDate) it.updateState.statusMessage else "Checking GitHub Releases...",
+                )
+            )
+        }
         viewModelScope.launch {
-            val repo = _state.value.githubRepo
             val res = withContext(Dispatchers.IO) {
-                AppUpdater.checkLatestRelease(repo, BuildConfig.VERSION_NAME)
+                AppUpdater.checkLatestRelease(cleanSlug, BuildConfig.VERSION_NAME)
             }
             res.onSuccess { info ->
-                _state.update { it.copy(isCheckingUpdate = false, updateInfo = info) }
-                if (info.isNewer) {
-                    showToast("Update ${info.tagName} is ready to install!")
-                } else if (!silentIfUpToDate) {
-                    showToast("You're on the latest release (v${BuildConfig.VERSION_NAME})")
+                val msg = if (info.isNewer) {
+                    "Update ${info.tagName} is ready to install!"
+                } else {
+                    "You're on the latest version (v${BuildConfig.VERSION_NAME})."
+                }
+                _state.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            checking = false,
+                            latestInfo = info,
+                            statusMessage = if (silentIfUpToDate && !info.isNewer) "" else msg,
+                        )
+                    )
+                }
+                if (info.isNewer && !silentIfUpToDate) {
+                    showToast(msg)
                 }
             }.onFailure { err ->
-                _state.update { it.copy(isCheckingUpdate = false) }
-                if (!silentIfUpToDate) showToast("Update check: ${err.message}")
+                val errMsg = err.message ?: "Unable to check GitHub Releases."
+                _state.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            checking = false,
+                            statusMessage = if (silentIfUpToDate) "" else errMsg,
+                        )
+                    )
+                }
+                if (!silentIfUpToDate) showToast("Update check: $errMsg")
             }
         }
     }
 
-    fun downloadAndInstallUpdate() {
-        val info = _state.value.updateInfo ?: return
-        if (info.apkDownloadUrl.isBlank()) {
-            showToast("Release ${info.tagName} has no APK asset yet.")
+    fun downloadAndInstallUpdate(downloadUrlOverride: String? = null) {
+        if (_state.value.updateState.downloading) return
+        val info = _state.value.updateState.latestInfo
+        val url = downloadUrlOverride ?: info?.apkDownloadUrl.orEmpty()
+        if (url.isBlank()) {
+            _state.update {
+                it.copy(
+                    updateState = it.updateState.copy(
+                        statusMessage = "Release ${info?.tagName ?: ""} does not contain an .apk asset yet.",
+                    )
+                )
+            }
             return
         }
-        _state.update { it.copy(downloadProgress = 1) }
+        _state.update {
+            it.copy(
+                updateState = it.updateState.copy(
+                    downloading = true,
+                    downloadProgress = 0,
+                    statusMessage = "Downloading signed Pixel APK...",
+                )
+            )
+        }
         viewModelScope.launch {
             val app = getApplication<Application>()
             val res = withContext(Dispatchers.IO) {
-                AppUpdater.downloadApkToCache(app, info.apkDownloadUrl) { pct ->
-                    _state.update { it.copy(downloadProgress = pct) }
+                AppUpdater.downloadApkToCache(app, url) { pct ->
+                    _state.update {
+                        it.copy(updateState = it.updateState.copy(downloadProgress = pct))
+                    }
                 }
             }
-            _state.update { it.copy(downloadProgress = null) }
             res.onSuccess { file ->
+                val needsUnknownSourcesPerm = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+                    !app.packageManager.canRequestPackageInstalls()
+                _state.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            downloading = false,
+                            downloadProgress = 100,
+                            downloadedApkPath = if (needsUnknownSourcesPerm) file.absolutePath else null,
+                            statusMessage = if (needsUnknownSourcesPerm) {
+                                "Allow 'Install unknown apps' in Android Settings — installation will start automatically when you return!"
+                            } else {
+                                "Opening Android installer..."
+                            },
+                        )
+                    )
+                }
                 AppUpdater.promptInstallApk(app, file)
             }.onFailure { err ->
-                showToast("Download failed: ${err.message}")
+                _state.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            downloading = false,
+                            statusMessage = err.message ?: "APK download failed.",
+                        )
+                    )
+                }
             }
         }
     }
