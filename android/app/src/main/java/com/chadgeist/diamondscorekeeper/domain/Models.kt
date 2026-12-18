@@ -1,0 +1,686 @@
+package com.chadgeist.diamondscorekeeper.domain
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class PlayerModel(
+    val id: String,
+    val number: String,
+    val name: String,
+    val age: Int = 11,
+    val bats: String = "R",
+    val throwsHand: String = "R",
+    val primaryPos: String = "SS",
+    val secondaryPos: String = "",
+    val isTwoWay: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("number", number)
+        put("name", name)
+        put("age", age)
+        put("bats", bats)
+        put("throwsHand", throwsHand)
+        put("primaryPos", primaryPos)
+        put("secondaryPos", secondaryPos)
+        put("isTwoWay", isTwoWay)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): PlayerModel = PlayerModel(
+            id = o.optString("id", "pl_${System.nanoTime()}"),
+            number = o.optString("number", "0"),
+            name = o.optString("name", "Player"),
+            age = o.optInt("age", 11),
+            bats = o.optString("bats", "R"),
+            throwsHand = o.optString("throwsHand", o.optString("throws", "R")),
+            primaryPos = o.optString("primaryPos", ""),
+            secondaryPos = o.optString("secondaryPos", ""),
+            isTwoWay = o.optBoolean("isTwoWay", false),
+        )
+    }
+}
+
+data class TeamModel(
+    val id: String,
+    val mlbId: Int = 0,
+    val sportId: Int = 0,
+    val proLevel: String = "",
+    val parentOrgName: String = "",
+    val name: String,
+    val shortName: String,
+    val sport: String = "baseball", // "baseball" | "softball"
+    val division: String = "",
+    val colorHex: String = "#183829",
+    val players: List<PlayerModel> = emptyList(),
+)
+
+data class MercyRule(
+    val inning: Int,
+    val diff: Int,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("inning", inning)
+        put("diff", diff)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject) = MercyRule(
+            inning = o.optInt("inning", 4),
+            diff = o.optInt("diff", 10),
+        )
+    }
+}
+
+data class GameRules(
+    val innings: Int = 6,
+    val lineupMode: String = "continuous", // "dh" | "standard9" | "continuous" | "dpflex"
+    val twoWayDH: Boolean = true,
+    val allowReEntry: Boolean = true,
+    val freeDefensiveSubs: Boolean = true,
+    val fourOutfielders: Boolean = false,
+    val runCapPerInning: Int = 0,
+    val uncappedFinalInning: Boolean = true,
+    val coachPitch: Boolean = false,
+    val allowWalks: Boolean = true,
+    val allowSteals: Boolean = true,
+    val droppedThirdStrike: Boolean = true,
+    val infieldFly: Boolean = true,
+    val courtesyRunner: Boolean = true,
+    val tiebreakerRunnerOn2nd: Boolean = true,
+    val mercyRules: List<MercyRule> = emptyList(),
+    val trackPitchLimits: Boolean = true,
+    val proRules: Boolean = false,
+    val threeBatterMinimum: Boolean = false,
+    val autoIBBZeroPitches: Boolean = true,
+    val disengagementLimit: Int = 0,
+    val moundVisitLimit: Int = 0,
+    val absChallengeLimit: Int = 0,
+    val replayChallengeLimit: Int = 0,
+    val pitchClockEmptySec: Int = 15,
+    val pitchClockRunnersSec: Int = 18,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("innings", innings)
+        put("lineupMode", lineupMode)
+        put("twoWayDH", twoWayDH)
+        put("allowReEntry", allowReEntry)
+        put("freeDefensiveSubs", freeDefensiveSubs)
+        put("fourOutfielders", fourOutfielders)
+        put("runCapPerInning", runCapPerInning)
+        put("uncappedFinalInning", uncappedFinalInning)
+        put("coachPitch", coachPitch)
+        put("allowWalks", allowWalks)
+        put("allowSteals", allowSteals)
+        put("droppedThirdStrike", droppedThirdStrike)
+        put("infieldFly", infieldFly)
+        put("courtesyRunner", courtesyRunner)
+        put("tiebreakerRunnerOn2nd", tiebreakerRunnerOn2nd)
+        put("mercyRules", JSONArray().apply { mercyRules.forEach { put(it.toJson()) } })
+        put("trackPitchLimits", trackPitchLimits)
+        put("proRules", proRules)
+        put("threeBatterMinimum", threeBatterMinimum)
+        put("autoIBBZeroPitches", autoIBBZeroPitches)
+        put("disengagementLimit", disengagementLimit)
+        put("moundVisitLimit", moundVisitLimit)
+        put("absChallengeLimit", absChallengeLimit)
+        put("replayChallengeLimit", replayChallengeLimit)
+        put("pitchClockEmptySec", pitchClockEmptySec)
+        put("pitchClockRunnersSec", pitchClockRunnersSec)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): GameRules {
+            val mrArr = o.optJSONArray("mercyRules") ?: JSONArray()
+            val mrList = mutableListOf<MercyRule>()
+            for (i in 0 until mrArr.length()) {
+                mrArr.optJSONObject(i)?.let { mrList.add(MercyRule.fromJson(it)) }
+            }
+            return GameRules(
+                innings = o.optInt("innings", 6),
+                lineupMode = o.optString("lineupMode", "continuous"),
+                twoWayDH = o.optBoolean("twoWayDH", true),
+                allowReEntry = o.optBoolean("allowReEntry", true),
+                freeDefensiveSubs = o.optBoolean("freeDefensiveSubs", true),
+                fourOutfielders = o.optBoolean("fourOutfielders", false),
+                runCapPerInning = o.optInt("runCapPerInning", 0),
+                uncappedFinalInning = o.optBoolean("uncappedFinalInning", true),
+                coachPitch = o.optBoolean("coachPitch", false),
+                allowWalks = o.optBoolean("allowWalks", true),
+                allowSteals = o.optBoolean("allowSteals", true),
+                droppedThirdStrike = o.optBoolean("droppedThirdStrike", true),
+                infieldFly = o.optBoolean("infieldFly", true),
+                courtesyRunner = o.optBoolean("courtesyRunner", true),
+                tiebreakerRunnerOn2nd = o.optBoolean("tiebreakerRunnerOn2nd", true),
+                mercyRules = mrList,
+                trackPitchLimits = o.optBoolean("trackPitchLimits", false),
+                proRules = o.optBoolean("proRules", false),
+                threeBatterMinimum = o.optBoolean("threeBatterMinimum", false),
+                autoIBBZeroPitches = o.optBoolean("autoIBBZeroPitches", true),
+                disengagementLimit = o.optInt("disengagementLimit", 0),
+                moundVisitLimit = o.optInt("moundVisitLimit", 0),
+                absChallengeLimit = o.optInt("absChallengeLimit", 0),
+                replayChallengeLimit = o.optInt("replayChallengeLimit", 0),
+                pitchClockEmptySec = o.optInt("pitchClockEmptySec", 15),
+                pitchClockRunnersSec = o.optInt("pitchClockRunnersSec", 18),
+            )
+        }
+    }
+}
+
+data class LineupSlot(
+    val playerId: String,
+    val number: String,
+    val name: String,
+    val age: Int = 11,
+    val bats: String = "R",
+    val throwsHand: String = "R",
+    val primaryPos: String = "",
+    val startPos: String = "",
+    val isFlexOnly: Boolean = false,
+    val isTwoWay: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("playerId", playerId)
+        put("number", number)
+        put("name", name)
+        put("age", age)
+        put("bats", bats)
+        put("throwsHand", throwsHand)
+        put("primaryPos", primaryPos)
+        put("startPos", startPos)
+        put("isFlexOnly", isFlexOnly)
+        put("isTwoWay", isTwoWay)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject) = LineupSlot(
+            playerId = o.optString("playerId"),
+            number = o.optString("number", "0"),
+            name = o.optString("name", "Player"),
+            age = o.optInt("age", 11),
+            bats = o.optString("bats", "R"),
+            throwsHand = o.optString("throwsHand", "R"),
+            primaryPos = o.optString("primaryPos", ""),
+            startPos = o.optString("startPos", ""),
+            isFlexOnly = o.optBoolean("isFlexOnly", false),
+            isTwoWay = o.optBoolean("isTwoWay", false),
+        )
+
+        fun fromPlayer(p: PlayerModel, startPos: String = p.primaryPos, isFlexOnly: Boolean = false) = LineupSlot(
+            playerId = p.id,
+            number = p.number,
+            name = p.name,
+            age = p.age,
+            bats = p.bats,
+            throwsHand = p.throwsHand,
+            primaryPos = p.primaryPos,
+            startPos = startPos,
+            isFlexOnly = isFlexOnly,
+            isTwoWay = p.isTwoWay,
+        )
+    }
+}
+
+data class GameSideSetup(
+    val teamId: String? = null,
+    val name: String,
+    val shortName: String,
+    val colorHex: String = "#183829",
+    val lineup: List<LineupSlot>,
+    val roster: List<LineupSlot>,
+    val defense: Map<String, String>,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("teamId", teamId ?: "")
+        put("name", name)
+        put("shortName", shortName)
+        put("colorHex", colorHex)
+        put("lineup", JSONArray().apply { lineup.forEach { put(it.toJson()) } })
+        put("roster", JSONArray().apply { roster.forEach { put(it.toJson()) } })
+        put("defense", JSONObject().apply { defense.forEach { (k, v) -> put(k, v) } })
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): GameSideSetup {
+            val lArr = o.optJSONArray("lineup") ?: JSONArray()
+            val lineup = (0 until lArr.length()).mapNotNull { lArr.optJSONObject(it)?.let(LineupSlot::fromJson) }
+            val rArr = o.optJSONArray("roster") ?: JSONArray()
+            val rosterRaw = (0 until rArr.length()).mapNotNull { rArr.optJSONObject(it)?.let(LineupSlot::fromJson) }
+            val roster = if (rosterRaw.isNotEmpty()) rosterRaw else lineup
+            val defObj = o.optJSONObject("defense") ?: JSONObject()
+            val defMap = mutableMapOf<String, String>()
+            defObj.keys().forEach { k ->
+                val v = defObj.optString(k, "")
+                if (v.isNotBlank()) defMap[k] = v
+            }
+            return GameSideSetup(
+                teamId = o.optString("teamId", "").takeIf { it.isNotBlank() },
+                name = o.optString("name", "Team"),
+                shortName = o.optString("shortName", "TEAM"),
+                colorHex = o.optString("colorHex", "#183829"),
+                lineup = lineup,
+                roster = roster,
+                defense = defMap,
+            )
+        }
+    }
+}
+
+data class RunnerMove(
+    val from: Int,
+    val to: Int,
+    val out: Boolean = false,
+    val scored: Boolean = false,
+    val rbi: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("from", from)
+        put("to", to)
+        put("out", out)
+        put("scored", scored)
+        put("rbi", rbi)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject) = RunnerMove(
+            from = o.optInt("from", 1),
+            to = o.optInt("to", 1),
+            out = o.optBoolean("out", false),
+            scored = o.optBoolean("scored", false),
+            rbi = o.optBoolean("rbi", false),
+        )
+    }
+}
+
+data class GameEvent(
+    val type: String,
+    val call: String = "", // PITCH: BALL, CALLED_STRIKE, SWINGING_STRIKE, FOUL, FOUL_BUNT
+    val code: String = "", // PLAY: 1B, 2B, 3B, HR, BB, IBB, HBP, K, KC, D3K, GO, FO, LO, PO, IFF, DP, SAC, SF, ROE, FC, CI
+    val notation: String = "",
+    val location: String = "",
+    val fromQuickMode: Boolean = false,
+    val pitchesAdded: Int = 1,
+    val strikesAdded: Int = 1,
+    val batterTo: Int = 0,
+    val batterOut: Boolean = false,
+    val runnerMoves: List<RunnerMove> = emptyList(),
+    val action: String = "", // RUNNER_EVENT or PRO_EVENT
+    val base: Int = 0,
+    val replacementPlayerId: String = "",
+    val side: String = "", // "away" | "home"
+    val defenseMap: Map<String, String> = emptyMap(),
+    val mode: String = "", // "sub" | "add"
+    val slotIdx: Int = 0,
+    val subPlayer: LineupSlot? = null,
+    val pitcherId: String = "",
+    val lockedCount: Int = 0,
+    val overturned: Boolean = false,
+    val violator: String = "", // "pitcher" | "batter"
+    val target: String = "", // BOOTH_ADJUST
+    val delta: Int = 1,
+    val overrideBalls: Int? = null,
+    val overrideStrikes: Int? = null,
+    val overrideOuts: Int? = null,
+    val overrideBatterIdx: Int? = null,
+    val overrideBases: Map<Int, String>? = null,
+    val awayRunsDelta: Int = 0,
+    val homeRunsDelta: Int = 0,
+    val note: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("type", type)
+        if (call.isNotEmpty()) put("call", call)
+        if (code.isNotEmpty()) put("code", code)
+        if (notation.isNotEmpty()) put("notation", notation)
+        if (location.isNotEmpty()) put("location", location)
+        put("fromQuickMode", fromQuickMode)
+        put("pitchesAdded", pitchesAdded)
+        put("strikesAdded", strikesAdded)
+        put("batterTo", batterTo)
+        put("batterOut", batterOut)
+        if (runnerMoves.isNotEmpty()) {
+            put("runnerMoves", JSONArray().apply { runnerMoves.forEach { put(it.toJson()) } })
+        }
+        if (action.isNotEmpty()) put("action", action)
+        if (base != 0) put("base", base)
+        if (replacementPlayerId.isNotEmpty()) put("replacementPlayerId", replacementPlayerId)
+        if (side.isNotEmpty()) put("side", side)
+        if (defenseMap.isNotEmpty()) {
+            put("defenseMap", JSONObject().apply { defenseMap.forEach { (k, v) -> put(k, v) } })
+        }
+        if (mode.isNotEmpty()) put("mode", mode)
+        put("slotIdx", slotIdx)
+        if (subPlayer != null) put("subPlayer", subPlayer.toJson())
+        if (pitcherId.isNotEmpty()) put("pitcherId", pitcherId)
+        if (lockedCount != 0) put("lockedCount", lockedCount)
+        put("overturned", overturned)
+        if (violator.isNotEmpty()) put("violator", violator)
+        if (target.isNotEmpty()) put("target", target)
+        put("delta", delta)
+        if (overrideBalls != null) put("overrideBalls", overrideBalls)
+        if (overrideStrikes != null) put("overrideStrikes", overrideStrikes)
+        if (overrideOuts != null) put("overrideOuts", overrideOuts)
+        if (overrideBatterIdx != null) put("overrideBatterIdx", overrideBatterIdx)
+        if (overrideBases != null) {
+            put("overrideBases", JSONObject().apply { overrideBases.forEach { (k, v) -> put(k.toString(), v) } })
+        }
+        if (awayRunsDelta != 0) put("awayRunsDelta", awayRunsDelta)
+        if (homeRunsDelta != 0) put("homeRunsDelta", homeRunsDelta)
+        if (note.isNotEmpty()) put("note", note)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): GameEvent {
+            val rmArr = o.optJSONArray("runnerMoves") ?: JSONArray()
+            val moves = (0 until rmArr.length()).mapNotNull { rmArr.optJSONObject(it)?.let(RunnerMove::fromJson) }
+            val defObj = o.optJSONObject("defenseMap")
+            val defMap = mutableMapOf<String, String>()
+            defObj?.keys()?.forEach { k ->
+                val v = defObj.optString(k, "")
+                if (v.isNotBlank()) defMap[k] = v
+            }
+            val ovBasesObj = o.optJSONObject("overrideBases")
+            val ovBases = ovBasesObj?.let { obj ->
+                val m = mutableMapOf<Int, String>()
+                for (b in listOf(1, 2, 3)) {
+                    val v = obj.optString(b.toString(), "")
+                    if (v.isNotBlank()) m[b] = v
+                }
+                m
+            }
+            return GameEvent(
+                type = o.optString("type"),
+                call = o.optString("call"),
+                code = o.optString("code"),
+                notation = o.optString("notation"),
+                location = o.optString("location"),
+                fromQuickMode = o.optBoolean("fromQuickMode", false),
+                pitchesAdded = o.optInt("pitchesAdded", 1),
+                strikesAdded = o.optInt("strikesAdded", 1),
+                batterTo = o.optInt("batterTo", 0),
+                batterOut = o.optBoolean("batterOut", false),
+                runnerMoves = moves,
+                action = o.optString("action"),
+                base = o.optInt("base", 0),
+                replacementPlayerId = o.optString("replacementPlayerId"),
+                side = o.optString("side"),
+                defenseMap = defMap,
+                mode = o.optString("mode"),
+                slotIdx = o.optInt("slotIdx", 0),
+                subPlayer = o.optJSONObject("subPlayer")?.let(LineupSlot::fromJson),
+                pitcherId = o.optString("pitcherId"),
+                lockedCount = o.optInt("lockedCount", 0),
+                overturned = o.optBoolean("overturned", false),
+                violator = o.optString("violator"),
+                target = o.optString("target"),
+                delta = o.optInt("delta", 1),
+                overrideBalls = if (o.has("overrideBalls")) o.optInt("overrideBalls") else null,
+                overrideStrikes = if (o.has("overrideStrikes")) o.optInt("overrideStrikes") else null,
+                overrideOuts = if (o.has("overrideOuts")) o.optInt("overrideOuts") else null,
+                overrideBatterIdx = if (o.has("overrideBatterIdx")) o.optInt("overrideBatterIdx") else null,
+                overrideBases = ovBases,
+                awayRunsDelta = o.optInt("awayRunsDelta", 0),
+                homeRunsDelta = o.optInt("homeRunsDelta", 0),
+                note = o.optString("note"),
+            )
+        }
+    }
+}
+
+data class GameModel(
+    val id: String,
+    val sport: String, // "baseball" | "softball"
+    val presetId: String,
+    val rules: GameRules,
+    val date: String,
+    val location: String = "",
+    val status: String = "live", // "live" | "final"
+    val away: GameSideSetup,
+    val home: GameSideSetup,
+    val events: List<GameEvent> = emptyList(),
+    val redoStack: List<GameEvent> = emptyList(),
+    val updatedAt: Long = System.currentTimeMillis(),
+)
+
+data class BatterStats(
+    val playerId: String,
+    val number: String,
+    val name: String,
+    var pa: Int = 0,
+    var ab: Int = 0,
+    var r: Int = 0,
+    var h: Int = 0,
+    var singles: Int = 0,
+    var doubles: Int = 0,
+    var triples: Int = 0,
+    var hr: Int = 0,
+    var rbi: Int = 0,
+    var bb: Int = 0,
+    var ibb: Int = 0,
+    var hbp: Int = 0,
+    var k: Int = 0,
+    var kc: Int = 0,
+    var sac: Int = 0,
+    var sf: Int = 0,
+    var roe: Int = 0,
+    var fc: Int = 0,
+    var sb: Int = 0,
+    var cs: Int = 0,
+    var pitchesSeen: Int = 0,
+)
+
+data class PitcherStats(
+    val playerId: String,
+    val number: String,
+    val name: String,
+    val age: Int = 11,
+    val throwsHand: String = "R",
+    var outsRecorded: Int = 0,
+    var bf: Int = 0,
+    var pitches: Int = 0,
+    var strikes: Int = 0,
+    var balls: Int = 0,
+    var h: Int = 0,
+    var r: Int = 0,
+    var er: Int = 0,
+    var bb: Int = 0,
+    var ibb: Int = 0,
+    var hbp: Int = 0,
+    var k: Int = 0,
+    var hr: Int = 0,
+    var wp: Int = 0,
+    var bk: Int = 0,
+    var officialPitchOverride: Int? = null,
+)
+
+data class FairPlayStats(
+    var infieldInnings: Int = 0,
+    var outfieldInnings: Int = 0,
+    var benchInnings: Int = 0,
+    val positions: MutableMap<String, Int> = mutableMapOf(),
+)
+
+data class ScorebookCell(
+    val code: String,
+    val notation: String,
+    var maxBase: Int = 0,
+    var scored: Boolean = false,
+    var outNum: Int = 0,
+    val balls: Int = 0,
+    val strikes: Int = 0,
+)
+
+data class BaseOccupant(
+    val playerId: String,
+    val slotIdx: Int,
+    val pitcherId: String?,
+    val earnedPossible: Boolean = true,
+)
+
+data class PlayLogEntry(
+    val evIndex: Int,
+    val inning: Int,
+    val half: String,
+    val summary: String,
+)
+
+data class ThreeBatterStatus(
+    val bf: Int,
+    val completedHalf: Boolean,
+    val met: Boolean,
+)
+
+data class SideDerivedState(
+    val teamId: String?,
+    val name: String,
+    val shortName: String,
+    val colorHex: String,
+    val lineup: List<LineupSlot>,
+    val roster: List<LineupSlot>,
+    val defense: Map<String, String>,
+    val runs: Int,
+    val hits: Int,
+    val errors: Int,
+    val inningRuns: Map<Int, Int>,
+    val batterIdx: Int,
+    val batterStats: Map<String, BatterStats>,
+    val pitcherStats: Map<String, PitcherStats>,
+    val pitcherOrder: List<String>,
+    val fairPlay: Map<String, FairPlayStats>,
+    val scorebook: Map<Int, Map<Int, List<ScorebookCell>>>,
+    val burnedIds: Set<String>,
+    val burnedPitcherIds: Set<String>,
+    val moundVisitsLeft: Int,
+    val moundVisitsUsed: Int,
+    val absChallengesLeft: Int,
+    val replayChallengesLeft: Int,
+) {
+    fun findPlayer(playerId: String?): LineupSlot? {
+        if (playerId.isNullOrBlank()) return null
+        return lineup.find { it.playerId == playerId } ?: roster.find { it.playerId == playerId }
+    }
+}
+
+data class DerivedGameState(
+    val sport: String,
+    val rules: GameRules,
+    val regInnings: Int,
+    val maxInning: Int,
+    val inning: Int,
+    val half: String, // "top" | "bottom"
+    val outs: Int,
+    val balls: Int,
+    val strikes: Int,
+    val halfRuns: Int,
+    val disengagements: Int,
+    val bases: Map<Int, BaseOccupant?>,
+    val isOver: Boolean,
+    val endReason: String,
+    val d3kEligible: Boolean,
+    val threeBatterStatus: ThreeBatterStatus?,
+    val away: SideDerivedState,
+    val home: SideDerivedState,
+    val offenseKey: String,
+    val defenseKey: String,
+    val offense: SideDerivedState,
+    val defense: SideDerivedState,
+    val currentBatter: LineupSlot?,
+    val onDeckBatter: LineupSlot?,
+    val currentPitcher: LineupSlot?,
+    val currentPitcherStats: PitcherStats?,
+    val playLog: List<PlayLogEntry>,
+)
+
+data class PitchRestTier(val min: Int, val max: Int, val restDays: Int)
+data class AgePitchMax(val minAge: Int, val maxAge: Int, val maxPitches: Int, val label: String)
+
+data class PitchRulesConfig(
+    val ageMaxes: List<AgePitchMax>,
+    val restTiers: List<PitchRestTier>,
+    val warnBuffer: Int = 5,
+)
+
+data class PitchLimitStatus(
+    val pitches: Int,
+    val effectiveForRest: Int,
+    val maxPitches: Int,
+    val restDays: Int,
+    val currentTierMax: Int,
+    val level: String, // "ok" | "warn" | "danger"
+    val alertText: String,
+)
+
+data class PitcherRestRow(
+    val pitcherId: String,
+    val number: String,
+    val name: String,
+    val age: Int,
+    val teamName: String,
+    val gameDate: String,
+    val actualPitches: Int,
+    val officialPitches: Int,
+    val restDays: Int,
+    val eligibleDate: String,
+    val isEligibleToday: Boolean,
+)
+
+data class SeasonBatterRow(
+    val playerId: String,
+    val number: String,
+    val name: String,
+    val gp: Int,
+    val pa: Int,
+    val ab: Int,
+    val r: Int,
+    val h: Int,
+    val doubles: Int,
+    val triples: Int,
+    val hr: Int,
+    val rbi: Int,
+    val bb: Int,
+    val k: Int,
+    val sb: Int,
+    val avg: String,
+    val obp: String,
+    val slg: String,
+    val ops: String,
+)
+
+data class SeasonPitcherRow(
+    val playerId: String,
+    val number: String,
+    val name: String,
+    val app: Int,
+    val ip: String,
+    val pitches: Int,
+    val strikePct: String,
+    val h: Int,
+    val r: Int,
+    val er: Int,
+    val bb: Int,
+    val k: Int,
+    val era: String,
+    val whip: String,
+)
+
+data class SeasonFairPlayRow(
+    val playerId: String,
+    val number: String,
+    val name: String,
+    val infieldInnings: Int,
+    val outfieldInnings: Int,
+    val benchInnings: Int,
+    val breakdown: String,
+)
+
+data class TeamSeasonSummary(
+    val record: String,
+    val gamesCount: Int,
+    val runsFor: Int,
+    val runsAgainst: Int,
+    val eraBaseInnings: Int,
+    val battingRows: List<SeasonBatterRow>,
+    val pitchingRows: List<SeasonPitcherRow>,
+    val fairPlayRows: List<SeasonFairPlayRow>,
+)

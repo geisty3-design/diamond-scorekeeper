@@ -1,0 +1,834 @@
+package com.chadgeist.diamondscorekeeper.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.chadgeist.diamondscorekeeper.domain.PlayerModel
+import com.chadgeist.diamondscorekeeper.domain.Presets
+import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
+import com.chadgeist.diamondscorekeeper.domain.TeamModel
+import com.chadgeist.diamondscorekeeper.network.MlbDirectoryClub
+import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
+import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
+import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
+import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
+import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveScreenHeader
+import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
+import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
+import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
+import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
+import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
+import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
+import com.chadgeist.diamondscorekeeper.ui.theme.parseHexColor
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TeamsScreen(
+    state: DiamondUiState,
+    vm: DiamondViewModel,
+) {
+    var filterMode by remember { mutableStateOf("all") } // "all" | "pro" | "youth_bb" | "softball"
+    val filteredTeams = remember(state.teams, filterMode) {
+        state.teams.filter { tm ->
+            when (filterMode) {
+                "pro" -> tm.mlbId > 0 || tm.proLevel.isNotBlank()
+                "youth_bb" -> tm.sport == "baseball" && tm.mlbId == 0 && tm.proLevel.isBlank()
+                "softball" -> tm.sport == "softball"
+                else -> true
+            }
+        }
+    }
+
+    var selectedTeamId by remember(filteredTeams) {
+        mutableStateOf(filteredTeams.firstOrNull()?.id ?: state.teams.firstOrNull()?.id ?: "")
+    }
+    val selectedTeam = state.teams.find { it.id == selectedTeamId } ?: filteredTeams.firstOrNull()
+    var detailTab by remember { mutableStateOf("roster") } // "roster" | "stats"
+
+    var showMlbSyncHub by remember { mutableStateOf(false) }
+    var editingTeam by remember { mutableStateOf<TeamModel?>(null) }
+    var isCreatingNewTeam by remember { mutableStateOf(false) }
+    var editingPlayer by remember { mutableStateOf<PlayerModel?>(null) }
+    var isAddingPlayer by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        ExpressiveScreenHeader(
+            eyebrow = "ROSTERS & SEASON STATS",
+            title = "Teams & 150-Club Hub",
+            subtitle = "Manage Youth Baseball, Fastpitch Softball, MiLB, and MLB rosters offline in SQLite.",
+        )
+
+        // Top Actions: 150-Club MLB/MiLB Sync + New Team
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ExpressivePrimaryButton(
+                text = "150 MLB & MiLB Roster Sync",
+                icon = Icons.Rounded.CloudDownload,
+                onClick = {
+                    vm.loadMlbDirectory()
+                    showMlbSyncHub = true
+                },
+            )
+            SmallActionPill(
+                text = "+ New Custom Team",
+                icon = Icons.Rounded.Add,
+                onClick = { isCreatingNewTeam = true },
+            )
+        }
+
+        // Team Filter Chips & Team Selector
+        BentoCard {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(
+                    "all" to "All (${state.teams.size})",
+                    "pro" to "MLB & MiLB",
+                    "youth_bb" to "Youth Baseball",
+                    "softball" to "Fastpitch Softball",
+                ).forEach { (key, lbl) ->
+                    FilterChip(
+                        selected = filterMode == key,
+                        onClick = { filterMode = key },
+                        label = { Text(lbl) },
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                filteredTeams.forEach { tm ->
+                    FilterChip(
+                        selected = tm.id == selectedTeam?.id,
+                        onClick = { selectedTeamId = tm.id },
+                        label = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(parseHexColor(tm.colorHex)),
+                                )
+                                Text("${tm.shortName} • ${tm.name}")
+                            }
+                        },
+                    )
+                }
+            }
+        }
+
+        // Selected Team Detail
+        if (selectedTeam != null) {
+            BentoCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(parseHexColor(selectedTeam.colorHex)),
+                            )
+                            Text(selectedTeam.name, style = MaterialTheme.typography.titleLarge)
+                        }
+                        Text(
+                            text = "${selectedTeam.division.ifBlank { selectedTeam.sport.uppercase() }} • ${selectedTeam.players.size} Players",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row {
+                        if (selectedTeam.mlbId > 0) {
+                            IconButton(
+                                onClick = {
+                                    val club = state.mlbDirectory.find { it.mlbId == selectedTeam.mlbId }
+                                        ?: MlbDirectoryClub(
+                                            mlbId = selectedTeam.mlbId,
+                                            sportId = selectedTeam.sportId.takeIf { it > 0 } ?: 1,
+                                            levelCode = selectedTeam.proLevel.ifBlank { "MLB" },
+                                            name = selectedTeam.name,
+                                            abbreviation = selectedTeam.shortName,
+                                            divisionName = selectedTeam.division,
+                                            parentOrgId = selectedTeam.mlbId,
+                                            parentOrgName = selectedTeam.parentOrgName,
+                                            colorHex = selectedTeam.colorHex,
+                                        )
+                                    vm.syncMlbClub(club, "active")
+                                },
+                            ) {
+                                Icon(Icons.Rounded.Sync, contentDescription = "Refresh Live Roster")
+                            }
+                        }
+                        IconButton(onClick = { editingTeam = selectedTeam }) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Edit Team")
+                        }
+                        IconButton(onClick = { vm.deleteTeam(selectedTeam.id) }) {
+                            Icon(Icons.Rounded.Delete, contentDescription = "Delete Team")
+                        }
+                    }
+                }
+
+                SegmentedPillRow(
+                    options = listOf(
+                        "roster" to "Roster (${selectedTeam.players.size})",
+                        "stats" to "Season Stats & Fair-Play",
+                    ),
+                    selected = detailTab,
+                    onSelect = { detailTab = it },
+                )
+
+                if (detailTab == "roster") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Active Players", style = MaterialTheme.typography.titleSmall)
+                        SmallActionPill(
+                            text = "+ Add Player",
+                            icon = Icons.Rounded.PersonAdd,
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            onClick = { isAddingPlayer = true },
+                        )
+                    }
+
+                    selectedTeam.players.forEach { pl ->
+                        TonalListTile(
+                            onClick = { editingPlayer = pl },
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = "#${pl.number} ${pl.name}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                        )
+                                        if (pl.isTwoWay) {
+                                            StatusCapsule(text = "TWO-WAY")
+                                        }
+                                    }
+                                    val posLine = buildString {
+                                        append(pl.primaryPos)
+                                        if (pl.secondaryPos.isNotBlank()) append(" / ${pl.secondaryPos}")
+                                        append(" • Bats ${pl.bats} / Throws ${pl.throwsHand} • Age ${pl.age}")
+                                    }
+                                    Text(
+                                        text = posLine,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val updated = selectedTeam.copy(
+                                            players = selectedTeam.players.filterNot { it.id == pl.id }
+                                        )
+                                        vm.saveTeam(updated)
+                                    },
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Delete,
+                                        contentDescription = "Remove player",
+                                        modifier = Modifier.size(17.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    TeamSeasonStatsBody(team = selectedTeam, state = state)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(86.dp))
+    }
+
+    // 150-Club MLB & MiLB Live Roster Sync Hub Dialog
+    if (showMlbSyncHub) {
+        MlbSyncHubDialog(
+            state = state,
+            vm = vm,
+            onDismiss = { showMlbSyncHub = false },
+        )
+    }
+
+    // Create / Edit Team Dialog
+    if (isCreatingNewTeam || editingTeam != null) {
+        TeamEditorDialog(
+            initial = editingTeam,
+            onDismiss = {
+                isCreatingNewTeam = false
+                editingTeam = null
+            },
+            onSave = { saved ->
+                vm.saveTeam(saved)
+                selectedTeamId = saved.id
+                isCreatingNewTeam = false
+                editingTeam = null
+            },
+        )
+    }
+
+    // Add / Edit Player Dialog
+    if ((isAddingPlayer || editingPlayer != null) && selectedTeam != null) {
+        PlayerEditorDialog(
+            initial = editingPlayer,
+            onDismiss = {
+                isAddingPlayer = false
+                editingPlayer = null
+            },
+            onSave = { savedPl ->
+                val exists = selectedTeam.players.any { it.id == savedPl.id }
+                val nextPlayers = if (exists) {
+                    selectedTeam.players.map { if (it.id == savedPl.id) savedPl else it }
+                } else {
+                    selectedTeam.players + savedPl
+                }
+                vm.saveTeam(selectedTeam.copy(players = nextPlayers))
+                isAddingPlayer = false
+                editingPlayer = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun TeamSeasonStatsBody(
+    team: TeamModel,
+    state: DiamondUiState,
+) {
+    val summary = remember(team, state.games) {
+        ScoreEngine.aggregateTeamSeasonStats(team, state.games)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        TonalListTile {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Record: ${summary.record} (${summary.gamesCount} GP)",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = "RF ${summary.runsFor} • RA ${summary.runsAgainst}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+
+        // Batting Table
+        Text("Season Batting", style = MaterialTheme.typography.labelMedium)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            SeasonTableRow(
+                playerCol = "PLAYER",
+                cols = listOf("GP", "AB", "R", "H", "HR", "RBI", "BB", "K", "SB", "AVG", "OBP", "OPS"),
+                isHeader = true,
+            )
+            summary.battingRows.forEach { b ->
+                SeasonTableRow(
+                    playerCol = "#${b.number} ${b.name}",
+                    cols = listOf(
+                        "${b.gp}", "${b.ab}", "${b.r}", "${b.h}", "${b.hr}",
+                        "${b.rbi}", "${b.bb}", "${b.k}", "${b.sb}", b.avg, b.obp, b.ops,
+                    ),
+                )
+            }
+        }
+
+        // Pitching Table
+        if (summary.pitchingRows.isNotEmpty()) {
+            Text("Season Pitching (ERA/${summary.eraBaseInnings} Inn)", style = MaterialTheme.typography.labelMedium)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                SeasonTableRow(
+                    playerCol = "PITCHER",
+                    cols = listOf("APP", "IP", "P", "S%", "H", "ER", "BB", "K", "ERA", "WHIP"),
+                    isHeader = true,
+                )
+                summary.pitchingRows.forEach { p ->
+                    SeasonTableRow(
+                        playerCol = "#${p.number} ${p.name}",
+                        cols = listOf(
+                            "${p.app}", p.ip, "${p.pitches}", p.strikePct,
+                            "${p.h}", "${p.er}", "${p.bb}", "${p.k}", p.era, p.whip,
+                        ),
+                    )
+                }
+            }
+        }
+
+        // Fair-Play Defensive Rotation Table
+        Text("Fair-Play Defensive Innings", style = MaterialTheme.typography.labelMedium)
+        summary.fairPlayRows.forEach { fp ->
+            TonalListTile {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("#${fp.number} ${fp.name}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        "IF: ${fp.infieldInnings} • OF: ${fp.outfieldInnings} • Bench: ${fp.benchInnings}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Text(
+                    text = "Positions: ${fp.breakdown}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeasonTableRow(
+    playerCol: String,
+    cols: List<String>,
+    isHeader: Boolean = false,
+) {
+    Row(
+        modifier = Modifier
+            .background(
+                if (isHeader) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
+                RoundedCornerShape(8.dp),
+            )
+            .padding(vertical = 4.dp, horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = playerCol,
+            style = if (isHeader) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
+            fontWeight = if (isHeader) FontWeight.ExtraBold else FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.width(130.dp),
+        )
+        cols.forEach { c ->
+            Text(
+                text = c,
+                style = if (isHeader) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
+                fontWeight = if (isHeader) FontWeight.ExtraBold else FontWeight.Normal,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(38.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MlbSyncHubDialog(
+    state: DiamondUiState,
+    vm: DiamondViewModel,
+    onDismiss: () -> Unit,
+) {
+    var levelFilter by remember { mutableStateOf("ALL") } // ALL | MLB | AAA | AA | A+ | A
+    var searchQuery by remember { mutableStateOf("") }
+    var rosterDepth by remember { mutableStateOf("active") } // active | 40Man | fullRoster
+
+    LaunchedEffect(Unit) {
+        if (state.mlbDirectory.size <= 30) {
+            vm.loadMlbDirectory()
+        }
+    }
+
+    val filteredClubs = remember(state.mlbDirectory, levelFilter, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        state.mlbDirectory.filter { c ->
+            val levelOk = levelFilter == "ALL" || c.levelCode == levelFilter
+            val searchOk = q.isEmpty() ||
+                c.name.lowercase().contains(q) ||
+                c.abbreviation.lowercase().contains(q) ||
+                c.parentOrgName.lowercase().contains(q) ||
+                c.divisionName.lowercase().contains(q)
+            levelOk && searchOk
+        }
+    }
+
+    val savedMlbIds = remember(state.teams) { state.teams.mapNotNull { it.mlbId.takeIf { id -> id > 0 } }.toSet() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("150-Club MLB & MiLB Live Sync") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                state.syncStatusMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
+                ModernTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = "Search Club or Parent Org (e.g. Phillies, Pirates, IronPigs)",
+                )
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf("ALL", "MLB", "AAA", "AA", "A+", "A").forEach { lvl ->
+                        FilterChip(
+                            selected = levelFilter == lvl,
+                            onClick = { levelFilter = lvl },
+                            label = { Text(lvl) },
+                        )
+                    }
+                }
+
+                SegmentedPillRow(
+                    options = listOf(
+                        "active" to "Active (26/28)",
+                        "40Man" to "40-Man",
+                        "fullRoster" to "Full Org",
+                    ),
+                    selected = rosterDepth,
+                    onSelect = { rosterDepth = it },
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Showing ${filteredClubs.size} clubs",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    SmallActionPill(
+                        text = "Sync Shown (up to 30)",
+                        icon = Icons.Rounded.CloudDownload,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        enabled = filteredClubs.isNotEmpty() && state.syncingClubIds.isEmpty(),
+                        onClick = { vm.syncBulkMlbClubs(filteredClubs, rosterDepth) },
+                    )
+                }
+
+                if (state.isLoadingDirectory) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+
+                filteredClubs.take(60).forEach { club ->
+                    val isSyncing = state.syncingClubIds.contains(club.mlbId)
+                    val isSaved = savedMlbIds.contains(club.mlbId)
+                    TonalListTile {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    StatusCapsule(
+                                        text = club.levelCode,
+                                        containerColor = parseHexColor(club.colorHex),
+                                        contentColor = Color.White,
+                                    )
+                                    Text(
+                                        text = "${club.abbreviation} • ${club.name}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                val sub = if (club.levelCode == "MLB") club.divisionName
+                                else "${club.parentOrgName} Affiliate • ${club.divisionName}"
+                                Text(
+                                    text = sub,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            SmallActionPill(
+                                text = when {
+                                    isSyncing -> "Syncing..."
+                                    isSaved -> "Refresh"
+                                    else -> "Import"
+                                },
+                                containerColor = if (isSaved) BallEmerald.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = if (isSaved) Turf950 else MaterialTheme.colorScheme.onPrimaryContainer,
+                                enabled = !isSyncing,
+                                onClick = { vm.syncMlbClub(club, rosterDepth) },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        },
+    )
+}
+
+@Composable
+private fun TeamEditorDialog(
+    initial: TeamModel?,
+    onDismiss: () -> Unit,
+    onSave: (TeamModel) -> Unit,
+) {
+    var name by remember { mutableStateOf(initial?.name ?: "") }
+    var shortName by remember { mutableStateOf(initial?.shortName ?: "") }
+    var sport by remember { mutableStateOf(initial?.sport ?: "baseball") }
+    var division by remember { mutableStateOf(initial?.division ?: "Little League / Travel") }
+    var colorHex by remember { mutableStateOf(initial?.colorHex ?: "#183829") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Create Custom Team" else "Edit Team") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SegmentedPillRow(
+                    options = listOf("baseball" to "Baseball", "softball" to "Fastpitch Softball"),
+                    selected = sport,
+                    onSelect = { sport = it },
+                )
+                ModernTextField(value = name, onValueChange = { name = it }, label = "Team Name")
+                ModernTextField(value = shortName, onValueChange = { shortName = it.take(6).uppercase() }, label = "Short Code (e.g. HAWKS)")
+                ModernTextField(value = division, onValueChange = { division = it }, label = "League / Division")
+                ModernTextField(value = colorHex, onValueChange = { colorHex = it }, label = "Team Hex Color (#183829)")
+            }
+        },
+        confirmButton = {
+            ExpressivePrimaryButton(
+                text = "Save Team",
+                enabled = name.isNotBlank(),
+                onClick = {
+                    val cleanName = name.trim()
+                    val cleanShort = shortName.trim().ifBlank { cleanName.take(4).uppercase() }
+                    onSave(
+                        TeamModel(
+                            id = initial?.id ?: "tm_${System.currentTimeMillis()}",
+                            mlbId = initial?.mlbId ?: 0,
+                            sportId = initial?.sportId ?: 0,
+                            proLevel = initial?.proLevel ?: "",
+                            parentOrgName = initial?.parentOrgName ?: "",
+                            name = cleanName,
+                            shortName = cleanShort,
+                            sport = sport,
+                            division = division.trim(),
+                            colorHex = colorHex.trim().ifBlank { "#183829" },
+                            players = initial?.players ?: emptyList(),
+                        )
+                    )
+                },
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun PlayerEditorDialog(
+    initial: PlayerModel?,
+    onDismiss: () -> Unit,
+    onSave: (PlayerModel) -> Unit,
+) {
+    var number by remember { mutableStateOf(initial?.number ?: "") }
+    var name by remember { mutableStateOf(initial?.name ?: "") }
+    var age by remember { mutableStateOf((initial?.age ?: 11).toString()) }
+    var bats by remember { mutableStateOf(initial?.bats ?: "R") }
+    var throwsHand by remember { mutableStateOf(initial?.throwsHand ?: "R") }
+    var primaryPos by remember { mutableStateOf(initial?.primaryPos ?: "SS") }
+    var secondaryPos by remember { mutableStateOf(initial?.secondaryPos ?: "") }
+    var isTwoWay by remember { mutableStateOf(initial?.isTwoWay ?: false) }
+
+    val posCodes = remember { Presets.POSITIONS.map { it.code } + listOf("DH", "DP") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Add Player" else "Edit Player") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ModernTextField(
+                        value = number,
+                        onValueChange = { number = it.take(3) },
+                        label = "Jersey #",
+                        modifier = Modifier.width(96.dp),
+                    )
+                    ModernTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = "Full Name",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                ModernTextField(
+                    value = age,
+                    onValueChange = { age = it.filter(Char::isDigit) },
+                    label = "League Age (for Pitch Smart Limits)",
+                )
+                Text("Bats:", style = MaterialTheme.typography.labelMedium)
+                SegmentedPillRow(
+                    options = listOf("R" to "Right", "L" to "Left", "S" to "Switch"),
+                    selected = bats,
+                    onSelect = { bats = it },
+                )
+                Text("Throws:", style = MaterialTheme.typography.labelMedium)
+                SegmentedPillRow(
+                    options = listOf("R" to "Right", "L" to "Left"),
+                    selected = throwsHand,
+                    onSelect = { throwsHand = it },
+                )
+                Text("Primary Position:", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    posCodes.forEach { pos ->
+                        FilterChip(selected = primaryPos == pos, onClick = { primaryPos = pos }, label = { Text(pos) })
+                    }
+                }
+                ModernTextField(
+                    value = secondaryPos,
+                    onValueChange = { secondaryPos = it.uppercase() },
+                    label = "Secondary Position (Optional, e.g. P)",
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Ohtani Two-Way Pitcher / DH", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = isTwoWay, onCheckedChange = { isTwoWay = it })
+                }
+            }
+        },
+        confirmButton = {
+            ExpressivePrimaryButton(
+                text = "Save Player",
+                enabled = name.isNotBlank(),
+                onClick = {
+                    onSave(
+                        PlayerModel(
+                            id = initial?.id ?: "pl_${System.currentTimeMillis()}",
+                            number = number.trim().ifBlank { "0" },
+                            name = name.trim(),
+                            age = (age.toIntOrNull() ?: 11).coerceIn(5, 60),
+                            bats = bats,
+                            throwsHand = throwsHand,
+                            primaryPos = primaryPos,
+                            secondaryPos = secondaryPos.trim(),
+                            isTwoWay = isTwoWay,
+                        )
+                    )
+                },
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}

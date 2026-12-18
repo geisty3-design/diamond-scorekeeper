@@ -1,0 +1,2067 @@
+package com.chadgeist.diamondscorekeeper.ui.screens
+
+import android.app.Activity
+import android.view.WindowManager
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.PersonSearch
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SportsBaseball
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
+import com.chadgeist.diamondscorekeeper.domain.GameEvent
+import com.chadgeist.diamondscorekeeper.domain.GameModel
+import com.chadgeist.diamondscorekeeper.domain.LineupSlot
+import com.chadgeist.diamondscorekeeper.domain.PlayOutcomeDef
+import com.chadgeist.diamondscorekeeper.domain.Presets
+import com.chadgeist.diamondscorekeeper.domain.RunnerMove
+import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
+import com.chadgeist.diamondscorekeeper.ui.DiamondTab
+import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
+import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
+import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
+import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
+import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
+import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
+import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
+import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
+import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
+import com.chadgeist.diamondscorekeeper.ui.components.rememberHapticTap
+import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
+import com.chadgeist.diamondscorekeeper.ui.theme.ClayDirt
+import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
+import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
+import com.chadgeist.diamondscorekeeper.ui.theme.ProSapphire
+import com.chadgeist.diamondscorekeeper.ui.theme.StrikeAmber
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf500
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf700
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf800
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf900
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
+import com.chadgeist.diamondscorekeeper.ui.theme.parseHexColor
+import kotlinx.coroutines.delay
+import kotlin.math.hypot
+import kotlin.math.max
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun LiveScoringScreen(
+    state: DiamondUiState,
+    vm: DiamondViewModel,
+) {
+    val game = state.activeGame
+    val st = state.activeDerived
+    val context = LocalContext.current
+    val tap = rememberHapticTap()
+
+    if (game == null || st == null) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            BentoCard {
+                Text("No Active Game Selected", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Start a new Baseball, Fastpitch Softball, MiLB, or MLB game to open the live diamond scorepad.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ExpressivePrimaryButton(
+                    text = "Set Up New Game",
+                    icon = Icons.Rounded.Add,
+                    onClick = { vm.selectTab(DiamondTab.NEW_GAME) },
+                )
+            }
+        }
+        return
+    }
+
+    // Keep Pixel 10 Pro XL screen awake while actively scoring a live game
+    DisposableEffect(st.isOver) {
+        val window = (context as? Activity)?.window
+        if (!st.isOver) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    // Dialog states
+    var pendingPlayCode by remember { mutableStateOf<String?>(null) }
+    var showInPlayPicker by remember { mutableStateOf(false) }
+    var selectedRunnerBase by remember { mutableStateOf<Int?>(null) }
+    var showDefSubDialog by remember { mutableStateOf(false) }
+    var showLineupSubDialog by remember { mutableStateOf(false) }
+    var showOverrideDialog by remember { mutableStateOf(false) }
+    var showAbsDialog by remember { mutableStateOf(false) }
+    var showReplayDialog by remember { mutableStateOf(false) }
+    var showClockViolationDialog by remember { mutableStateOf(false) }
+
+    // Pitch Clock timer state
+    val anyRunners = st.bases.values.any { it != null }
+    val targetClockSec = if (anyRunners) st.rules.pitchClockRunnersSec else st.rules.pitchClockEmptySec
+    var pitchClockSec by remember(game.events.size, anyRunners) { mutableIntStateOf(targetClockSec) }
+    var clockRunning by remember(game.events.size) { mutableStateOf(false) }
+
+    LaunchedEffect(clockRunning, pitchClockSec) {
+        if (clockRunning && pitchClockSec > 0) {
+            delay(1000L)
+            pitchClockSec -= 1
+        } else if (pitchClockSec == 0) {
+            clockRunning = false
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // 1. Scoring Mode Switcher
+        SegmentedPillRow(
+            options = listOf(
+                "pitch" to "Pitch-by-Pitch",
+                "quick" to "Quick At-Bat",
+                "booth" to "Booth Board",
+            ),
+            selected = state.scoringMode,
+            onSelect = { vm.setScoringMode(it) },
+        )
+
+        // 2. Quick Action Strip
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            SmallActionPill(
+                text = "Undo",
+                icon = Icons.AutoMirrored.Rounded.Undo,
+                enabled = game.events.isNotEmpty(),
+                onClick = { vm.undo() },
+            )
+            SmallActionPill(
+                text = "Redo",
+                icon = Icons.AutoMirrored.Rounded.Redo,
+                enabled = game.redoStack.isNotEmpty(),
+                onClick = { vm.redo() },
+            )
+            SmallActionPill(
+                text = "Pitcher / Def",
+                icon = Icons.Rounded.SportsBaseball,
+                onClick = { showDefSubDialog = true },
+            )
+            SmallActionPill(
+                text = "Lineup / Sub",
+                icon = Icons.Rounded.SwapHoriz,
+                onClick = { showLineupSubDialog = true },
+            )
+            SmallActionPill(
+                text = "Override",
+                icon = Icons.Rounded.Tune,
+                onClick = { showOverrideDialog = true },
+            )
+            SmallActionPill(
+                text = "Paper Book",
+                icon = Icons.Rounded.MenuBook,
+                onClick = { vm.selectTab(DiamondTab.SCOREBOOK) },
+            )
+            if (!st.isOver) {
+                SmallActionPill(
+                    text = "End Half",
+                    onClick = { vm.pushEvent(GameEvent(type = "END_HALF")) },
+                )
+                SmallActionPill(
+                    text = "End Game",
+                    icon = Icons.Rounded.CheckCircle,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    onClick = { vm.markGameFinal("Final") },
+                )
+            } else {
+                SmallActionPill(
+                    text = "Reopen Live",
+                    icon = Icons.Rounded.Refresh,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    onClick = { vm.reopenGame(game.id) },
+                )
+            }
+        }
+
+        // 3. Stadium Mesh-Gradient Scoreboard Strip
+        LiveScoreboardCard(game = game, st = st)
+
+        // 4. Pro MLB / MiLB Rules Bar (Pitch Clock, Disengage, Mound Visits, ABS, Replay)
+        if (st.rules.proRules && !st.isOver) {
+            BentoCard(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                cornerRadius = 22.dp,
+                contentPadding = PaddingValues(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val clockUrgent = pitchClockSec <= 5
+                    SmallActionPill(
+                        text = "${if (clockRunning) "⏸" else "▶"} ${pitchClockSec}s Clock",
+                        icon = Icons.Rounded.Timer,
+                        containerColor = if (clockUrgent) OutCrimson else ProSapphire,
+                        contentColor = Color.White,
+                        onClick = { clockRunning = !clockRunning },
+                    )
+                    SmallActionPill(
+                        text = "Reset ${targetClockSec}s",
+                        onClick = {
+                            clockRunning = false
+                            pitchClockSec = targetClockSec
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Clock Viol.",
+                        onClick = { showClockViolationDialog = true },
+                    )
+                    if (st.rules.disengagementLimit > 0) {
+                        SmallActionPill(
+                            text = "Disengage ${st.disengagements}/${st.rules.disengagementLimit}",
+                            containerColor = if (st.disengagements >= st.rules.disengagementLimit) StrikeAmber else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = if (st.disengagements >= st.rules.disengagementLimit) Turf950 else MaterialTheme.colorScheme.onSurface,
+                            onClick = { vm.pushEvent(GameEvent(type = "DISENGAGEMENT")) },
+                        )
+                    }
+                    if (st.rules.moundVisitLimit > 0) {
+                        SmallActionPill(
+                            text = "Mound Visit (${st.defense.moundVisitsLeft})",
+                            onClick = {
+                                vm.pushEvent(
+                                    GameEvent(
+                                        type = "PRO_EVENT",
+                                        action = "MOUND_VISIT",
+                                        side = st.defenseKey,
+                                    )
+                                )
+                            },
+                        )
+                    }
+                    if (st.rules.absChallengeLimit > 0) {
+                        SmallActionPill(
+                            text = "ABS (${st.offense.absChallengesLeft}/${st.defense.absChallengesLeft})",
+                            onClick = { showAbsDialog = true },
+                        )
+                    }
+                    if (st.rules.replayChallengeLimit > 0) {
+                        SmallActionPill(
+                            text = "Replay (${st.offense.replayChallengesLeft}/${st.defense.replayChallengesLeft})",
+                            onClick = { showReplayDialog = true },
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Mode-specific Main Body
+        if (state.scoringMode == "booth") {
+            BoothScoreboardBody(st = st, vm = vm)
+        } else {
+            // Batter vs Pitcher Matchup Bento Card
+            MatchupCard(
+                st = st,
+                pitchRules = state.pitchRules,
+                onOpenBullpen = { showDefSubDialog = true },
+                onLockPitchThreshold = { pid, locked ->
+                    vm.pushEvent(GameEvent(type = "FINISH_BATTER_LOCK", pitcherId = pid, lockedCount = locked))
+                },
+            )
+
+            // Interactive Compose Canvas Baseball / Softball Field Diamond
+            InteractiveFieldDiamondCard(
+                st = st,
+                onTapBase = { baseNum ->
+                    if (st.bases[baseNum] != null) {
+                        tap()
+                        selectedRunnerBase = baseNum
+                    } else {
+                        vm.showToast("${baseNum}B is empty — use Override to place a runner manually")
+                    }
+                },
+            )
+
+            // Active Scoring Pad (Pitch-by-Pitch vs Quick At-Bat)
+            if (st.isOver) {
+                BentoCard {
+                    Text(
+                        text = "Game Complete — ${st.endReason}",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    Text(
+                        text = "Final Score: ${st.away.name} ${st.away.runs}, ${st.home.name} ${st.home.runs}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ExpressivePrimaryButton(
+                            text = "View Paper Scorebook & PDF",
+                            icon = Icons.Rounded.MenuBook,
+                            onClick = { vm.selectTab(DiamondTab.SCOREBOOK) },
+                        )
+                    }
+                }
+            } else if (state.scoringMode == "pitch") {
+                PitchByPitchPad(
+                    st = st,
+                    onPitch = { call -> vm.pushEvent(GameEvent(type = "PITCH", call = call)) },
+                    onOpenInPlay = { showInPlayPicker = true },
+                    onQuickOutcome = { code -> pendingPlayCode = code },
+                )
+            } else {
+                QuickAtBatPad(
+                    st = st,
+                    onSelectOutcome = { code -> pendingPlayCode = code },
+                )
+            }
+        }
+
+        // 6. Recent Play-by-Play Log
+        BentoCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Play-by-Play Feed (${st.playLog.size})", style = MaterialTheme.typography.titleMedium)
+                if (game.events.isNotEmpty()) {
+                    SmallActionPill(
+                        text = "Undo Last",
+                        icon = Icons.AutoMirrored.Rounded.Undo,
+                        onClick = { vm.undo() },
+                    )
+                }
+            }
+            if (st.playLog.isEmpty()) {
+                Text(
+                    "First pitch ready — tap a pitch or at-bat outcome above.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                st.playLog.takeLast(12).asReversed().forEach { entry ->
+                    TonalListTile {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "${if (entry.half == "top") "▲" else "▼"}${entry.inning}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = entry.summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(86.dp))
+    }
+
+    // ---- Dialogs & Sheets ----
+
+    if (showInPlayPicker) {
+        InPlayOutcomePickerDialog(
+            st = st,
+            onDismiss = { showInPlayPicker = false },
+            onPick = { code ->
+                showInPlayPicker = false
+                pendingPlayCode = code
+            },
+        )
+    }
+
+    pendingPlayCode?.let { code ->
+        PlayConfirmationDialog(
+            code = code,
+            st = st,
+            fromQuickMode = state.scoringMode == "quick",
+            onDismiss = { pendingPlayCode = null },
+            onConfirm = { ev ->
+                pendingPlayCode = null
+                vm.pushEvent(ev)
+            },
+        )
+    }
+
+    selectedRunnerBase?.let { baseNum ->
+        RunnerActionDialog(
+            baseNum = baseNum,
+            st = st,
+            onDismiss = { selectedRunnerBase = null },
+            onDispatch = { ev ->
+                selectedRunnerBase = null
+                vm.pushEvent(ev)
+            },
+        )
+    }
+
+    if (showDefSubDialog) {
+        DefensiveSubDialog(
+            st = st,
+            onDismiss = { showDefSubDialog = false },
+            onApply = { side, defMap, note ->
+                showDefSubDialog = false
+                vm.pushEvent(GameEvent(type = "DEF_SUB", side = side, defenseMap = defMap, note = note))
+            },
+        )
+    }
+
+    if (showLineupSubDialog) {
+        LineupSubDialog(
+            st = st,
+            onDismiss = { showLineupSubDialog = false },
+            onApply = { ev ->
+                showLineupSubDialog = false
+                vm.pushEvent(ev)
+            },
+        )
+    }
+
+    if (showOverrideDialog) {
+        ManualOverrideDialog(
+            st = st,
+            onDismiss = { showOverrideDialog = false },
+            onApply = { ev ->
+                showOverrideDialog = false
+                vm.pushEvent(ev)
+            },
+        )
+    }
+
+    if (showAbsDialog) {
+        AbsChallengeDialog(
+            st = st,
+            hasPriorPitch = game.events.any { it.type == "PITCH" },
+            onDismiss = { showAbsDialog = false },
+            onOverturnFlipPitch = { side ->
+                showAbsDialog = false
+                vm.flipLastPitchForAbs(side)
+            },
+            onRecordResult = { side, overturned ->
+                showAbsDialog = false
+                vm.pushEvent(GameEvent(type = "PRO_EVENT", action = "ABS_CHALLENGE", side = side, overturned = overturned))
+            },
+        )
+    }
+
+    if (showReplayDialog) {
+        ReplayChallengeDialog(
+            st = st,
+            onDismiss = { showReplayDialog = false },
+            onRecord = { side, overturned ->
+                showReplayDialog = false
+                vm.pushEvent(GameEvent(type = "PRO_EVENT", action = "REPLAY_CHALLENGE", side = side, overturned = overturned))
+            },
+        )
+    }
+
+    if (showClockViolationDialog) {
+        AlertDialog(
+            onDismissRequest = { showClockViolationDialog = false },
+            title = { Text("Pitch Clock Violation") },
+            text = { Text("Credit an automatic Ball (Pitcher violation) or automatic Strike (Batter violation)?") },
+            confirmButton = {
+                ExpressivePrimaryButton(
+                    text = "Pitcher (+1 Ball)",
+                    onClick = {
+                        showClockViolationDialog = false
+                        vm.pushEvent(GameEvent(type = "PRO_EVENT", action = "PITCH_CLOCK_VIOLATION", violator = "pitcher"))
+                    },
+                )
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            showClockViolationDialog = false
+                            vm.pushEvent(GameEvent(type = "PRO_EVENT", action = "PITCH_CLOCK_VIOLATION", violator = "batter"))
+                        },
+                    ) { Text("Batter (+1 Strike)") }
+                    TextButton(onClick = { showClockViolationDialog = false }) { Text("Cancel") }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun LiveScoreboardCard(game: GameModel, st: DerivedGameState) {
+    val brush = Brush.linearGradient(
+        colors = listOf(Turf950, Turf900, Turf800),
+        start = Offset(0f, 0f),
+        end = Offset(900f, 500f),
+    )
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(26.dp),
+        color = Color.Transparent,
+        shadowElevation = 5.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(brush)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // Top Status Row + B-S-O LED Dots
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusCapsule(
+                        text = if (st.isOver) st.endReason.ifBlank { "FINAL" }.uppercase()
+                        else "${if (st.half == "top") "▲ TOP" else "▼ BOT"} ${st.inning}",
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                    )
+                    if (st.rules.runCapPerInning > 0 && !st.isOver) {
+                        StatusCapsule(
+                            text = "Inn Runs: ${st.halfRuns}/${st.rules.runCapPerInning}",
+                            containerColor = Color.White.copy(alpha = 0.15f),
+                            contentColor = Turf100,
+                        )
+                    }
+                }
+
+                // Glowing B-S-O LED Strip
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LedDotGroup(label = "B", active = st.balls, total = 3, activeColor = BallEmerald)
+                    LedDotGroup(label = "S", active = st.strikes, total = 2, activeColor = StrikeAmber)
+                    LedDotGroup(label = "O", active = st.outs, total = 2, activeColor = OutCrimson)
+                }
+            }
+
+            // Scrollable Inning Line Score + R/H/E
+            val totalCols = max(st.maxInning, st.regInnings)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // Header
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "TEAM",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Turf100.copy(alpha = 0.7f),
+                            modifier = Modifier.width(86.dp),
+                        )
+                        for (inn in 1..totalCols) {
+                            Text(
+                                text = inn.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (inn == st.inning && !st.isOver) Gold400 else Turf100.copy(alpha = 0.7f),
+                                textAlign = TextAlign.Center,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.width(24.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        listOf("R", "H", "E").forEach { h ->
+                            Text(
+                                text = h,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Gold400,
+                                textAlign = TextAlign.Center,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.width(28.dp),
+                            )
+                        }
+                    }
+
+                    // Away & Home Rows
+                    listOf("away" to st.away, "home" to st.home).forEach { (key, side) ->
+                        val isBatting = !st.isOver && st.offenseKey == key
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.width(86.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(parseHexColor(side.colorHex, Gold400)),
+                                )
+                                Text(
+                                    text = "${side.shortName}${if (isBatting) " •" else ""}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (isBatting) Gold400 else Color.White,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                )
+                            }
+                            for (inn in 1..totalCols) {
+                                val cellTxt = when {
+                                    side.inningRuns.containsKey(inn) -> side.inningRuns[inn].toString()
+                                    inn < st.inning -> "0"
+                                    else -> "·"
+                                }
+                                Text(
+                                    text = cellTxt,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.width(24.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = side.runs.toString(),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Gold400,
+                                fontWeight = FontWeight.ExtraBold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.width(28.dp),
+                            )
+                            Text(
+                                text = side.hits.toString(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.width(28.dp),
+                            )
+                            Text(
+                                text = side.errors.toString(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Turf100,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.width(28.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LedDotGroup(label: String, active: Int, total: Int, activeColor: Color) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Turf100,
+            fontWeight = FontWeight.ExtraBold,
+        )
+        for (i in 1..total) {
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(if (i <= active) activeColor else Color.White.copy(alpha = 0.22f)),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MatchupCard(
+    st: DerivedGameState,
+    pitchRules: com.chadgeist.diamondscorekeeper.domain.PitchRulesConfig,
+    onOpenBullpen: () -> Unit,
+    onLockPitchThreshold: (String, Int) -> Unit,
+) {
+    val batter = st.currentBatter
+    val bStats = batter?.let { st.offense.batterStats[it.playerId] }
+    val pitcher = st.currentPitcher
+    val pStats = st.currentPitcherStats
+
+    BentoCard(contentPadding = PaddingValues(14.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Current Batter Column
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = "AT BAT • ${st.offense.shortName} (#${st.offense.batterIdx + 1})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = batter?.let { "#${it.number} ${it.name} (${it.bats})" } ?: "No Batter",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val line = if (bStats != null) {
+                    "${bStats.h}-for-${bStats.ab}${if (bStats.rbi > 0) " • ${bStats.rbi} RBI" else ""}${if (bStats.bb > 0) " • ${bStats.bb} BB" else ""}"
+                } else "0-for-0"
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                st.onDeckBatter?.let { od ->
+                    Text(
+                        text = "On Deck: #${od.number} ${od.name}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // Current Pitcher Column
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = "PITCHING • ${st.defense.shortName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = pitcher?.let { "#${it.number} ${it.name} (${it.throwsHand}HP)" } ?: "Tap Pitcher/Def",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable { onOpenBullpen() },
+                )
+                val pLine = if (pStats != null) {
+                    "${ScoreEngine.formatIp(pStats.outsRecorded)} IP • ${pStats.pitches} P (${pStats.strikes} S) • ${pStats.k} K"
+                } else "0.0 IP • 0 P"
+                Text(
+                    text = pLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    st.threeBatterStatus?.let { tbm ->
+                        StatusCapsule(
+                            text = if (tbm.met) "3-BF Met" else "${tbm.bf}/3 BF Min",
+                            containerColor = if (tbm.met) BallEmerald.copy(alpha = 0.2f) else StrikeAmber.copy(alpha = 0.25f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    if (st.sport == "baseball" && pStats != null && pitcher != null) {
+                        val ps = ScoreEngine.computePitchStatus(
+                            pitches = pStats.pitches,
+                            leagueAge = pitcher.age,
+                            config = pitchRules,
+                            officialOverride = pStats.officialPitchOverride,
+                        )
+                        val pillBg = when (ps.level) {
+                            "danger" -> OutCrimson
+                            "warn" -> StrikeAmber
+                            else -> MaterialTheme.colorScheme.surfaceContainerHighest
+                        }
+                        val pillFg = when (ps.level) {
+                            "danger" -> Color.White
+                            "warn" -> Turf950
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+                        StatusCapsule(text = ps.alertText, containerColor = pillBg, contentColor = pillFg)
+                        if (st.rules.trackPitchLimits && pStats.officialPitchOverride == null && ps.pitches > 0) {
+                            SmallActionPill(
+                                text = "Lock ${ps.currentTierMax}P",
+                                icon = Icons.Rounded.Lock,
+                                onClick = { onLockPitchThreshold(pitcher.playerId, minOf(ps.pitches, ps.currentTierMax)) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InteractiveFieldDiamondCard(
+    st: DerivedGameState,
+    onTapBase: (Int) -> Unit,
+) {
+    val runner1 = st.bases[1]?.let { st.offense.findPlayer(it.playerId) }
+    val runner2 = st.bases[2]?.let { st.offense.findPlayer(it.playerId) }
+    val runner3 = st.bases[3]?.let { st.offense.findPlayer(it.playerId) }
+
+    BentoCard(contentPadding = PaddingValues(12.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(205.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(Turf900),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(runner1, runner2, runner3) {
+                        detectTapGestures { tapOffset ->
+                            val w = size.width.toFloat()
+                            val h = size.height.toFloat()
+                            val homePt = Offset(w * 0.5f, h * 0.86f)
+                            val secondPt = Offset(w * 0.5f, h * 0.20f)
+                            val firstPt = Offset(w * 0.77f, h * 0.53f)
+                            val thirdPt = Offset(w * 0.23f, h * 0.53f)
+                            val hitRadius = 56f
+                            when {
+                                hypot(tapOffset.x - firstPt.x, tapOffset.y - firstPt.y) <= hitRadius -> onTapBase(1)
+                                hypot(tapOffset.x - secondPt.x, tapOffset.y - secondPt.y) <= hitRadius -> onTapBase(2)
+                                hypot(tapOffset.x - thirdPt.x, tapOffset.y - thirdPt.y) <= hitRadius -> onTapBase(3)
+                            }
+                        }
+                    },
+            ) {
+                val w = size.width
+                val h = size.height
+                val homePt = Offset(w * 0.5f, h * 0.86f)
+                val secondPt = Offset(w * 0.5f, h * 0.20f)
+                val firstPt = Offset(w * 0.77f, h * 0.53f)
+                val thirdPt = Offset(w * 0.23f, h * 0.53f)
+                val moundPt = Offset(w * 0.5f, h * 0.54f)
+
+                // Outfield turf fan
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Turf500, Turf700, Turf900),
+                        center = moundPt,
+                        radius = w * 0.55f,
+                    ),
+                    radius = w * 0.48f,
+                    center = Offset(w * 0.5f, h * 0.52f),
+                )
+
+                // Foul lines
+                drawLine(
+                    color = Color.White.copy(alpha = 0.55f),
+                    start = homePt,
+                    end = Offset(w * 0.94f, h * 0.32f),
+                    strokeWidth = 3f,
+                )
+                drawLine(
+                    color = Color.White.copy(alpha = 0.55f),
+                    start = homePt,
+                    end = Offset(w * 0.06f, h * 0.32f),
+                    strokeWidth = 3f,
+                )
+
+                // Infield clay diamond
+                val dirtPath = Path().apply {
+                    moveTo(homePt.x, homePt.y + 10f)
+                    lineTo(firstPt.x + 18f, firstPt.y)
+                    lineTo(secondPt.x, secondPt.y - 16f)
+                    lineTo(thirdPt.x - 18f, thirdPt.y)
+                    close()
+                }
+                drawPath(path = dirtPath, color = ClayDirt)
+
+                // Inner grass diamond (for baseball; fastpitch softball uses full clay skin)
+                if (st.sport != "softball") {
+                    val innerGrass = Path().apply {
+                        moveTo(homePt.x, homePt.y - 18f)
+                        lineTo(firstPt.x - 18f, firstPt.y)
+                        lineTo(secondPt.x, secondPt.y + 18f)
+                        lineTo(thirdPt.x + 18f, thirdPt.y)
+                        close()
+                    }
+                    drawPath(path = innerGrass, color = Turf700)
+                }
+
+                // Basepaths
+                val basePath = Path().apply {
+                    moveTo(homePt.x, homePt.y)
+                    lineTo(firstPt.x, firstPt.y)
+                    lineTo(secondPt.x, secondPt.y)
+                    lineTo(thirdPt.x, thirdPt.y)
+                    close()
+                }
+                drawPath(path = basePath, color = Color.White.copy(alpha = 0.7f), style = Stroke(width = 3f))
+
+                // Pitching mound / circle
+                drawCircle(color = ClayDirt, radius = if (st.sport == "softball") 22f else 15f, center = moundPt)
+                if (st.sport == "softball") {
+                    drawCircle(color = Color.White, radius = 22f, center = moundPt, style = Stroke(width = 2f))
+                }
+                drawRect(
+                    color = Color.White,
+                    topLeft = Offset(moundPt.x - 7f, moundPt.y - 2f),
+                    size = Size(14f, 4f),
+                )
+
+                // Home plate
+                drawCircle(color = Color.White, radius = 9f, center = homePt)
+
+                // 1B, 2B, 3B Base Cushions (Gold glowing when occupied!)
+                listOf(
+                    Triple(1, firstPt, runner1 != null),
+                    Triple(2, secondPt, runner2 != null),
+                    Triple(3, thirdPt, runner3 != null),
+                ).forEach { (_, pt, occupied) ->
+                    if (occupied) {
+                        drawCircle(color = Gold400.copy(alpha = 0.35f), radius = 26f, center = pt)
+                    }
+                    rotate(degrees = 45f, pivot = pt) {
+                        drawRect(
+                            color = if (occupied) Gold400 else Color.White,
+                            topLeft = Offset(pt.x - 12f, pt.y - 12f),
+                            size = Size(24f, 24f),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Base Runner Interactive Pills (Tap any occupied base for SB / CS / WP / PB / PR / CR)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            listOf(3 to runner3, 2 to runner2, 1 to runner1).forEach { (baseNum, runner) ->
+                val occupied = runner != null
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onTapBase(baseNum) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (occupied) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = "${baseNum}B",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (occupied) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = runner?.let { "#${it.number} ${it.name.substringAfterLast(' ')}" } ?: "Empty",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (occupied) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = if (occupied) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PitchByPitchPad(
+    st: DerivedGameState,
+    onPitch: (String) -> Unit,
+    onOpenInPlay: () -> Unit,
+    onQuickOutcome: (String) -> Unit,
+) {
+    val tap = rememberHapticTap()
+    BentoCard(contentPadding = PaddingValues(14.dp)) {
+        Text("Pitch-by-Pitch Scorepad", style = MaterialTheme.typography.titleMedium)
+
+        // Primary 2x2 Tactile Pitch Buttons
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            PitchPadButton(
+                label = "BALL",
+                sub = "${st.balls} Balls",
+                bg = BallEmerald,
+                fg = Turf950,
+                modifier = Modifier.weight(1f),
+                onClick = { tap(); onPitch("BALL") },
+            )
+            PitchPadButton(
+                label = "CALLED STRIKE",
+                sub = "Looking (${st.strikes} S)",
+                bg = StrikeAmber,
+                fg = Turf950,
+                modifier = Modifier.weight(1f),
+                onClick = { tap(); onPitch("CALLED_STRIKE") },
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            PitchPadButton(
+                label = "SWING STRIKE",
+                sub = "Swing & Miss",
+                bg = OutCrimson,
+                fg = Color.White,
+                modifier = Modifier.weight(1f),
+                onClick = { tap(); onPitch("SWINGING_STRIKE") },
+            )
+            PitchPadButton(
+                label = "FOUL BALL",
+                sub = if (st.strikes < 2) "+1 Strike" else "Holds 2 Strikes",
+                bg = MaterialTheme.colorScheme.surfaceContainerHighest,
+                fg = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+                onClick = { tap(); onPitch("FOUL") },
+            )
+        }
+
+        // Big Ball In Play CTA + Quick Plate Events
+        ExpressivePrimaryButton(
+            text = "BALL IN PLAY / RECORD OUTCOME...",
+            icon = Icons.Rounded.SportsBaseball,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onOpenInPlay,
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            SmallActionPill(text = "Hit By Pitch (HBP)", onClick = { onQuickOutcome("HBP") })
+            SmallActionPill(text = "Auto IBB (0 P)", onClick = { onQuickOutcome("IBB") })
+            if (st.d3kEligible) {
+                SmallActionPill(
+                    text = "Dropped 3rd K (D3K)",
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    onClick = { onQuickOutcome("D3K") },
+                )
+            }
+            SmallActionPill(text = "Catcher Int. (CI)", onClick = { onQuickOutcome("CI") })
+        }
+    }
+}
+
+@Composable
+private fun PitchPadButton(
+    label: String,
+    sub: String,
+    bg: Color,
+    fg: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = bg, contentColor = fg),
+        contentPadding = PaddingValues(vertical = 13.dp, horizontal = 10.dp),
+        modifier = modifier.height(66.dp),
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+            Text(sub, style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.82f))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QuickAtBatPad(
+    st: DerivedGameState,
+    onSelectOutcome: (String) -> Unit,
+) {
+    BentoCard(contentPadding = PaddingValues(14.dp)) {
+        Text("Quick At-Bat Outcomes", style = MaterialTheme.typography.titleMedium)
+
+        OutcomeCategorySection("Base Hits", Presets.HITS, BallEmerald.copy(alpha = 0.18f), onSelectOutcome)
+        OutcomeCategorySection("Outs & Sacrifices", Presets.OUTS, OutCrimson.copy(alpha = 0.15f), onSelectOutcome)
+        val filteredSpecial = remember(st.d3kEligible) {
+            Presets.PASSES_AND_SPECIAL.filter { it.code != "D3K" || st.d3kEligible }
+        }
+        OutcomeCategorySection("Walks, Errors & Special", filteredSpecial, StrikeAmber.copy(alpha = 0.18f), onSelectOutcome)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OutcomeCategorySection(
+    title: String,
+    items: List<PlayOutcomeDef>,
+    tint: Color,
+    onSelect: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items.forEach { def ->
+                SmallActionPill(
+                    text = "${def.shortLabel} • ${def.label}",
+                    containerColor = tint,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    onClick = { onSelect(def.code) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoothScoreboardBody(
+    st: DerivedGameState,
+    vm: DiamondViewModel,
+) {
+    BentoCard {
+        Text("Stadium Booth Scoreboard Controls", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "Fast +/- scoreboard operator mode for press box or BICYFL/ballpark booth operation.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        BoothCounterRow(
+            label = "${st.away.name} (${st.away.shortName}) RUNS",
+            value = st.away.runs,
+            onMinus = { vm.pushEvent(GameEvent(type = "BOOTH_ADJUST", target = "AWAY_RUN", delta = -1)) },
+            onPlus = { vm.pushEvent(GameEvent(type = "BOOTH_ADJUST", target = "AWAY_RUN", delta = 1)) },
+        )
+        BoothCounterRow(
+            label = "${st.home.name} (${st.home.shortName}) RUNS",
+            value = st.home.runs,
+            onMinus = { vm.pushEvent(GameEvent(type = "BOOTH_ADJUST", target = "HOME_RUN", delta = -1)) },
+            onPlus = { vm.pushEvent(GameEvent(type = "BOOTH_ADJUST", target = "HOME_RUN", delta = 1)) },
+        )
+        BoothCounterRow(
+            label = "BALLS",
+            value = st.balls,
+            onMinus = { vm.pushEvent(GameEvent(type = "BOOTH_ADJUST", target = "BALL", delta = -1)) },
+            onPlus = { vm.pushEvent(GameEvent(type = "BOOTH_ADJUST", target = "BALL", delta = 1)) },
+        )
+        BoothCounterRow(
+            label = "STRIKES",
+            value = st.strikes,
+            onMinus = { vm.pushEvent(GameEvent(type = "BOOTH_ADJUST", target = "STRIKE", delta = -1)) },
+            onPlus = { vm.pushEvent(GameEvent(type = "BOOTH_ADJUST", target = "STRIKE", delta = 1)) },
+        )
+        BoothCounterRow(
+            label = "OUTS",
+            value = st.outs,
+            onMinus = { vm.pushEvent(GameEvent(type = "BOOTH_ADJUST", target = "OUT", delta = -1)) },
+            onPlus = { vm.pushEvent(GameEvent(type = "BOOTH_ADJUST", target = "OUT", delta = 1)) },
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallActionPill(
+                text = "Reset Count (0-0)",
+                onClick = { vm.pushEvent(GameEvent(type = "BOOTH_ADJUST", target = "RESET_COUNT")) },
+            )
+            SmallActionPill(
+                text = "+1 ${st.away.shortName} Hit",
+                onClick = { vm.pushEvent(GameEvent(type = "BOOTH_ADJUST", target = "AWAY_HIT", delta = 1)) },
+            )
+            SmallActionPill(
+                text = "+1 ${st.home.shortName} Hit",
+                onClick = { vm.pushEvent(GameEvent(type = "BOOTH_ADJUST", target = "HOME_HIT", delta = 1)) },
+            )
+        }
+        ExpressivePrimaryButton(
+            text = "Advance to Next Half-Inning",
+            modifier = Modifier.fillMaxWidth(),
+            onClick = { vm.pushEvent(GameEvent(type = "BOOTH_ADJUST", target = "NEXT_HALF")) },
+        )
+    }
+}
+
+@Composable
+private fun BoothCounterRow(
+    label: String,
+    value: Int,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit,
+) {
+    TonalListTile {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SmallActionPill(text = "−", onClick = onMinus)
+                Text(
+                    text = value.toString(),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                SmallActionPill(
+                    text = "+",
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    onClick = onPlus,
+                )
+            }
+        }
+    }
+}
+
+// ---- Modal Dialogs ----
+
+@Composable
+private fun InPlayOutcomePickerDialog(
+    st: DerivedGameState,
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Select Ball-In-Play Outcome") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutcomeCategorySection("Base Hits", Presets.HITS, BallEmerald.copy(alpha = 0.2f), onPick)
+                OutcomeCategorySection(
+                    "Outs & Sacrifices",
+                    Presets.OUTS.filter { it.code !in setOf("K", "KC") },
+                    OutCrimson.copy(alpha = 0.16f),
+                    onPick,
+                )
+                OutcomeCategorySection(
+                    "Errors, Fielder's Choice & Special",
+                    Presets.PASSES_AND_SPECIAL.filter { it.code != "D3K" || st.d3kEligible },
+                    StrikeAmber.copy(alpha = 0.2f),
+                    onPick,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlayConfirmationDialog(
+    code: String,
+    st: DerivedGameState,
+    fromQuickMode: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (GameEvent) -> Unit,
+) {
+    val defaults = remember(code, st.bases, st.outs) {
+        ScoreEngine.getSmartRunnerDefaults(code, st.bases, st.outs)
+    }
+    var batterTo by remember(defaults) { mutableIntStateOf(defaults.batterTo) }
+    var batterOut by remember(defaults) { mutableStateOf(defaults.batterOut) }
+    var runnerMoves by remember(defaults) { mutableStateOf(defaults.moves) }
+    var notation by remember(code) {
+        mutableStateOf(Presets.NOTATION_PRESETS[code]?.firstOrNull() ?: code)
+    }
+    var hitZone by remember { mutableStateOf("") }
+    var pitchesAdded by remember(code, fromQuickMode) {
+        val defaultP = when {
+            code == "IBB" && st.rules.autoIBBZeroPitches -> 0
+            !fromQuickMode -> 1
+            code in setOf("BB") -> 4
+            code in setOf("K", "KC", "D3K") -> 3
+            else -> 1
+        }
+        mutableIntStateOf(defaultP)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Confirm Play: $code") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val presetNotations = Presets.NOTATION_PRESETS[code].orEmpty()
+                if (presetNotations.isNotEmpty()) {
+                    Text("Quick Scorebook Notation", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        presetNotations.forEach { n ->
+                            FilterChip(
+                                selected = notation == n,
+                                onClick = { notation = n },
+                                label = { Text(n) },
+                            )
+                        }
+                    }
+                }
+
+                ModernTextField(
+                    value = notation,
+                    onValueChange = { notation = it },
+                    label = "Scorebook Notation (e.g., 6-3, F8, 1B)",
+                )
+
+                Text("Spray Zone (Optional)", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Presets.HIT_ZONES.forEach { z ->
+                        FilterChip(
+                            selected = hitZone == z,
+                            onClick = { hitZone = if (hitZone == z) "" else z },
+                            label = { Text(z) },
+                        )
+                    }
+                }
+
+                // Batter Destination
+                Text(
+                    text = "Batter (${st.currentBatter?.name ?: "Batter"}):",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(
+                        Triple("Out", true, 0),
+                        Triple("1B", false, 1),
+                        Triple("2B", false, 2),
+                        Triple("3B", false, 3),
+                        Triple("Home (Run)", false, 4),
+                    ).forEach { (lbl, isOut, dest) ->
+                        FilterChip(
+                            selected = (batterOut && isOut) || (!batterOut && batterTo == dest),
+                            onClick = {
+                                batterOut = isOut
+                                batterTo = dest
+                            },
+                            label = { Text(lbl) },
+                        )
+                    }
+                }
+
+                // Runner Destinations
+                runnerMoves.forEachIndexed { idx, mv ->
+                    val occ = st.bases[mv.from]
+                    val pl = occ?.let { st.offense.findPlayer(it.playerId) }
+                    Text(
+                        text = "Runner on ${mv.from}B (${pl?.let { "#${it.number} ${it.name}" } ?: "Runner"}):",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(
+                            Triple("Stay ${mv.from}B", false, mv.from),
+                            Triple("2B", false, 2),
+                            Triple("3B", false, 3),
+                            Triple("Score", false, 4),
+                            Triple("Out", true, mv.from),
+                        ).filter { (_, isOut, dest) -> isOut || dest >= mv.from }.forEach { (lbl, isOut, dest) ->
+                            FilterChip(
+                                selected = (mv.out && isOut) || (!mv.out && mv.to == dest),
+                                onClick = {
+                                    runnerMoves = runnerMoves.toMutableList().also { list ->
+                                        list[idx] = mv.copy(
+                                            to = dest,
+                                            out = isOut,
+                                            scored = !isOut && dest == 4,
+                                            rbi = !isOut && dest == 4 && code !in setOf("ROE", "DP"),
+                                        )
+                                    }
+                                },
+                                label = { Text(lbl) },
+                            )
+                        }
+                    }
+                }
+
+                if (fromQuickMode) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("Pitches on PA:", style = MaterialTheme.typography.labelMedium)
+                        SmallActionPill(text = "−", onClick = { pitchesAdded = max(0, pitchesAdded - 1) })
+                        Text(pitchesAdded.toString(), fontWeight = FontWeight.Bold)
+                        SmallActionPill(text = "+", onClick = { pitchesAdded += 1 })
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            ExpressivePrimaryButton(
+                text = "Record Play",
+                onClick = {
+                    onConfirm(
+                        GameEvent(
+                            type = "PLAY",
+                            code = code,
+                            notation = notation.ifBlank { code },
+                            location = hitZone,
+                            fromQuickMode = fromQuickMode,
+                            pitchesAdded = pitchesAdded,
+                            strikesAdded = if (code == "BB" || code == "HBP") 0 else max(1, pitchesAdded - 1),
+                            batterTo = batterTo,
+                            batterOut = batterOut,
+                            runnerMoves = runnerMoves,
+                        )
+                    )
+                },
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RunnerActionDialog(
+    baseNum: Int,
+    st: DerivedGameState,
+    onDismiss: () -> Unit,
+    onDispatch: (GameEvent) -> Unit,
+) {
+    val occ = st.bases[baseNum]
+    val runner = occ?.let { st.offense.findPlayer(it.playerId) }
+    val nextBase = (baseNum + 1).coerceAtMost(4)
+    val bench = remember(st.offense) {
+        val activeOnBases = st.bases.values.mapNotNull { it?.playerId }.toSet()
+        st.offense.roster.filter { p ->
+            p.playerId != occ?.playerId &&
+                !activeOnBases.contains(p.playerId) &&
+                (!st.offense.burnedIds.contains(p.playerId) || st.rules.allowReEntry)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${baseNum}B: ${runner?.let { "#${it.number} ${it.name}" } ?: "Runner"}") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Baserunning Events", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (st.rules.allowSteals) {
+                        SmallActionPill(
+                            text = if (nextBase == 4) "Steal Home (SB)" else "Steal ${nextBase}B (SB)",
+                            containerColor = BallEmerald.copy(alpha = 0.22f),
+                            onClick = {
+                                onDispatch(
+                                    GameEvent(
+                                        type = "RUNNER_EVENT",
+                                        action = "SB",
+                                        runnerMoves = listOf(RunnerMove(baseNum, nextBase, scored = nextBase == 4)),
+                                    )
+                                )
+                            },
+                        )
+                        SmallActionPill(
+                            text = "Caught Stealing (CS)",
+                            containerColor = OutCrimson.copy(alpha = 0.2f),
+                            onClick = {
+                                onDispatch(
+                                    GameEvent(
+                                        type = "RUNNER_EVENT",
+                                        action = "CS",
+                                        runnerMoves = listOf(RunnerMove(baseNum, nextBase, out = true)),
+                                    )
+                                )
+                            },
+                        )
+                    }
+                    SmallActionPill(
+                        text = "Pickoff Out (PO)",
+                        containerColor = OutCrimson.copy(alpha = 0.2f),
+                        onClick = {
+                            onDispatch(
+                                GameEvent(
+                                    type = "RUNNER_EVENT",
+                                    action = "PO",
+                                    runnerMoves = listOf(RunnerMove(baseNum, baseNum, out = true)),
+                                )
+                            )
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Wild Pitch (+1 Base)",
+                        onClick = {
+                            onDispatch(
+                                GameEvent(
+                                    type = "RUNNER_EVENT",
+                                    action = "WP",
+                                    runnerMoves = listOf(RunnerMove(baseNum, nextBase, scored = nextBase == 4)),
+                                )
+                            )
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Passed Ball (+1 Base)",
+                        onClick = {
+                            onDispatch(
+                                GameEvent(
+                                    type = "RUNNER_EVENT",
+                                    action = "PB",
+                                    runnerMoves = listOf(RunnerMove(baseNum, nextBase, scored = nextBase == 4)),
+                                )
+                            )
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Balk (All +1)",
+                        onClick = {
+                            val allMoves = listOf(3, 2, 1).mapNotNull { b ->
+                                if (st.bases[b] != null) RunnerMove(b, minOf(4, b + 1), scored = b == 3) else null
+                            }
+                            onDispatch(GameEvent(type = "RUNNER_EVENT", action = "BK", runnerMoves = allMoves))
+                        },
+                    )
+                    if (baseNum < 3) {
+                        SmallActionPill(
+                            text = "Score Run",
+                            containerColor = Gold400.copy(alpha = 0.3f),
+                            onClick = {
+                                onDispatch(
+                                    GameEvent(
+                                        type = "RUNNER_EVENT",
+                                        action = "ADV",
+                                        runnerMoves = listOf(RunnerMove(baseNum, 4, scored = true)),
+                                    )
+                                )
+                            },
+                        )
+                    }
+                }
+
+                if (bench.isNotEmpty()) {
+                    Text("Pinch / Courtesy Runner", style = MaterialTheme.typography.labelMedium)
+                    bench.take(8).forEach { rep ->
+                        TonalListTile {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("#${rep.number} ${rep.name}", style = MaterialTheme.typography.bodySmall)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    SmallActionPill(
+                                        text = "Pinch Run",
+                                        onClick = {
+                                            onDispatch(
+                                                GameEvent(
+                                                    type = "RUNNER_EVENT",
+                                                    action = "PINCH_RUNNER",
+                                                    base = baseNum,
+                                                    replacementPlayerId = rep.playerId,
+                                                )
+                                            )
+                                        },
+                                    )
+                                    if (st.rules.courtesyRunner) {
+                                        SmallActionPill(
+                                            text = "Courtesy",
+                                            onClick = {
+                                                onDispatch(
+                                                    GameEvent(
+                                                        type = "RUNNER_EVENT",
+                                                        action = "COURTESY_RUNNER",
+                                                        base = baseNum,
+                                                        replacementPlayerId = rep.playerId,
+                                                    )
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+@Composable
+private fun DefensiveSubDialog(
+    st: DerivedGameState,
+    onDismiss: () -> Unit,
+    onApply: (String, Map<String, String>, String) -> Unit,
+) {
+    var sideKey by remember { mutableStateOf(st.defenseKey) }
+    val side = if (sideKey == "away") st.away else st.home
+    var selectedPitcherId by remember(side) { mutableStateOf(side.defense["P"] ?: "") }
+
+    val tbmWarning = st.threeBatterStatus?.let { !it.met && sideKey == st.defenseKey && selectedPitcherId != side.defense["P"] } == true
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Pitching Change & Defense") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SegmentedPillRow(
+                    options = listOf("away" to st.away.shortName, "home" to st.home.shortName),
+                    selected = sideKey,
+                    onSelect = { sideKey = it },
+                )
+
+                if (tbmWarning) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = StrikeAmber.copy(alpha = 0.22f),
+                    ) {
+                        Text(
+                            text = "3-Batter Minimum Notice: Current pitcher has faced ${st.threeBatterStatus?.bf ?: 0}/3 batters this half-inning (allowed for injury).",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
+                }
+
+                Text("Select Active Pitcher (${side.name}):", style = MaterialTheme.typography.labelMedium)
+                val candidates = remember(side) {
+                    side.roster.sortedBy { if (it.primaryPos == "P") 0 else 1 }
+                }
+                candidates.forEach { pl ->
+                    val burned = !st.rules.allowReEntry && side.burnedPitcherIds.contains(pl.playerId)
+                    TonalListTile(
+                        onClick = if (!burned) ({ selectedPitcherId = pl.playerId }) else null,
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "#${pl.number} ${pl.name} (${pl.throwsHand}HP • ${pl.primaryPos})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (pl.playerId == selectedPitcherId) FontWeight.ExtraBold else FontWeight.Normal,
+                            )
+                            if (pl.playerId == selectedPitcherId) {
+                                StatusCapsule(text = "ON MOUND")
+                            } else if (burned) {
+                                StatusCapsule(
+                                    text = "BURNED",
+                                    containerColor = OutCrimson.copy(alpha = 0.2f),
+                                    contentColor = OutCrimson,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            ExpressivePrimaryButton(
+                text = "Save Mound / Defense",
+                onClick = {
+                    val nextDef = side.defense.toMutableMap()
+                    nextDef["P"] = selectedPitcherId
+                    val pName = side.findPlayer(selectedPitcherId)?.name ?: "Pitcher"
+                    onApply(sideKey, nextDef, "Pitcher -> $pName")
+                },
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun LineupSubDialog(
+    st: DerivedGameState,
+    onDismiss: () -> Unit,
+    onApply: (GameEvent) -> Unit,
+) {
+    var sideKey by remember { mutableStateOf(st.offenseKey) }
+    val side = if (sideKey == "away") st.away else st.home
+    var slotIdx by remember(side) { mutableIntStateOf(side.batterIdx.coerceIn(0, max(0, side.lineup.lastIndex))) }
+    val inLineupIds = side.lineup.map { it.playerId }.toSet()
+    val bench = side.roster.filter { p ->
+        !inLineupIds.contains(p.playerId) && (st.rules.allowReEntry || !side.burnedIds.contains(p.playerId))
+    }
+    var customNum by remember { mutableStateOf("") }
+    var customName by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Pinch Hitter / Lineup Sub") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SegmentedPillRow(
+                    options = listOf("away" to st.away.shortName, "home" to st.home.shortName),
+                    selected = sideKey,
+                    onSelect = { sideKey = it },
+                )
+
+                Text("1. Choose Batting Order Slot:", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    side.lineup.forEachIndexed { idx, s ->
+                        FilterChip(
+                            selected = idx == slotIdx,
+                            onClick = { slotIdx = idx },
+                            label = { Text("${idx + 1}. #${s.number} ${s.name.substringAfterLast(' ')}") },
+                        )
+                    }
+                }
+
+                if (bench.isNotEmpty()) {
+                    Text("2. Tap Bench Player to Sub In:", style = MaterialTheme.typography.labelMedium)
+                    bench.forEach { pl ->
+                        TonalListTile(
+                            onClick = {
+                                onApply(
+                                    GameEvent(
+                                        type = "LINEUP_SUB",
+                                        side = sideKey,
+                                        mode = "sub",
+                                        slotIdx = slotIdx,
+                                        subPlayer = pl,
+                                    )
+                                )
+                            },
+                        ) {
+                            Text("#${pl.number} ${pl.name} (${pl.bats}/${pl.throwsHand} • ${pl.primaryPos})", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                Text("Or Add Walk-Up / Late Player:", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ModernTextField(
+                        value = customNum,
+                        onValueChange = { customNum = it },
+                        label = "#",
+                        modifier = Modifier.width(76.dp),
+                    )
+                    ModernTextField(
+                        value = customName,
+                        onValueChange = { customName = it },
+                        label = "Player Name",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (customName.isNotBlank()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SmallActionPill(
+                            text = "Sub Into Slot #${slotIdx + 1}",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            onClick = {
+                                onApply(
+                                    GameEvent(
+                                        type = "LINEUP_SUB",
+                                        side = sideKey,
+                                        mode = "sub",
+                                        slotIdx = slotIdx,
+                                        subPlayer = LineupSlot("pl_${System.nanoTime()}", customNum.ifBlank { "0" }, customName.trim()),
+                                    )
+                                )
+                            },
+                        )
+                        SmallActionPill(
+                            text = "Append to Bottom",
+                            onClick = {
+                                onApply(
+                                    GameEvent(
+                                        type = "LINEUP_SUB",
+                                        side = sideKey,
+                                        mode = "add",
+                                        subPlayer = LineupSlot("pl_${System.nanoTime()}", customNum.ifBlank { "0" }, customName.trim()),
+                                    )
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+@Composable
+private fun ManualOverrideDialog(
+    st: DerivedGameState,
+    onDismiss: () -> Unit,
+    onApply: (GameEvent) -> Unit,
+) {
+    var balls by remember { mutableIntStateOf(st.balls) }
+    var strikes by remember { mutableIntStateOf(st.strikes) }
+    var outs by remember { mutableIntStateOf(st.outs) }
+    var batterIdx by remember { mutableIntStateOf(st.offense.batterIdx) }
+    var b1 by remember { mutableStateOf(st.bases[1]?.playerId ?: "") }
+    var b2 by remember { mutableStateOf(st.bases[2]?.playerId ?: "") }
+    var b3 by remember { mutableStateOf(st.bases[3]?.playerId ?: "") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Manual Situation Override") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Balls: $balls", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (0..3).forEach { v -> FilterChip(selected = balls == v, onClick = { balls = v }, label = { Text("$v B") }) }
+                }
+                Text("Strikes: $strikes", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (0..2).forEach { v -> FilterChip(selected = strikes == v, onClick = { strikes = v }, label = { Text("$v S") }) }
+                }
+                Text("Outs: $outs", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (0..2).forEach { v -> FilterChip(selected = outs == v, onClick = { outs = v }, label = { Text("$v Out") }) }
+                }
+
+                listOf(Triple(1, b1) { v: String -> b1 = v }, Triple(2, b2) { v: String -> b2 = v }, Triple(3, b3) { v: String -> b3 = v })
+                    .forEach { (baseNum, curId, setter) ->
+                        Text("${baseNum}B Runner:", style = MaterialTheme.typography.labelMedium)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            FilterChip(selected = curId.isBlank(), onClick = { setter("") }, label = { Text("Empty") })
+                            st.offense.lineup.forEach { pl ->
+                                FilterChip(
+                                    selected = curId == pl.playerId,
+                                    onClick = { setter(pl.playerId) },
+                                    label = { Text("#${pl.number} ${pl.name.substringAfterLast(' ')}") },
+                                )
+                            }
+                        }
+                    }
+            }
+        },
+        confirmButton = {
+            ExpressivePrimaryButton(
+                text = "Apply Situation",
+                onClick = {
+                    val baseMap = mutableMapOf<Int, String>()
+                    if (b1.isNotBlank()) baseMap[1] = b1
+                    if (b2.isNotBlank()) baseMap[2] = b2
+                    if (b3.isNotBlank()) baseMap[3] = b3
+                    onApply(
+                        GameEvent(
+                            type = "MANUAL_OVERRIDE",
+                            overrideBalls = balls,
+                            overrideStrikes = strikes,
+                            overrideOuts = outs,
+                            overrideBatterIdx = batterIdx,
+                            overrideBases = baseMap,
+                        )
+                    )
+                },
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun AbsChallengeDialog(
+    st: DerivedGameState,
+    hasPriorPitch: Boolean,
+    onDismiss: () -> Unit,
+    onOverturnFlipPitch: (String) -> Unit,
+    onRecordResult: (String, Boolean) -> Unit,
+) {
+    var side by remember { mutableStateOf(st.offenseKey) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("ABS Pitch Challenge") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SegmentedPillRow(
+                    options = listOf(
+                        "away" to "${st.away.shortName} (${st.away.absChallengesLeft} left)",
+                        "home" to "${st.home.shortName} (${st.home.absChallengesLeft} left)",
+                    ),
+                    selected = side,
+                    onSelect = { side = it },
+                )
+                if (hasPriorPitch) {
+                    ExpressivePrimaryButton(
+                        text = "Overturned — Flip Last Pitch (Ball↔Strike)",
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { onOverturnFlipPitch(side) },
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SmallActionPill(
+                        text = "Call Upheld (−1 ABS)",
+                        containerColor = OutCrimson.copy(alpha = 0.2f),
+                        onClick = { onRecordResult(side, false) },
+                    )
+                    SmallActionPill(
+                        text = "Overturned (Keep ABS)",
+                        onClick = { onRecordResult(side, true) },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+@Composable
+private fun ReplayChallengeDialog(
+    st: DerivedGameState,
+    onDismiss: () -> Unit,
+    onRecord: (String, Boolean) -> Unit,
+) {
+    var side by remember { mutableStateOf(st.offenseKey) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Manager Replay Challenge") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SegmentedPillRow(
+                    options = listOf(
+                        "away" to "${st.away.shortName} (${st.away.replayChallengesLeft} left)",
+                        "home" to "${st.home.shortName} (${st.home.replayChallengesLeft} left)",
+                    ),
+                    selected = side,
+                    onSelect = { side = it },
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ExpressivePrimaryButton(
+                        text = "Overturned (Keep)",
+                        onClick = { onRecord(side, true) },
+                    )
+                    SmallActionPill(
+                        text = "Call Stands (−1)",
+                        containerColor = OutCrimson.copy(alpha = 0.2f),
+                        onClick = { onRecord(side, false) },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}

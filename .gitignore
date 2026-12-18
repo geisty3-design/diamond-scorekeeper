@@ -1,9 +1,11 @@
 android/build-cli/
+android/build/
 android/app/build/
 android/.gradle/
 android/local.properties
 android/keystore/*.jks
 *.apk
+*.apk.idsig
 *.aab
 .DS_Store
 Thumbs.db

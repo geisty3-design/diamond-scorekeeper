@@ -1,0 +1,77 @@
+package com.chadgeist.diamondscorekeeper
+
+import com.chadgeist.diamondscorekeeper.domain.GameEvent
+import com.chadgeist.diamondscorekeeper.domain.GameModel
+import com.chadgeist.diamondscorekeeper.domain.GameSideSetup
+import com.chadgeist.diamondscorekeeper.domain.LineupSlot
+import com.chadgeist.diamondscorekeeper.domain.Presets
+import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ScoreEngineTest {
+
+    private fun sampleSide(name: String, short: String): GameSideSetup {
+        val slots = (1..9).map { idx ->
+            val pos = Presets.POSITIONS[idx].code // C..RF for 1..8, SF for 9 -> override 9 as DH
+            LineupSlot(
+                playerId = "${short}_p$idx",
+                number = "$idx",
+                name = "$short Batter $idx",
+                age = 25,
+                startPos = if (idx <= 8) pos else "DH",
+            )
+        }
+        val sp = LineupSlot("${short}_sp", "45", "$short Ace", 28, primaryPos = "P")
+        val rp = LineupSlot("${short}_rp", "50", "$short Closer", 26, primaryPos = "P")
+        val def = mutableMapOf("P" to sp.playerId)
+        slots.filter { it.startPos != "DH" }.forEach { def[it.startPos] = it.playerId }
+        return GameSideSetup(
+            teamId = "tm_$short",
+            name = name,
+            shortName = short,
+            lineup = slots,
+            roster = slots + listOf(sp, rp),
+            defense = def,
+        )
+    }
+
+    @Test
+    fun mlbProRules_autoIbbZeroPitches_threeBatterMin_andDisengagementBalk() {
+        val mlbRules = Presets.RULE_PRESETS.first { it.id == "mlb-regular" }.rules
+        val baseGame = GameModel(
+            id = "g1",
+            sport = "baseball",
+            presetId = "mlb-regular",
+            rules = mlbRules,
+            date = "2026-07-04",
+            away = sampleSide("Phillies", "PHI"),
+            home = sampleSide("Pirates", "PIT"),
+            events = listOf(
+                // 0-pitch Auto IBB puts runner on 1B
+                GameEvent(type = "PLAY", code = "IBB", notation = "IBB", batterTo = 1),
+                // 3 disengagements -> 3rd triggers balk advancing R1 -> 2B!
+                GameEvent(type = "DISENGAGEMENT"),
+                GameEvent(type = "DISENGAGEMENT"),
+                GameEvent(type = "DISENGAGEMENT"),
+            ),
+        )
+
+        val st = ScoreEngine.deriveGameState(baseGame)
+        assertEquals(0, st.currentPitcherStats?.pitches)
+        assertEquals(1, st.currentPitcherStats?.ibb)
+        assertEquals(1, st.currentPitcherStats?.bk)
+        assertEquals("PHI_p1", st.bases[2]?.playerId)
+        assertFalse(st.threeBatterStatus?.met ?: true)
+        assertEquals(1, st.threeBatterStatus?.bf)
+    }
+
+    @Test
+    fun pitchSmartRestCalculator_respectsFinishBatterLock() {
+        val lockedStatus = ScoreEngine.computePitchStatus(pitches = 38, leagueAge = 11, officialOverride = 35)
+        assertEquals(1, lockedStatus.restDays)
+        assertEquals("2026-06-12", ScoreEngine.calculateEligibleReturnDate("2026-06-10", lockedStatus.restDays))
+    }
+}

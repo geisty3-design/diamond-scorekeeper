@@ -1,36 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.chadgeist.diamondscorekeeper"
-    android:versionCode="5"
-    android:versionName="4.1.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Optional live MLB & MiLB Stats API roster sync + GitHub Releases OTA updater; app works 100% offline -->
+    <!-- Network access for GitHub Release OTA updates and live MLB/MiLB roster sync -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Optional silent Lock-Screen & Status-Bar Live Scoreboard card during active games -->
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- In-app GitHub Releases OTA APK Auto-Updater (matches Geist Command Center) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <uses-sdk
-        android:minSdkVersion="26"
-        android:targetSdkVersion="36" />
+    <!-- Package visibility to one-tap launch native Geist Command Center app -->
+    <queries>
+        <package android:name="com.geist.commandcenter" />
+    </queries>
 
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
-        android:hardwareAccelerated="true"
         android:enableOnBackInvokedCallback="true"
         android:supportsRtl="true"
-        android:usesCleartextTraffic="false"
-        android:theme="@style/AppTheme">
+        android:theme="@style/Theme.DiamondScorekeeper">
 
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|smallestScreenSize"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -39,10 +32,13 @@
         </activity>
 
         <provider
-            android:name=".ApkUpdateProvider"
-            android:authorities="com.chadgeist.diamondscorekeeper.apkprovider"
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
             android:exported="false"
-            android:grantUriPermissions="true" />
-
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>

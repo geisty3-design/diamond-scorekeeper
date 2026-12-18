@@ -1,0 +1,524 @@
+package com.chadgeist.diamondscorekeeper.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddCircle
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Scoreboard
+import androidx.compose.material.icons.rounded.SportsBaseball
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.chadgeist.diamondscorekeeper.BuildConfig
+import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
+import com.chadgeist.diamondscorekeeper.ui.components.rememberHapticTap
+import com.chadgeist.diamondscorekeeper.ui.screens.GamesHomeScreen
+import com.chadgeist.diamondscorekeeper.ui.screens.LiveScoringScreen
+import com.chadgeist.diamondscorekeeper.ui.screens.NewGameScreen
+import com.chadgeist.diamondscorekeeper.ui.screens.ScorebookScreen
+import com.chadgeist.diamondscorekeeper.ui.screens.TeamsScreen
+import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
+import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
+import com.chadgeist.diamondscorekeeper.ui.theme.Gold500
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf700
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf800
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
+
+private data class NavTabMeta(
+    val tab: DiamondTab,
+    val label: String,
+    val icon: ImageVector,
+)
+
+private val NAV_TABS = listOf(
+    NavTabMeta(DiamondTab.GAMES, "Games", Icons.Rounded.Scoreboard),
+    NavTabMeta(DiamondTab.NEW_GAME, "New", Icons.Rounded.AddCircle),
+    NavTabMeta(DiamondTab.LIVE, "Live", Icons.Rounded.SportsBaseball),
+    NavTabMeta(DiamondTab.SCOREBOOK, "Book", Icons.Rounded.MenuBook),
+    NavTabMeta(DiamondTab.TEAMS, "Teams", Icons.Rounded.Groups),
+)
+
+@Composable
+fun DiamondApp(
+    state: DiamondUiState,
+    vm: DiamondViewModel,
+) {
+    val context = LocalContext.current
+    val tap = rememberHapticTap()
+    var showUpdateDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        vm.checkForUpdates(silentIfUpToDate = true)
+    }
+
+    LaunchedEffect(state.toastMessage) {
+        val msg = state.toastMessage
+        if (!msg.isNullOrBlank()) {
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            vm.clearToast()
+        }
+    }
+
+    val currentlyDark = when (state.themeMode) {
+        "dark" -> true
+        "light" -> false
+        else -> isSystemInDarkTheme()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // =================================================================
+            // ANDROID 18 EDGE-TO-EDGE TRANSLUCENT EXPRESSIVE HEADER
+            // =================================================================
+            Surface(
+                color = MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // Brand Crest
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    tap()
+                                    vm.selectTab(DiamondTab.GAMES)
+                                },
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Brush.linearGradient(listOf(Turf800, Turf700))),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.SportsBaseball,
+                                    contentDescription = "Diamond Scorekeeper",
+                                    tint = Gold400,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Diamond",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                )
+                                Text(
+                                    text = "Scorekeeper · v${BuildConfig.VERSION_NAME}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        // Spatial Circular Tonal Action Pills
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            // Cross-launch Geist Command Center
+                            HeaderCircleButton(
+                                icon = Icons.Rounded.Explore,
+                                contentDescription = "Open Geist Command Center",
+                                onClick = {
+                                    tap()
+                                    val launchIntent = context.packageManager.getLaunchIntentForPackage("com.geist.commandcenter")
+                                    if (launchIntent != null) {
+                                        context.startActivity(launchIntent)
+                                    } else {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse("https://geisty3-design.github.io/geist-command-center/"))
+                                        )
+                                    }
+                                },
+                            )
+
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                HeaderCircleButton(
+                                    icon = Icons.Rounded.Palette,
+                                    contentDescription = "Toggle Pixel Material You Wallpaper Palette",
+                                    active = state.dynamicColor,
+                                    onClick = {
+                                        tap()
+                                        vm.toggleDynamicColor()
+                                    },
+                                )
+                            }
+
+                            HeaderCircleButton(
+                                icon = Icons.Rounded.SystemUpdate,
+                                contentDescription = "OTA App Updates",
+                                active = state.updateInfo?.isNewer == true,
+                                onClick = {
+                                    tap()
+                                    showUpdateDialog = true
+                                },
+                            )
+
+                            HeaderCircleButton(
+                                icon = if (currentlyDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                contentDescription = "Cycle Theme",
+                                onClick = {
+                                    tap()
+                                    vm.cycleThemeMode()
+                                },
+                            )
+                        }
+                    }
+
+                    // Live Game Return Capsule when browsing away from LIVE tab
+                    val activeDerived = state.activeDerived
+                    if (state.currentTab != DiamondTab.LIVE && activeDerived != null && !activeDerived.isOver) {
+                        Surface(
+                            shape = CircleShape,
+                            color = BallEmerald.copy(alpha = 0.2f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(CircleShape)
+                                .clickable {
+                                    tap()
+                                    vm.selectTab(DiamondTab.LIVE)
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "LIVE: ${activeDerived.away.shortName} ${activeDerived.away.runs} — ${activeDerived.home.shortName} ${activeDerived.home.runs} (${if (activeDerived.half == "top") "▲" else "▼"}${activeDerived.inning} • ${activeDerived.balls}-${activeDerived.strikes})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "Score →",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                            }
+                        }
+                    }
+
+                    // OTA Update Banner when a newer GitHub Release exists
+                    val latest = state.updateInfo
+                    if (latest != null && latest.isNewer) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Gold500,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(CircleShape)
+                                .clickable { showUpdateDialog = true },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Update ${latest.tagName} ready for Pixel 10 Pro XL",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Turf950,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "Install →",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Turf950,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // =================================================================
+            // SPRING-ANIMATED CONTENT STAGE
+            // =================================================================
+            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                if (!state.isReady) {
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                } else {
+                    AnimatedContent(
+                        targetState = state.currentTab,
+                        transitionSpec = {
+                            fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMedium)) togetherWith
+                                fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMedium))
+                        },
+                        label = "diamondTabTransition",
+                    ) { targetTab ->
+                        when (targetTab) {
+                            DiamondTab.GAMES -> GamesHomeScreen(state = state, vm = vm)
+                            DiamondTab.NEW_GAME -> NewGameScreen(state = state, vm = vm)
+                            DiamondTab.LIVE -> LiveScoringScreen(state = state, vm = vm)
+                            DiamondTab.SCOREBOOK -> ScorebookScreen(state = state, vm = vm)
+                            DiamondTab.TEAMS -> TeamsScreen(state = state, vm = vm)
+                        }
+                    }
+                }
+            }
+        }
+
+        // =====================================================================
+        // ANDROID 18 FLOATING SPATIAL CAPSULE NAVIGATION DOCK
+        // =====================================================================
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(36.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f),
+                shadowElevation = 14.dp,
+                tonalElevation = 6.dp,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    NAV_TABS.forEach { meta ->
+                        val isSelected = state.currentTab == meta.tab
+                        val pillBg by animateColorAsState(
+                            targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            label = "navPillBg",
+                        )
+                        val iconTint by animateColorAsState(
+                            targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            label = "navIconTint",
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .height(46.dp)
+                                .clip(CircleShape)
+                                .background(pillBg)
+                                .clickable {
+                                    tap()
+                                    vm.selectTab(meta.tab)
+                                }
+                                .padding(horizontal = if (isSelected) 15.dp else 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = meta.icon,
+                                contentDescription = meta.label,
+                                tint = iconTint,
+                                modifier = Modifier.size(21.dp),
+                            )
+                            AnimatedVisibility(
+                                visible = isSelected,
+                                enter = fadeIn() + expandHorizontally(
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMedium,
+                                    )
+                                ),
+                                exit = fadeOut() + shrinkHorizontally(),
+                            ) {
+                                Row {
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = meta.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = iconTint,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // OTA GitHub Releases Updater Dialog
+    if (showUpdateDialog) {
+        AlertDialog(
+            onDismissRequest = { showUpdateDialog = false },
+            title = { Text("Diamond Scorekeeper OTA Updates") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Installed: v${BuildConfig.VERSION_NAME} (Pure Native Kotlin + Jetpack Compose)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "GitHub Repo: ${state.githubRepo}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    state.updateInfo?.let { info ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = if (info.isNewer) "New Release Available: ${info.tagName}"
+                                    else "Up to date with latest release (${info.tagName})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                if (info.releaseNotes.isNotBlank()) {
+                                    Text(
+                                        text = info.releaseNotes,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    state.downloadProgress?.let { pct ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Downloading signed APK... $pct%", style = MaterialTheme.typography.labelMedium)
+                            LinearProgressIndicator(
+                                progress = { pct / 100f },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                val info = state.updateInfo
+                if (info != null && info.isNewer && info.apkDownloadUrl.isNotBlank()) {
+                    ExpressivePrimaryButton(
+                        text = "Download & Install ${info.tagName}",
+                        enabled = state.downloadProgress == null,
+                        onClick = { vm.downloadAndInstallUpdate() },
+                    )
+                } else {
+                    ExpressivePrimaryButton(
+                        text = if (state.isCheckingUpdate) "Checking..." else "Check GitHub Releases",
+                        enabled = !state.isCheckingUpdate,
+                        onClick = { vm.checkForUpdates(silentIfUpToDate = false) },
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUpdateDialog = false }) { Text("Close") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun HeaderCircleButton(
+    icon: ImageVector,
+    contentDescription: String,
+    active: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(19.dp),
+            )
+        }
+    }
+}

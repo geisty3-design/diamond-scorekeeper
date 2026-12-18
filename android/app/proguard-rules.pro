@@ -1,0 +1,2 @@
+-keep class com.chadgeist.diamondscorekeeper.data.** { *; }
+-keep class com.chadgeist.diamondscorekeeper.domain.** { *; }

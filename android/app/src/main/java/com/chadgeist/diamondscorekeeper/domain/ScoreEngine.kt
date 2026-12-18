@@ -1,0 +1,1256 @@
+package com.chadgeist.diamondscorekeeper.domain
+
+import java.time.LocalDate
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+data class SmartPlayDefaults(
+    val batterTo: Int,
+    val batterOut: Boolean,
+    val moves: List<RunnerMove>,
+)
+
+object ScoreEngine {
+
+    fun todayIso(): String = LocalDate.now().toString()
+
+    fun formatIp(outsRecorded: Int): String = "${outsRecorded / 3}.${outsRecorded % 3}"
+
+    fun fmtRate(num: Double, den: Double): String {
+        if (den <= 0.0) return ".000"
+        val v = num / den
+        val raw = String.format(Locale.US, "%.3f", v)
+        return if (v >= 1.0) raw else raw.removePrefix("0")
+    }
+
+    private class MutableSideRuntime(setup: GameSideSetup, rules: GameRules) {
+        val teamId: String? = setup.teamId
+        val name: String = setup.name
+        val shortName: String = setup.shortName
+        val colorHex: String = setup.colorHex
+        val lineup: MutableList<LineupSlot> = setup.lineup.toMutableList()
+        val roster: MutableList<LineupSlot> = (if (setup.roster.isNotEmpty()) setup.roster else setup.lineup).toMutableList()
+        val defense: MutableMap<String, String> = setup.defense.toMutableMap()
+
+        var runs: Int = 0
+        var hits: Int = 0
+        var errors: Int = 0
+        val inningRuns: MutableMap<Int, Int> = mutableMapOf()
+        var batterIdx: Int = 0
+        val batterStats: MutableMap<String, BatterStats> = linkedMapOf()
+        val pitcherStats: MutableMap<String, PitcherStats> = linkedMapOf()
+        val pitcherOrder: MutableList<String> = mutableListOf()
+        val fairPlay: MutableMap<String, FairPlayStats> = linkedMapOf()
+        val scorebook: MutableMap<Int, MutableMap<Int, MutableList<ScorebookCell>>> = mutableMapOf()
+        val burnedIds: MutableSet<String> = mutableSetOf()
+        val burnedPitcherIds: MutableSet<String> = mutableSetOf()
+        var stintBF: Int = 0
+        var stintCompletedHalf: Boolean = false
+        var moundVisitsLeft: Int = rules.moundVisitLimit
+        var moundVisitsUsed: Int = 0
+        var absChallengesLeft: Int = rules.absChallengeLimit
+        var replayChallengesLeft: Int = rules.replayChallengeLimit
+
+        init {
+            lineup.forEachIndexed { idx, p ->
+                batterStats[p.playerId] = BatterStats(p.playerId, p.number, p.name)
+                fairPlay[p.playerId] = FairPlayStats()
+                scorebook[idx] = mutableMapOf()
+            }
+            roster.forEach { p ->
+                if (!fairPlay.containsKey(p.playerId)) fairPlay[p.playerId] = FairPlayStats()
+            }
+            ensureCurrentPitcherRegistered()
+            advancePastFlexIfNeeded()
+        }
+
+        fun findPlayer(pid: String?): LineupSlot? {
+            if (pid.isNullOrBlank()) return null
+            return lineup.find { it.playerId == pid } ?: roster.find { it.playerId == pid }
+        }
+
+        fun ensureCurrentPitcherRegistered() {
+            val pid = defense["P"] ?: return
+            if (pid.isBlank()) return
+            if (!pitcherStats.containsKey(pid)) {
+                val pl = findPlayer(pid) ?: LineupSlot(pid, "?", "Pitcher", 25, "R", "R", "P")
+                pitcherStats[pid] = PitcherStats(pl.playerId, pl.number, pl.name, pl.age, pl.throwsHand)
+                pitcherOrder.add(pid)
+            }
+        }
+
+        fun advancePastFlexIfNeeded() {
+            if (lineup.isEmpty()) return
+            var guard = 0
+            while (lineup[batterIdx].isFlexOnly && guard < lineup.size) {
+                batterIdx = (batterIdx + 1) % lineup.size
+                guard++
+            }
+        }
+
+        fun pushCell(slotIdx: Int, inn: Int, cell: ScorebookCell) {
+            val slotMap = scorebook.getOrPut(slotIdx) { mutableMapOf() }
+            val list = slotMap.getOrPut(inn) { mutableListOf() }
+            list.add(cell)
+        }
+
+        fun markCellBase(slotIdx: Int, inn: Int, baseNum: Int, scored: Boolean) {
+            val list = scorebook[slotIdx]?.get(inn) ?: return
+            val last = list.lastOrNull() ?: return
+            last.maxBase = max(last.maxBase, baseNum)
+            if (scored) last.scored = true
+        }
+
+        fun markCellOut(slotIdx: Int, inn: Int, outNum: Int) {
+            val list = scorebook[slotIdx]?.get(inn) ?: return
+            val last = list.lastOrNull() ?: return
+            last.outNum = outNum
+        }
+
+        fun toImmutable(): SideDerivedState = SideDerivedState(
+            teamId = teamId,
+            name = name,
+            shortName = shortName,
+            colorHex = colorHex,
+            lineup = lineup.toList(),
+            roster = roster.toList(),
+            defense = defense.toMap(),
+            runs = runs,
+            hits = hits,
+            errors = errors,
+            inningRuns = inningRuns.toMap(),
+            batterIdx = batterIdx,
+            batterStats = batterStats.toMap(),
+            pitcherStats = pitcherStats.toMap(),
+            pitcherOrder = pitcherOrder.toList(),
+            fairPlay = fairPlay.toMap(),
+            scorebook = scorebook.mapValues { (_, m) -> m.mapValues { (_, l) -> l.toList() } },
+            burnedIds = burnedIds.toSet(),
+            burnedPitcherIds = burnedPitcherIds.toSet(),
+            moundVisitsLeft = moundVisitsLeft,
+            moundVisitsUsed = moundVisitsUsed,
+            absChallengesLeft = absChallengesLeft,
+            replayChallengesLeft = replayChallengesLeft,
+        )
+    }
+
+    fun deriveGameState(game: GameModel): DerivedGameState {
+        val rules = game.rules
+        val regInnings = max(1, rules.innings)
+
+        val away = MutableSideRuntime(game.away, rules)
+        val home = MutableSideRuntime(game.home, rules)
+
+        var inning = 1
+        var half = "top"
+        var outs = 0
+        var balls = 0
+        var strikes = 0
+        var halfRuns = 0
+        var disengagements = 0
+        var isOver = game.status == "final"
+        var endReason = if (isOver) "Final" else ""
+
+        val fairPlayCredited = mutableSetOf<String>()
+        val extraResourcesGranted = mutableSetOf<Int>()
+        var bases = mutableMapOf<Int, BaseOccupant?>(1 to null, 2 to null, 3 to null)
+        val playLog = mutableListOf<PlayLogEntry>()
+
+        fun offSide() = if (half == "top") away else home
+        fun defSide() = if (half == "top") home else away
+        fun offKey() = if (half == "top") "away" else "home"
+        fun defKey() = if (half == "top") "home" else "away"
+
+        fun ensureInningBucket(s: MutableSideRuntime, inn: Int) {
+            if (!s.inningRuns.containsKey(inn)) s.inningRuns[inn] = 0
+        }
+
+        fun creditFairPlay() {
+            val key = "${inning}_$half"
+            if (!fairPlayCredited.add(key)) return
+            val def = defSide()
+            val posByPlayer = mutableMapOf<String, String>()
+            def.defense.forEach { (pos, pid) -> if (pid.isNotBlank()) posByPlayer[pid] = pos }
+            def.lineup.forEach { p ->
+                val fp = def.fairPlay.getOrPut(p.playerId) { FairPlayStats() }
+                val pos = posByPlayer[p.playerId]
+                if (pos != null) {
+                    fp.positions[pos] = (fp.positions[pos] ?: 0) + 1
+                    if (pos in setOf("LF", "CF", "RF", "SF")) fp.outfieldInnings++ else fp.infieldInnings++
+                } else {
+                    fp.benchInnings++
+                }
+            }
+        }
+
+        fun placeTiebreakerRunnerIfNeeded() {
+            if (!rules.tiebreakerRunnerOn2nd || inning <= regInnings) return
+            val off = offSide()
+            if (off.lineup.isEmpty()) return
+            var prevIdx = (off.batterIdx - 1 + off.lineup.size) % off.lineup.size
+            if (off.lineup[prevIdx].isFlexOnly && off.lineup.size > 1) {
+                prevIdx = (prevIdx - 1 + off.lineup.size) % off.lineup.size
+            }
+            val runner = off.lineup[prevIdx]
+            bases[2] = BaseOccupant(
+                playerId = runner.playerId,
+                slotIdx = prevIdx,
+                pitcherId = defSide().defense["P"],
+                earnedPossible = false,
+            )
+            off.pushCell(prevIdx, inning, ScorebookCell("ITB", "ITB 2B", maxBase = 2))
+        }
+
+        fun grantExtraResources(inn: Int) {
+            if (inn <= regInnings || !extraResourcesGranted.add(inn)) return
+            if (rules.moundVisitLimit > 0) {
+                away.moundVisitsLeft += 1
+                home.moundVisitsLeft += 1
+            }
+            if (rules.replayChallengeLimit > 0) {
+                if (away.replayChallengesLeft == 0) away.replayChallengesLeft = 1
+                if (home.replayChallengesLeft == 0) home.replayChallengesLeft = 1
+            }
+        }
+
+        fun transitionHalfInning() {
+            creditFairPlay()
+            defSide().stintCompletedHalf = true
+            outs = 0
+            balls = 0
+            strikes = 0
+            halfRuns = 0
+            disengagements = 0
+            bases = mutableMapOf(1 to null, 2 to null, 3 to null)
+
+            val completedInningForHome = if (half == "top") inning - 1 else inning
+            for (mr in rules.mercyRules) {
+                if (half == "top" && inning >= mr.inning && (home.runs - away.runs) >= mr.diff) {
+                    isOver = true
+                    endReason = "Mercy Rule (${mr.diff} after ${mr.inning})"
+                    return
+                }
+                if (half == "bottom" && completedInningForHome >= mr.inning && abs(home.runs - away.runs) >= mr.diff) {
+                    isOver = true
+                    endReason = "Mercy Rule (${mr.diff} after $inning)"
+                    return
+                }
+            }
+
+            if (half == "top") {
+                if (inning >= regInnings && home.runs > away.runs) {
+                    isOver = true
+                    endReason = "Final"
+                    return
+                }
+                half = "bottom"
+                ensureInningBucket(home, inning)
+                placeTiebreakerRunnerIfNeeded()
+            } else {
+                if (inning >= regInnings && home.runs != away.runs) {
+                    isOver = true
+                    endReason = "Final"
+                    return
+                }
+                inning += 1
+                half = "top"
+                grantExtraResources(inning)
+                ensureInningBucket(away, inning)
+                placeTiebreakerRunnerIfNeeded()
+            }
+        }
+
+        fun addRunForRunner(occ: BaseOccupant, isEarned: Boolean, rbiBatterId: String?): Boolean {
+            val off = offSide()
+            val def = defSide()
+            ensureInningBucket(off, inning)
+
+            val capActive = rules.runCapPerInning > 0 && !(rules.uncappedFinalInning && inning >= regInnings)
+            if (capActive && halfRuns >= rules.runCapPerInning) return false
+
+            off.runs += 1
+            off.inningRuns[inning] = (off.inningRuns[inning] ?: 0) + 1
+            halfRuns += 1
+
+            val rPlayer = off.findPlayer(occ.playerId)
+            val rStats = off.batterStats.getOrPut(occ.playerId) {
+                BatterStats(occ.playerId, rPlayer?.number ?: "?", rPlayer?.name ?: "Runner")
+            }
+            rStats.r += 1
+            off.markCellBase(occ.slotIdx, inning, 4, true)
+
+            val respPid = occ.pitcherId ?: def.defense["P"]
+            if (!respPid.isNullOrBlank()) {
+                def.pitcherStats[respPid]?.let { ps ->
+                    ps.r += 1
+                    if (isEarned && occ.earnedPossible) ps.er += 1
+                }
+            }
+            if (!rbiBatterId.isNullOrBlank()) {
+                off.batterStats[rbiBatterId]?.let { it.rbi += 1 }
+            }
+            return true
+        }
+
+        fun advanceBatterPointer(off: MutableSideRuntime, def: MutableSideRuntime) {
+            disengagements = 0
+            def.stintBF += 1
+            if (off.lineup.isEmpty()) return
+            off.batterIdx = (off.batterIdx + 1) % off.lineup.size
+            off.advancePastFlexIfNeeded()
+        }
+
+        fun recordPitchOnPitcher(def: MutableSideRuntime, isStrike: Boolean, bStats: BatterStats?) {
+            val pid = def.defense["P"]
+            if (!pid.isNullOrBlank()) {
+                def.ensureCurrentPitcherRegistered()
+                def.pitcherStats[pid]?.let { ps ->
+                    ps.pitches += 1
+                    if (isStrike) ps.strikes += 1 else ps.balls += 1
+                }
+            }
+            bStats?.let { it.pitchesSeen += 1 }
+        }
+
+        fun checkAutoHalfEnd() {
+            if (isOver) return
+            if (half == "bottom" && inning >= regInnings && home.runs > away.runs) {
+                isOver = true
+                endReason = "Walk-off Final"
+                return
+            }
+            val capActive = rules.runCapPerInning > 0 && !(rules.uncappedFinalInning && inning >= regInnings)
+            if (outs >= 3 || (capActive && halfRuns >= rules.runCapPerInning)) {
+                transitionHalfInning()
+            }
+        }
+
+        fun applyForceWalkOrHbp(
+            code: String,
+            label: String,
+            evIndex: Int,
+            off: MutableSideRuntime,
+            def: MutableSideRuntime,
+            batter: LineupSlot,
+            slotIdx: Int,
+            bStats: BatterStats?,
+            pStats: PitcherStats?,
+            pitcherId: String?,
+        ) {
+            val startB = balls
+            val startS = strikes
+            bStats?.let {
+                it.pa += 1
+                if (code == "BB") it.bb += 1
+                if (code == "HBP") it.hbp += 1
+            }
+            pStats?.let {
+                it.bf += 1
+                if (code == "BB") it.bb += 1
+                if (code == "HBP") it.hbp += 1
+            }
+
+            var runsScored = 0
+            val nextBases = bases.toMutableMap()
+            val b1 = bases[1]
+            val b2 = bases[2]
+            val b3 = bases[3]
+            if (b1 != null && b2 != null && b3 != null) {
+                if (addRunForRunner(b3, true, batter.playerId)) runsScored++
+                nextBases[3] = b2; off.markCellBase(b2.slotIdx, inning, 3, false)
+                nextBases[2] = b1; off.markCellBase(b1.slotIdx, inning, 2, false)
+            } else if (b1 != null && b2 != null) {
+                nextBases[3] = b2; off.markCellBase(b2.slotIdx, inning, 3, false)
+                nextBases[2] = b1; off.markCellBase(b1.slotIdx, inning, 2, false)
+            } else if (b1 != null) {
+                nextBases[2] = b1; off.markCellBase(b1.slotIdx, inning, 2, false)
+            }
+            nextBases[1] = BaseOccupant(batter.playerId, slotIdx, pitcherId, true)
+            bases = nextBases
+            balls = 0
+            strikes = 0
+
+            off.pushCell(slotIdx, inning, ScorebookCell(code, code, maxBase = 1, balls = startB, strikes = startS))
+            playLog.add(PlayLogEntry(evIndex, inning, half, "#${batter.number} ${batter.name}: $label${if (runsScored > 0) " (1 R)" else ""}"))
+            advanceBatterPointer(off, def)
+            checkAutoHalfEnd()
+        }
+
+        fun applySimpleStrikeout(
+            code: String,
+            evIndex: Int,
+            off: MutableSideRuntime,
+            def: MutableSideRuntime,
+            batter: LineupSlot,
+            slotIdx: Int,
+            bStats: BatterStats?,
+            pStats: PitcherStats?,
+            customLabel: String = "",
+        ) {
+            val startB = balls
+            val startS = strikes
+            bStats?.let {
+                it.pa += 1
+                it.ab += 1
+                it.k += 1
+                if (code == "KC") it.kc += 1
+            }
+            pStats?.let {
+                it.bf += 1
+                it.k += 1
+                it.outsRecorded += 1
+            }
+            outs += 1
+            balls = 0
+            strikes = 0
+
+            off.pushCell(
+                slotIdx,
+                inning,
+                ScorebookCell(code, if (code == "KC") "ꓘ" else "K", maxBase = 0, outNum = outs, balls = startB, strikes = startS),
+            )
+            val desc = customLabel.ifEmpty { "Strikeout (${if (code == "KC") "looking" else "swinging"})" }
+            playLog.add(PlayLogEntry(evIndex, inning, half, "#${batter.number} ${batter.name}: $desc [$outs out]"))
+            advanceBatterPointer(off, def)
+            checkAutoHalfEnd()
+        }
+
+        ensureInningBucket(away, 1)
+
+        game.events.forEachIndexed { evIndex, ev ->
+            val off = offSide()
+            val def = defSide()
+            ensureInningBucket(off, inning)
+            def.ensureCurrentPitcherRegistered()
+
+            val slotIdx = off.batterIdx
+            val batter = off.lineup.getOrNull(slotIdx) ?: LineupSlot("unk", "0", "Batter")
+            val bStats = off.batterStats.getOrPut(batter.playerId) { BatterStats(batter.playerId, batter.number, batter.name) }
+            val pitcherId = def.defense["P"]
+            val pStats = if (!pitcherId.isNullOrBlank()) def.pitcherStats[pitcherId] else null
+
+            when (ev.type) {
+                "PITCH" -> {
+                    creditFairPlay()
+                    val isStrikeCall = ev.call != "BALL"
+                    recordPitchOnPitcher(def, isStrikeCall, bStats)
+                    when (ev.call) {
+                        "BALL" -> {
+                            balls += 1
+                            if (balls >= 4 && rules.allowWalks && !rules.coachPitch) {
+                                applyForceWalkOrHbp("BB", "Walk (4 Balls)", evIndex, off, def, batter, slotIdx, bStats, pStats, pitcherId)
+                            } else {
+                                playLog.add(PlayLogEntry(evIndex, inning, half, "Ball $balls to #${batter.number} ${batter.name} ($balls-$strikes)"))
+                            }
+                        }
+                        "FOUL" -> {
+                            if (strikes < 2) strikes += 1
+                            playLog.add(PlayLogEntry(evIndex, inning, half, "Foul by #${batter.number} ${batter.name} ($balls-$strikes)"))
+                        }
+                        else -> {
+                            strikes += 1
+                            if (strikes >= 3) {
+                                val kCode = if (ev.call == "CALLED_STRIKE") "KC" else "K"
+                                applySimpleStrikeout(kCode, evIndex, off, def, batter, slotIdx, bStats, pStats)
+                            } else {
+                                val cName = if (ev.call == "CALLED_STRIKE") "Called strike" else "Swinging strike"
+                                playLog.add(PlayLogEntry(evIndex, inning, half, "$cName on #${batter.number} ${batter.name} ($balls-$strikes)"))
+                            }
+                        }
+                    }
+                }
+
+                "DISENGAGEMENT" -> {
+                    creditFairPlay()
+                    disengagements += 1
+                    val limit = rules.disengagementLimit
+                    val anyRunners = bases.values.any { it != null }
+                    if (limit > 0 && disengagements > limit && anyRunners) {
+                        pStats?.let { it.bk += 1 }
+                        val nextBases = mutableMapOf<Int, BaseOccupant?>(1 to null, 2 to null, 3 to null)
+                        var runsAdded = 0
+                        for (bNum in listOf(3, 2, 1)) {
+                            val occ = bases[bNum] ?: continue
+                            if (bNum == 3) {
+                                if (addRunForRunner(occ, true, null)) runsAdded++
+                            } else {
+                                nextBases[bNum + 1] = occ
+                                off.markCellBase(occ.slotIdx, inning, bNum + 1, false)
+                            }
+                        }
+                        bases = nextBases
+                        disengagements = 0
+                        playLog.add(PlayLogEntry(evIndex, inning, half, "3rd Disengagement Violation — Balk!${if (runsAdded > 0) " ($runsAdded R)" else ""}"))
+                        checkAutoHalfEnd()
+                    } else {
+                        playLog.add(PlayLogEntry(evIndex, inning, half, "Pitcher disengagement ($disengagements${if (limit > 0) "/$limit" else ""})"))
+                    }
+                }
+
+                "PRO_EVENT" -> {
+                    when (ev.action) {
+                        "MOUND_VISIT" -> {
+                            val target = if (ev.side == "away") away else if (ev.side == "home") home else def
+                            target.moundVisitsUsed += 1
+                            target.moundVisitsLeft = max(0, target.moundVisitsLeft - 1)
+                            playLog.add(PlayLogEntry(evIndex, inning, half, "Mound visit by ${target.shortName} (${target.moundVisitsLeft} left)"))
+                        }
+                        "ABS_CHALLENGE" -> {
+                            val target = if (ev.side == "away") away else if (ev.side == "home") home else off
+                            if (!ev.overturned) target.absChallengesLeft = max(0, target.absChallengesLeft - 1)
+                            playLog.add(
+                                PlayLogEntry(
+                                    evIndex,
+                                    inning,
+                                    half,
+                                    "ABS (${target.shortName}): ${if (ev.overturned) "OVERTURNED — Kept" else "UPHELD — ${target.absChallengesLeft} left"}",
+                                )
+                            )
+                        }
+                        "REPLAY_CHALLENGE" -> {
+                            val target = if (ev.side == "away") away else if (ev.side == "home") home else off
+                            if (!ev.overturned) target.replayChallengesLeft = max(0, target.replayChallengesLeft - 1)
+                            playLog.add(
+                                PlayLogEntry(
+                                    evIndex,
+                                    inning,
+                                    half,
+                                    "Replay (${target.shortName}): ${if (ev.overturned) "OVERTURNED — Kept" else "STANDS — ${target.replayChallengesLeft} left"}",
+                                )
+                            )
+                        }
+                        "PITCH_CLOCK_VIOLATION" -> {
+                            creditFairPlay()
+                            if (ev.violator == "pitcher") {
+                                balls += 1
+                                if (balls >= 4 && rules.allowWalks) {
+                                    applyForceWalkOrHbp("BB", "Walk (Pitch Clock Violation)", evIndex, off, def, batter, slotIdx, bStats, pStats, pitcherId)
+                                } else {
+                                    playLog.add(PlayLogEntry(evIndex, inning, half, "Pitch Clock Violation (Pitcher) — Auto Ball $balls ($balls-$strikes)"))
+                                }
+                            } else {
+                                strikes += 1
+                                if (strikes >= 3) {
+                                    applySimpleStrikeout("KC", evIndex, off, def, batter, slotIdx, bStats, pStats, "Strikeout (Batter Clock Violation)")
+                                } else {
+                                    playLog.add(PlayLogEntry(evIndex, inning, half, "Pitch Clock Violation (Batter) — Auto Strike $strikes ($balls-$strikes)"))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                "FINISH_BATTER_LOCK" -> {
+                    def.pitcherStats[ev.pitcherId]?.officialPitchOverride = ev.lockedCount
+                    playLog.add(PlayLogEntry(evIndex, inning, half, "Pitch threshold locked at ${ev.lockedCount} pitches"))
+                }
+
+                "PLAY" -> {
+                    creditFairPlay()
+                    val code = ev.code
+                    val zeroPitchIbb = code == "IBB" && rules.autoIBBZeroPitches
+                    val pAdd = if (zeroPitchIbb) 0 else ev.pitchesAdded
+                    val sAdd = if (zeroPitchIbb) 0 else ev.strikesAdded
+                    for (i in 0 until pAdd) {
+                        recordPitchOnPitcher(def, i < sAdd, bStats)
+                    }
+
+                    val startB = balls
+                    val startS = strikes
+                    var outsOnPlay = 0
+                    var runsOnPlay = 0
+
+                    bStats.pa += 1
+                    if (code !in setOf("BB", "IBB", "HBP", "CI", "SAC", "SF")) bStats.ab += 1
+                    when (code) {
+                        "1B", "BUNT1B" -> { bStats.h++; bStats.singles++; off.hits++; pStats?.let { it.h++ } }
+                        "2B" -> { bStats.h++; bStats.doubles++; off.hits++; pStats?.let { it.h++ } }
+                        "3B" -> { bStats.h++; bStats.triples++; off.hits++; pStats?.let { it.h++ } }
+                        "HR" -> { bStats.h++; bStats.hr++; off.hits++; pStats?.let { it.h++; it.hr++ } }
+                        "BB", "IBB" -> {
+                            bStats.bb++
+                            if (code == "IBB") bStats.ibb++
+                            pStats?.let { it.bb++; if (code == "IBB") it.ibb++ }
+                        }
+                        "HBP" -> { bStats.hbp++; pStats?.let { it.hbp++ } }
+                        "K", "KC", "D3K" -> {
+                            bStats.k++
+                            if (code == "KC") bStats.kc++
+                            pStats?.let { it.k++ }
+                        }
+                        "SAC" -> bStats.sac++
+                        "SF" -> bStats.sf++
+                        "ROE" -> { bStats.roe++; def.errors += 1 }
+                        "FC" -> bStats.fc++
+                    }
+                    pStats?.let { it.bf++ }
+
+                    val nextBases = mutableMapOf<Int, BaseOccupant?>(1 to null, 2 to null, 3 to null)
+                    val movesMap = ev.runnerMoves.associateBy { it.from }
+
+                    for (bNum in listOf(3, 2, 1)) {
+                        val occ = bases[bNum] ?: continue
+                        val mv = movesMap[bNum]
+                        if (mv == null || (!mv.out && mv.to == bNum)) {
+                            nextBases[bNum] = occ
+                        } else if (mv.out) {
+                            outsOnPlay++
+                            pStats?.let { it.outsRecorded++ }
+                            off.markCellOut(occ.slotIdx, inning, outs + outsOnPlay)
+                        } else if (mv.to == 4 || mv.scored) {
+                            val giveRbi = mv.rbi && code !in setOf("ROE", "DP")
+                            val isEarned = code != "ROE"
+                            if (addRunForRunner(occ, isEarned, if (giveRbi) batter.playerId else null)) runsOnPlay++
+                        } else if (mv.to in 1..3) {
+                            nextBases[mv.to] = occ
+                            off.markCellBase(occ.slotIdx, inning, mv.to, false)
+                        }
+                    }
+
+                    var batterMaxBase = 0
+                    var batterScored = false
+                    var batterOutNum = 0
+
+                    if (ev.batterOut) {
+                        outsOnPlay++
+                        batterOutNum = outs + outsOnPlay
+                        pStats?.let { it.outsRecorded++ }
+                    } else {
+                        when (ev.batterTo) {
+                            4 -> {
+                                batterMaxBase = 4
+                                batterScored = true
+                                val bOcc = BaseOccupant(batter.playerId, slotIdx, pitcherId, code != "ROE")
+                                if (addRunForRunner(bOcc, code != "ROE", if (code != "ROE") batter.playerId else null)) runsOnPlay++
+                            }
+                            in 1..3 -> {
+                                batterMaxBase = ev.batterTo
+                                nextBases[ev.batterTo] = BaseOccupant(
+                                    playerId = batter.playerId,
+                                    slotIdx = slotIdx,
+                                    pitcherId = pitcherId,
+                                    earnedPossible = code != "ROE" && code != "CI",
+                                )
+                            }
+                        }
+                    }
+
+                    bases = nextBases
+                    outs += outsOnPlay
+                    balls = 0
+                    strikes = 0
+
+                    off.pushCell(
+                        slotIdx,
+                        inning,
+                        ScorebookCell(
+                            code = if (code == "BUNT1B") "1B" else code,
+                            notation = ev.notation.ifEmpty { code },
+                            maxBase = batterMaxBase,
+                            scored = batterScored,
+                            outNum = batterOutNum,
+                            balls = startB,
+                            strikes = startS,
+                        ),
+                    )
+
+                    val runNote = if (runsOnPlay > 0) " ($runsOnPlay R)" else ""
+                    val outNote = if (outsOnPlay > 0) " [$outs out]" else ""
+                    val locNote = if (ev.location.isNotBlank()) " to ${ev.location}" else ""
+                    playLog.add(PlayLogEntry(evIndex, inning, half, "#${batter.number} ${batter.name}: ${ev.notation.ifEmpty { code }}$locNote$runNote$outNote"))
+
+                    advanceBatterPointer(off, def)
+                    checkAutoHalfEnd()
+                }
+
+                "RUNNER_EVENT" -> {
+                    creditFairPlay()
+                    if (ev.action == "COURTESY_RUNNER" || ev.action == "PINCH_RUNNER") {
+                        val occ = bases[ev.base]
+                        val rep = off.findPlayer(ev.replacementPlayerId)
+                        if (occ != null && rep != null) {
+                            if (ev.action == "PINCH_RUNNER" && occ.slotIdx in off.lineup.indices) {
+                                val oldPl = off.lineup[occ.slotIdx]
+                                if (!rules.allowReEntry) off.burnedIds.add(oldPl.playerId)
+                                off.lineup[occ.slotIdx] = rep.copy(startPos = oldPl.startPos)
+                                off.batterStats.putIfAbsent(rep.playerId, BatterStats(rep.playerId, rep.number, rep.name))
+                                off.defense.entries.forEach { entry ->
+                                    if (entry.value == oldPl.playerId) off.defense[entry.key] = rep.playerId
+                                }
+                            }
+                            bases[ev.base] = occ.copy(playerId = rep.playerId)
+                            off.batterStats.putIfAbsent(rep.playerId, BatterStats(rep.playerId, rep.number, rep.name))
+                            val tag = if (ev.action == "PINCH_RUNNER") "Pinch runner" else "Courtesy runner"
+                            playLog.add(PlayLogEntry(evIndex, inning, half, "$tag #${rep.number} ${rep.name} on ${ev.base}B"))
+                        }
+                    } else {
+                        val nextBases = bases.toMutableMap()
+                        var outsAdded = 0
+                        var runsAdded = 0
+                        var anyAdv = false
+
+                        if (ev.action == "WP") pStats?.let { it.wp++ }
+                        if (ev.action == "BK") pStats?.let { it.bk++ }
+
+                        ev.runnerMoves.sortedByDescending { it.from }.forEach { mv ->
+                            val occ = nextBases[mv.from] ?: return@forEach
+                            nextBases[mv.from] = null
+                            val rStats = off.batterStats[occ.playerId]
+                            if (ev.action == "SB" && !mv.out) rStats?.let { it.sb++ }
+                            if (ev.action == "CS" && mv.out) rStats?.let { it.cs++ }
+
+                            if (mv.out) {
+                                outsAdded++
+                                pStats?.let { it.outsRecorded++ }
+                                off.markCellOut(occ.slotIdx, inning, outs + outsAdded)
+                            } else if (mv.to == 4 || mv.scored) {
+                                anyAdv = true
+                                if (addRunForRunner(occ, ev.action != "PB", null)) runsAdded++
+                            } else if (mv.to in 1..3) {
+                                if (mv.to > mv.from) anyAdv = true
+                                nextBases[mv.to] = occ
+                                off.markCellBase(occ.slotIdx, inning, mv.to, false)
+                            }
+                        }
+                        if (anyAdv) disengagements = 0
+                        bases = nextBases
+                        outs += outsAdded
+                        playLog.add(
+                            PlayLogEntry(
+                                evIndex,
+                                inning,
+                                half,
+                                "${ev.action}${if (runsAdded > 0) " ($runsAdded R)" else ""}${if (outsAdded > 0) " [$outs out]" else ""}",
+                            )
+                        )
+                        checkAutoHalfEnd()
+                    }
+                }
+
+                "DEF_SUB" -> {
+                    val target = if (ev.side == "away") away else home
+                    val prevP = target.defense["P"]
+                    val nextP = ev.defenseMap["P"]
+                    if (!prevP.isNullOrBlank() && !nextP.isNullOrBlank() && prevP != nextP) {
+                        target.stintBF = 0
+                        target.stintCompletedHalf = false
+                        if (!rules.allowReEntry) {
+                            target.burnedPitcherIds.add(prevP)
+                            val isBattingDh = rules.twoWayDH && target.lineup.any { it.playerId == prevP }
+                            if (!isBattingDh) target.burnedIds.add(prevP)
+                        }
+                    }
+                    target.defense.putAll(ev.defenseMap)
+                    target.ensureCurrentPitcherRegistered()
+                    playLog.add(PlayLogEntry(evIndex, inning, half, "${target.shortName} defense updated${if (ev.note.isNotBlank()) ": ${ev.note}" else ""}"))
+                }
+
+                "LINEUP_SUB" -> {
+                    val target = if (ev.side == "away") away else home
+                    val incoming = ev.subPlayer
+                    if (incoming != null) {
+                        if (target.roster.none { it.playerId == incoming.playerId }) target.roster.add(incoming)
+                        if (ev.mode == "add") {
+                            val newIdx = target.lineup.size
+                            target.lineup.add(incoming)
+                            target.batterStats.putIfAbsent(incoming.playerId, BatterStats(incoming.playerId, incoming.number, incoming.name))
+                            target.fairPlay.putIfAbsent(incoming.playerId, FairPlayStats())
+                            target.scorebook[newIdx] = mutableMapOf()
+                            playLog.add(PlayLogEntry(evIndex, inning, half, "Added #${incoming.number} ${incoming.name} to ${target.shortName}"))
+                        } else if (ev.slotIdx in target.lineup.indices) {
+                            val oldPl = target.lineup[ev.slotIdx]
+                            if (!rules.allowReEntry) target.burnedIds.add(oldPl.playerId)
+                            val newSlot = incoming.copy(startPos = incoming.startPos.ifEmpty { oldPl.startPos })
+                            target.lineup[ev.slotIdx] = newSlot
+                            target.batterStats.putIfAbsent(newSlot.playerId, BatterStats(newSlot.playerId, newSlot.number, newSlot.name))
+                            target.fairPlay.putIfAbsent(newSlot.playerId, FairPlayStats())
+                            target.defense.entries.forEach { entry ->
+                                if (entry.value == oldPl.playerId) target.defense[entry.key] = newSlot.playerId
+                            }
+                            playLog.add(PlayLogEntry(evIndex, inning, half, "Sub (${target.shortName}): #${newSlot.number} ${newSlot.name} for #${oldPl.number} ${oldPl.name}"))
+                        }
+                    }
+                }
+
+                "BOOTH_ADJUST" -> {
+                    val d = ev.delta
+                    when (ev.target) {
+                        "BALL" -> balls = (balls + d).coerceIn(0, 3)
+                        "STRIKE" -> strikes = (strikes + d).coerceIn(0, 2)
+                        "OUT" -> {
+                            outs = max(0, outs + d)
+                            if (outs >= 3) transitionHalfInning()
+                        }
+                        "RESET_COUNT" -> { balls = 0; strikes = 0 }
+                        "AWAY_RUN" -> {
+                            ensureInningBucket(away, inning)
+                            away.runs = max(0, away.runs + d)
+                            away.inningRuns[inning] = max(0, (away.inningRuns[inning] ?: 0) + d)
+                        }
+                        "HOME_RUN" -> {
+                            ensureInningBucket(home, inning)
+                            home.runs = max(0, home.runs + d)
+                            home.inningRuns[inning] = max(0, (home.inningRuns[inning] ?: 0) + d)
+                        }
+                        "AWAY_HIT" -> away.hits = max(0, away.hits + d)
+                        "HOME_HIT" -> home.hits = max(0, home.hits + d)
+                        "NEXT_HALF" -> transitionHalfInning()
+                    }
+                    playLog.add(PlayLogEntry(evIndex, inning, half, "Booth: ${ev.target}"))
+                }
+
+                "MANUAL_OVERRIDE" -> {
+                    ev.overrideBalls?.let { balls = it.coerceIn(0, 3) }
+                    ev.overrideStrikes?.let { strikes = it.coerceIn(0, 2) }
+                    ev.overrideOuts?.let { outs = it.coerceIn(0, 2) }
+                    ev.overrideBatterIdx?.let { if (it in off.lineup.indices) off.batterIdx = it }
+                    ev.overrideBases?.let { ob ->
+                        val reb = mutableMapOf<Int, BaseOccupant?>(1 to null, 2 to null, 3 to null)
+                        for (b in 1..3) {
+                            val pid = ob[b]
+                            if (!pid.isNullOrBlank()) {
+                                val sIdx = off.lineup.indexOfFirst { it.playerId == pid }.coerceAtLeast(0)
+                                reb[b] = BaseOccupant(pid, sIdx, pitcherId, true)
+                            }
+                        }
+                        bases = reb
+                    }
+                    if (ev.awayRunsDelta != 0) {
+                        ensureInningBucket(away, inning)
+                        away.runs = max(0, away.runs + ev.awayRunsDelta)
+                        away.inningRuns[inning] = max(0, (away.inningRuns[inning] ?: 0) + ev.awayRunsDelta)
+                    }
+                    if (ev.homeRunsDelta != 0) {
+                        ensureInningBucket(home, inning)
+                        home.runs = max(0, home.runs + ev.homeRunsDelta)
+                        home.inningRuns[inning] = max(0, (home.inningRuns[inning] ?: 0) + ev.homeRunsDelta)
+                    }
+                    playLog.add(PlayLogEntry(evIndex, inning, half, "Manual situation override"))
+                }
+
+                "END_HALF" -> {
+                    playLog.add(PlayLogEntry(evIndex, inning, half, "End of ${if (half == "top") "Top" else "Bot"} $inning"))
+                    transitionHalfInning()
+                }
+
+                "END_GAME" -> {
+                    creditFairPlay()
+                    isOver = true
+                    endReason = ev.note.ifEmpty { "Final" }
+                    playLog.add(PlayLogEntry(evIndex, inning, half, "Game Final ($endReason)"))
+                }
+            }
+        }
+
+        val awayImm = away.toImmutable()
+        val homeImm = home.toImmutable()
+        val offImm = if (half == "top") awayImm else homeImm
+        val defImm = if (half == "top") homeImm else awayImm
+
+        val curBatter = offImm.lineup.getOrNull(offImm.batterIdx)
+        val onDeck = if (offImm.lineup.isNotEmpty()) offImm.lineup[(offImm.batterIdx + 1) % offImm.lineup.size] else null
+        val curPid = defImm.defense["P"]
+        val curPitcher = defImm.findPlayer(curPid)
+        val curPitcherStats = if (!curPid.isNullOrBlank()) defImm.pitcherStats[curPid] else null
+
+        val maxInn = maxOf(
+            regInnings,
+            inning,
+            awayImm.inningRuns.keys.maxOrNull() ?: 1,
+            homeImm.inningRuns.keys.maxOrNull() ?: 1,
+        )
+
+        val tbm = if (rules.threeBatterMinimum) {
+            val activeDef = defSide()
+            ThreeBatterStatus(
+                bf = activeDef.stintBF,
+                completedHalf = activeDef.stintCompletedHalf,
+                met = activeDef.stintBF >= 3 || activeDef.stintCompletedHalf,
+            )
+        } else null
+
+        return DerivedGameState(
+            sport = game.sport,
+            rules = rules,
+            regInnings = regInnings,
+            maxInning = maxInn,
+            inning = inning,
+            half = half,
+            outs = outs,
+            balls = balls,
+            strikes = strikes,
+            halfRuns = halfRuns,
+            disengagements = disengagements,
+            bases = bases.toMap(),
+            isOver = isOver,
+            endReason = endReason,
+            d3kEligible = rules.droppedThirdStrike && (bases[1] == null || outs == 2),
+            threeBatterStatus = tbm,
+            away = awayImm,
+            home = homeImm,
+            offenseKey = offKey(),
+            defenseKey = defKey(),
+            offense = offImm,
+            defense = defImm,
+            currentBatter = curBatter,
+            onDeckBatter = onDeck,
+            currentPitcher = curPitcher,
+            currentPitcherStats = curPitcherStats,
+            playLog = playLog,
+        )
+    }
+
+    fun getSmartRunnerDefaults(code: String, bases: Map<Int, BaseOccupant?>, outs: Int): SmartPlayDefaults {
+        val moves = mutableListOf<RunnerMove>()
+        var batterTo = 0
+        var batterOut = false
+
+        when (code) {
+            "K", "KC", "FO", "LO", "PO", "IFF" -> {
+                batterOut = true
+                for (b in listOf(3, 2, 1)) if (bases[b] != null) moves.add(RunnerMove(b, b))
+            }
+            "GO" -> {
+                batterOut = true
+                for (b in listOf(3, 2, 1)) {
+                    if (bases[b] != null) {
+                        val dest = if (outs < 2) min(4, b + 1) else b
+                        moves.add(RunnerMove(b, dest, scored = dest == 4, rbi = outs < 2 && dest == 4))
+                    }
+                }
+            }
+            "SAC" -> {
+                batterOut = true
+                for (b in listOf(3, 2, 1)) {
+                    if (bases[b] != null) {
+                        val dest = min(4, b + 1)
+                        moves.add(RunnerMove(b, dest, scored = dest == 4, rbi = dest == 4))
+                    }
+                }
+            }
+            "SF" -> {
+                batterOut = true
+                for (b in listOf(3, 2, 1)) {
+                    if (bases[b] != null) {
+                        val dest = if (b == 3) 4 else b
+                        moves.add(RunnerMove(b, dest, scored = dest == 4, rbi = b == 3))
+                    }
+                }
+            }
+            "DP" -> {
+                batterOut = true
+                var leadOutDone = false
+                for (b in listOf(1, 2, 3)) {
+                    if (bases[b] != null) {
+                        if (!leadOutDone) {
+                            moves.add(RunnerMove(b, b + 1, out = true))
+                            leadOutDone = true
+                        } else {
+                            moves.add(RunnerMove(b, b))
+                        }
+                    }
+                }
+            }
+            "BB", "IBB", "HBP", "CI" -> {
+                batterTo = 1
+                val f2 = bases[1] != null
+                val f3 = bases[1] != null && bases[2] != null
+                val f4 = bases[1] != null && bases[2] != null && bases[3] != null
+                if (bases[3] != null) moves.add(RunnerMove(3, if (f4) 4 else 3, scored = f4, rbi = f4))
+                if (bases[2] != null) moves.add(RunnerMove(2, if (f3) 3 else 2))
+                if (bases[1] != null) moves.add(RunnerMove(1, if (f2) 2 else 1))
+            }
+            "1B", "BUNT1B", "ROE", "D3K" -> {
+                batterTo = 1
+                val giveRbi = code !in setOf("ROE", "D3K")
+                for (b in listOf(3, 2, 1)) {
+                    if (bases[b] != null) {
+                        val dest = min(4, b + 1)
+                        moves.add(RunnerMove(b, dest, scored = dest == 4, rbi = giveRbi && dest == 4))
+                    }
+                }
+            }
+            "FC" -> {
+                batterTo = 1
+                var outDone = false
+                for (b in listOf(1, 2, 3)) {
+                    if (bases[b] != null) {
+                        if (!outDone) {
+                            moves.add(RunnerMove(b, b + 1, out = true))
+                            outDone = true
+                        } else {
+                            val dest = min(4, b + 1)
+                            moves.add(RunnerMove(b, dest, scored = dest == 4, rbi = dest == 4))
+                        }
+                    }
+                }
+            }
+            "2B" -> {
+                batterTo = 2
+                for (b in listOf(3, 2, 1)) {
+                    if (bases[b] != null) {
+                        val dest = min(4, b + 2)
+                        moves.add(RunnerMove(b, dest, scored = dest == 4, rbi = dest == 4))
+                    }
+                }
+            }
+            "3B" -> {
+                batterTo = 3
+                for (b in listOf(3, 2, 1)) if (bases[b] != null) moves.add(RunnerMove(b, 4, scored = true, rbi = true))
+            }
+            "HR" -> {
+                batterTo = 4
+                for (b in listOf(3, 2, 1)) if (bases[b] != null) moves.add(RunnerMove(b, 4, scored = true, rbi = true))
+            }
+        }
+        return SmartPlayDefaults(batterTo, batterOut, moves.sortedByDescending { it.from })
+    }
+
+    fun computePitchStatus(
+        pitches: Int,
+        leagueAge: Int = 11,
+        config: PitchRulesConfig = Presets.DEFAULT_PITCH_RULES,
+        officialOverride: Int? = null,
+    ): PitchLimitStatus {
+        val eff = officialOverride ?: pitches
+        val ageRow = config.ageMaxes.find { leagueAge in it.minAge..it.maxAge }
+            ?: AgePitchMax(6, 99, 85, "Age $leagueAge")
+        val curTier = config.restTiers.find { eff in it.min..it.max } ?: PitchRestTier(0, 20, 0)
+        val nextTier = config.restTiers.find { it.min > eff }
+        val remToMax = max(0, ageRow.maxPitches - pitches)
+        val remToNext = nextTier?.let { max(0, it.min - pitches) }
+
+        var level = "ok"
+        var text = "${curTier.restDays}d rest"
+
+        if (pitches >= ageRow.maxPitches) {
+            level = "danger"
+            text = "MAX REACHED (${ageRow.maxPitches}) — Finish batter"
+        } else if (remToMax <= config.warnBuffer) {
+            level = "danger"
+            text = "$remToMax P to Daily Max (${ageRow.maxPitches})"
+        } else if (remToNext != null && remToNext <= config.warnBuffer) {
+            level = "warn"
+            text = "$remToNext P to ${nextTier.restDays}d rest (${nextTier.min})"
+        }
+
+        return PitchLimitStatus(
+            pitches = pitches,
+            effectiveForRest = eff,
+            maxPitches = ageRow.maxPitches,
+            restDays = curTier.restDays,
+            currentTierMax = curTier.max,
+            level = level,
+            alertText = text,
+        )
+    }
+
+    fun calculateEligibleReturnDate(gameDateStr: String, restDays: Int): String {
+        return runCatching {
+            val dt = LocalDate.parse(gameDateStr)
+            val addDays = if (restDays <= 0) 1L else (restDays + 1).toLong()
+            dt.plusDays(addDays).toString()
+        }.getOrDefault(gameDateStr)
+    }
+
+    fun buildPitcherRestBoard(
+        games: List<GameModel>,
+        config: PitchRulesConfig = Presets.DEFAULT_PITCH_RULES,
+        todayStr: String = todayIso(),
+    ): List<PitcherRestRow> {
+        val latest = linkedMapOf<String, PitcherRestRow>()
+        games.sortedBy { it.date }.forEach { g ->
+            if (g.sport != "baseball" && !g.rules.trackPitchLimits) return@forEach
+            val st = deriveGameState(g)
+            listOf(st.away, st.home).forEach { side ->
+                side.pitcherOrder.forEach { pid ->
+                    val ps = side.pitcherStats[pid] ?: return@forEach
+                    if (ps.pitches <= 0) return@forEach
+                    val status = computePitchStatus(ps.pitches, ps.age, config, ps.officialPitchOverride)
+                    val elig = calculateEligibleReturnDate(g.date, status.restDays)
+                    latest["${side.teamId ?: side.name}_$pid"] = PitcherRestRow(
+                        pitcherId = pid,
+                        number = ps.number,
+                        name = ps.name,
+                        age = ps.age,
+                        teamName = side.name,
+                        gameDate = g.date,
+                        actualPitches = ps.pitches,
+                        officialPitches = status.effectiveForRest,
+                        restDays = status.restDays,
+                        eligibleDate = elig,
+                        isEligibleToday = todayStr >= elig,
+                    )
+                }
+            }
+        }
+        return latest.values.sortedByDescending { it.eligibleDate }
+    }
+
+    fun aggregateTeamSeasonStats(team: TeamModel, allGames: List<GameModel>): TeamSeasonSummary {
+        val bAcc = linkedMapOf<String, BatterStats>()
+        val gpMap = mutableMapOf<String, Int>()
+        val pAcc = linkedMapOf<String, PitcherStats>()
+        val appMap = mutableMapOf<String, Int>()
+        val fpAcc = linkedMapOf<String, FairPlayStats>()
+        val namesMap = linkedMapOf<String, Pair<String, String>>()
+
+        team.players.forEach { p ->
+            bAcc[p.id] = BatterStats(p.id, p.number, p.name)
+            gpMap[p.id] = 0
+            pAcc[p.id] = PitcherStats(p.id, p.number, p.name, p.age, p.throwsHand)
+            appMap[p.id] = 0
+            fpAcc[p.id] = FairPlayStats()
+            namesMap[p.id] = p.number to p.name
+        }
+
+        var wins = 0; var losses = 0; var ties = 0; var rf = 0; var ra = 0; var gamesCnt = 0
+        var eraBase = if (team.sport == "softball") 7 else 6
+
+        allGames.forEach { g ->
+            val isAway = g.away.teamId == team.id
+            val isHome = g.home.teamId == team.id
+            if (!isAway && !isHome) return@forEach
+
+            val st = deriveGameState(g)
+            eraBase = st.regInnings
+            val mySide = if (isAway) st.away else st.home
+            val oppSide = if (isAway) st.home else st.away
+            gamesCnt++
+            rf += mySide.runs
+            ra += oppSide.runs
+            if (st.isOver || g.status == "final") {
+                if (mySide.runs > oppSide.runs) wins++
+                else if (mySide.runs < oppSide.runs) losses++
+                else ties++
+            }
+
+            mySide.batterStats.forEach { (pid, bs) ->
+                namesMap.putIfAbsent(pid, bs.number to bs.name)
+                val dst = bAcc.getOrPut(pid) { BatterStats(pid, bs.number, bs.name) }
+                gpMap[pid] = (gpMap[pid] ?: 0) + 1
+                dst.pa += bs.pa; dst.ab += bs.ab; dst.r += bs.r; dst.h += bs.h
+                dst.singles += bs.singles; dst.doubles += bs.doubles; dst.triples += bs.triples; dst.hr += bs.hr
+                dst.rbi += bs.rbi; dst.bb += bs.bb; dst.hbp += bs.hbp; dst.k += bs.k; dst.sf += bs.sf; dst.sb += bs.sb
+            }
+
+            mySide.pitcherStats.forEach { (pid, ps) ->
+                if (ps.pitches == 0 && ps.bf == 0 && ps.outsRecorded == 0) return@forEach
+                namesMap.putIfAbsent(pid, ps.number to ps.name)
+                val dst = pAcc.getOrPut(pid) { PitcherStats(pid, ps.number, ps.name, ps.age, ps.throwsHand) }
+                appMap[pid] = (appMap[pid] ?: 0) + 1
+                dst.outsRecorded += ps.outsRecorded; dst.bf += ps.bf; dst.pitches += ps.pitches; dst.strikes += ps.strikes
+                dst.h += ps.h; dst.r += ps.r; dst.er += ps.er; dst.bb += ps.bb; dst.k += ps.k
+            }
+
+            mySide.fairPlay.forEach { (pid, fp) ->
+                val pl = mySide.findPlayer(pid)
+                if (pl != null) namesMap.putIfAbsent(pid, pl.number to pl.name)
+                val dst = fpAcc.getOrPut(pid) { FairPlayStats() }
+                dst.infieldInnings += fp.infieldInnings
+                dst.outfieldInnings += fp.outfieldInnings
+                dst.benchInnings += fp.benchInnings
+                fp.positions.forEach { (pos, cnt) -> dst.positions[pos] = (dst.positions[pos] ?: 0) + cnt }
+            }
+        }
+
+        val battingRows = bAcc.values.map { b ->
+            val tb = b.singles + 2 * b.doubles + 3 * b.triples + 4 * b.hr
+            val obpDen = (b.ab + b.bb + b.hbp + b.sf).toDouble()
+            val obpVal = if (obpDen > 0) (b.h + b.bb + b.hbp) / obpDen else 0.0
+            val slgVal = if (b.ab > 0) tb.toDouble() / b.ab else 0.0
+            SeasonBatterRow(
+                playerId = b.playerId,
+                number = b.number,
+                name = b.name,
+                gp = gpMap[b.playerId] ?: 0,
+                pa = b.pa, ab = b.ab, r = b.r, h = b.h,
+                doubles = b.doubles, triples = b.triples, hr = b.hr,
+                rbi = b.rbi, bb = b.bb, k = b.k, sb = b.sb,
+                avg = fmtRate(b.h.toDouble(), b.ab.toDouble()),
+                obp = fmtRate((b.h + b.bb + b.hbp).toDouble(), obpDen),
+                slg = fmtRate(tb.toDouble(), b.ab.toDouble()),
+                ops = fmtRate(obpVal + slgVal, 1.0),
+            )
+        }
+
+        val pitchingRows = pAcc.values.filter { (appMap[it.playerId] ?: 0) > 0 }.map { p ->
+            val ipF = p.outsRecorded / 3.0
+            val era = if (ipF > 0) String.format(Locale.US, "%.2f", (p.er * eraBase) / ipF) else "0.00"
+            val whip = if (ipF > 0) String.format(Locale.US, "%.2f", (p.bb + p.h) / ipF) else "0.00"
+            val strPct = if (p.pitches > 0) "${((p.strikes * 100.0) / p.pitches).roundToInt()}%" else "—"
+            SeasonPitcherRow(
+                playerId = p.playerId,
+                number = p.number,
+                name = p.name,
+                app = appMap[p.playerId] ?: 0,
+                ip = formatIp(p.outsRecorded),
+                pitches = p.pitches,
+                strikePct = strPct,
+                h = p.h, r = p.r, er = p.er, bb = p.bb, k = p.k,
+                era = era, whip = whip,
+            )
+        }
+
+        val fpRows = fpAcc.entries.map { (pid, fp) ->
+            val (num, nm) = namesMap[pid] ?: ("?" to "Player")
+            val brk = fp.positions.entries.joinToString(", ") { "${it.key}:${it.value}" }.ifEmpty { "—" }
+            SeasonFairPlayRow(pid, num, nm, fp.infieldInnings, fp.outfieldInnings, fp.benchInnings, brk)
+        }
+
+        return TeamSeasonSummary(
+            record = "$wins-$losses${if (ties > 0) "-$ties" else ""}",
+            gamesCount = gamesCnt,
+            runsFor = rf,
+            runsAgainst = ra,
+            eraBaseInnings = eraBase,
+            battingRows = battingRows,
+            pitchingRows = pitchingRows,
+            fairPlayRows = fpRows,
+        )
+    }
+
+    fun formatBandRecap(game: GameModel, st: DerivedGameState = deriveGameState(game)): String {
+        val statusTag = if (st.isOver) "FINAL" else "LIVE (${if (st.half == "top") "Top" else "Bot"} ${st.inning})"
+        val sb = StringBuilder()
+        sb.appendLine("${st.away.name} ${st.away.runs}, ${st.home.name} ${st.home.runs} — $statusTag")
+        sb.appendLine("Date: ${game.date}${if (game.location.isNotBlank()) " • ${game.location}" else ""}")
+        sb.appendLine("R/H/E: ${st.away.shortName} ${st.away.runs}-${st.away.hits}-${st.away.errors} | ${st.home.shortName} ${st.home.runs}-${st.home.hits}-${st.home.errors}")
+        sb.appendLine()
+
+        listOf(st.away, st.home).forEach { side ->
+            val topHitters = side.batterStats.values
+                .filter { it.h > 0 || it.rbi > 0 || it.r > 0 }
+                .sortedByDescending { it.h * 3 + it.rbi * 2 + it.r }
+                .take(5)
+                .map { b ->
+                    val ex = mutableListOf<String>()
+                    if (b.hr > 0) ex.add("${b.hr} HR")
+                    if (b.triples > 0) ex.add("${b.triples} 3B")
+                    if (b.doubles > 0) ex.add("${b.doubles} 2B")
+                    if (b.rbi > 0) ex.add("${b.rbi} RBI")
+                    if (b.r > 0) ex.add("${b.r} R")
+                    if (b.sb > 0) ex.add("${b.sb} SB")
+                    "• #${b.number} ${b.name}: ${b.h}-for-${b.ab}${if (ex.isNotEmpty()) " (${ex.joinToString(", ")})" else ""}"
+                }
+
+            val pitchers = side.pitcherOrder.mapNotNull { side.pitcherStats[it] }
+                .filter { it.outsRecorded > 0 || it.pitches > 0 }
+                .map { p -> "• #${p.number} ${p.name}: ${formatIp(p.outsRecorded)} IP, ${p.k} K, ${p.pitches} P (${p.strikes} S)" }
+
+            if (topHitters.isNotEmpty() || pitchers.isNotEmpty()) {
+                sb.appendLine("--- ${side.name} Highlights ---")
+                topHitters.forEach { sb.appendLine(it) }
+                if (pitchers.isNotEmpty()) {
+                    sb.appendLine("Pitching:")
+                    pitchers.forEach { sb.appendLine(it) }
+                }
+                sb.appendLine()
+            }
+        }
+        return sb.toString().trim()
+    }
+}

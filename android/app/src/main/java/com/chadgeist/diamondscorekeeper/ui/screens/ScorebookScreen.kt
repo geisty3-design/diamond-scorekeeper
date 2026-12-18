@@ -1,0 +1,552 @@
+package com.chadgeist.diamondscorekeeper.ui.screens
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
+import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
+import com.chadgeist.diamondscorekeeper.domain.ScorebookCell
+import com.chadgeist.diamondscorekeeper.domain.SideDerivedState
+import com.chadgeist.diamondscorekeeper.ui.DiamondTab
+import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
+import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
+import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
+import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
+import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveScreenHeader
+import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
+import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
+import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
+import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf800
+import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
+import kotlin.math.max
+
+@Composable
+fun ScorebookScreen(
+    state: DiamondUiState,
+    vm: DiamondViewModel,
+) {
+    val game = state.activeGame
+    val st = state.activeDerived
+    val context = LocalContext.current
+
+    if (game == null || st == null) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            BentoCard {
+                Text("No Scorebook Open", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Select or start a game first to view its traditional diamond paper scorebook, box score, and printable PDF.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ExpressivePrimaryButton(
+                    text = "Go to Games",
+                    onClick = { vm.selectTab(DiamondTab.GAMES) },
+                )
+            }
+        }
+        return
+    }
+
+    var subTab by remember { mutableStateOf("paper") } // "paper" | "box" | "recap"
+    var sideTab by remember { mutableStateOf("away") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        ExpressiveScreenHeader(
+            eyebrow = "${game.date} • ${if (st.isOver) "FINAL" else "LIVE"}",
+            title = "${st.away.shortName} ${st.away.runs} — ${st.home.shortName} ${st.home.runs}",
+            subtitle = "${st.away.name} at ${st.home.name}${if (game.location.isNotBlank()) " • ${game.location}" else ""}",
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ExpressivePrimaryButton(
+                text = "Share / Print PDF Book",
+                icon = Icons.Rounded.PictureAsPdf,
+                onClick = {
+                    PdfScorebookExporter.generateAndSharePdf(context, game)
+                        .onFailure { vm.showToast("PDF export error: ${it.message}") }
+                },
+            )
+            SmallActionPill(
+                text = "Live Pad",
+                icon = Icons.Rounded.PlayArrow,
+                onClick = { vm.selectTab(DiamondTab.LIVE) },
+            )
+        }
+
+        SegmentedPillRow(
+            options = listOf(
+                "paper" to "Paper Scorebook",
+                "box" to "Box Score",
+                "recap" to "BAND Recap",
+            ),
+            selected = subTab,
+            onSelect = { subTab = it },
+        )
+
+        when (subTab) {
+            "paper" -> {
+                SegmentedPillRow(
+                    options = listOf(
+                        "away" to "Visitor (${st.away.shortName} • ${st.away.runs}R)",
+                        "home" to "Home (${st.home.shortName} • ${st.home.runs}R)",
+                    ),
+                    selected = sideTab,
+                    onSelect = { sideTab = it },
+                )
+                val activeSide = if (sideTab == "away") st.away else st.home
+                PaperScorebookGridCard(st = st, side = activeSide)
+            }
+
+            "box" -> {
+                SideBoxScoreCard(side = st.away, role = "VISITOR")
+                SideBoxScoreCard(side = st.home, role = "HOME")
+            }
+
+            "recap" -> {
+                val recap = remember(game, st) { ScoreEngine.formatBandRecap(game, st) }
+                BentoCard {
+                    Text("BAND & Parent Group Recap", style = MaterialTheme.typography.titleMedium)
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = recap,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(14.dp),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ExpressivePrimaryButton(
+                            text = "Share to BAND / Messages",
+                            icon = Icons.Rounded.Share,
+                            onClick = {
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, recap)
+                                }
+                                context.startActivity(Intent.createChooser(send, "Share Game Recap"))
+                            },
+                        )
+                        SmallActionPill(
+                            text = "Copy",
+                            icon = Icons.Rounded.ContentCopy,
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("Game Recap", recap))
+                                vm.showToast("Recap copied!")
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(86.dp))
+    }
+}
+
+@Composable
+private fun PaperScorebookGridCard(
+    st: DerivedGameState,
+    side: SideDerivedState,
+) {
+    val maxInn = max(st.maxInning, max(st.regInnings, 6))
+    val borderCol = MaterialTheme.colorScheme.outlineVariant
+    val primaryStroke = MaterialTheme.colorScheme.primary
+
+    BentoCard(contentPadding = PaddingValues(12.dp)) {
+        Text(
+            text = "${side.name} — Traditional Diamond Scorebook",
+            style = MaterialTheme.typography.titleMedium,
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+        ) {
+            Column {
+                // Header Row
+                Row(
+                    modifier = Modifier
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .border(0.5.dp, borderCol),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "#  BATTER",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .width(132.dp)
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                    )
+                    for (inn in 1..maxInn) {
+                        Text(
+                            text = inn.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.width(56.dp),
+                        )
+                    }
+                    Text(
+                        text = "AB-R-H-RBI",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.width(82.dp),
+                    )
+                }
+
+                // Batter Rows
+                side.lineup.forEachIndexed { slotIdx, slot ->
+                    val bs = side.batterStats[slot.playerId]
+                    Row(
+                        modifier = Modifier.border(0.5.dp, borderCol),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .width(132.dp)
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = "${slotIdx + 1}. #${slot.number} ${slot.name}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${slot.startPos.ifBlank { slot.primaryPos }} • ${slot.bats}/${slot.throwsHand}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        for (inn in 1..maxInn) {
+                            val cells = side.scorebook[slotIdx]?.get(inn).orEmpty()
+                            PaperDiamondCell(
+                                cell = cells.lastOrNull(),
+                                countInInning = cells.size,
+                                activeColor = primaryStroke,
+                                borderColor = borderCol,
+                            )
+                        }
+
+                        Text(
+                            text = "${bs?.ab ?: 0}-${bs?.r ?: 0}-${bs?.h ?: 0}-${bs?.rbi ?: 0}",
+                            style = MaterialTheme.typography.labelMedium,
+                            textAlign = TextAlign.Center,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.width(82.dp),
+                        )
+                    }
+                }
+
+                // Inning Totals Row
+                Row(
+                    modifier = Modifier
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .border(0.5.dp, borderCol),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "INNING RUNS",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier
+                            .width(132.dp)
+                            .padding(horizontal = 8.dp, vertical = 7.dp),
+                    )
+                    for (inn in 1..maxInn) {
+                        Text(
+                            text = (side.inningRuns[inn] ?: 0).toString(),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.width(56.dp),
+                        )
+                    }
+                    Text(
+                        text = "${side.runs}R ${side.hits}H ${side.errors}E",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.width(82.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaperDiamondCell(
+    cell: ScorebookCell?,
+    countInInning: Int,
+    activeColor: Color,
+    borderColor: Color,
+) {
+    val faintDiamond = borderColor.copy(alpha = 0.75f)
+    Box(
+        modifier = Modifier
+            .size(width = 56.dp, height = 52.dp)
+            .border(0.5.dp, borderColor)
+            .padding(3.dp),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width * 0.5f
+            val cy = size.height * 0.54f
+            val r = size.minDimension * 0.30f
+
+            val home = Offset(cx, cy + r)
+            val first = Offset(cx + r, cy)
+            val second = Offset(cx, cy - r)
+            val third = Offset(cx - r, cy)
+
+            val diamond = Path().apply {
+                moveTo(home.x, home.y)
+                lineTo(first.x, first.y)
+                lineTo(second.x, second.y)
+                lineTo(third.x, third.y)
+                close()
+            }
+            drawPath(diamond, color = faintDiamond, style = Stroke(width = 1.5f))
+
+            if (cell != null) {
+                if (cell.scored || cell.maxBase >= 4) {
+                    drawPath(diamond, color = BallEmerald.copy(alpha = 0.32f))
+                }
+                val sw = 3.2f
+                if (cell.maxBase >= 1) drawLine(activeColor, home, first, strokeWidth = sw)
+                if (cell.maxBase >= 2) drawLine(activeColor, first, second, strokeWidth = sw)
+                if (cell.maxBase >= 3) drawLine(activeColor, second, third, strokeWidth = sw)
+                if (cell.maxBase >= 4 || cell.scored) drawLine(activeColor, third, home, strokeWidth = sw)
+            }
+        }
+
+        if (cell != null) {
+            Text(
+                text = if (countInInning > 1) "${cell.notation}*" else cell.notation,
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                modifier = Modifier.align(Alignment.TopStart),
+            )
+            if (cell.balls > 0 || cell.strikes > 0) {
+                Text(
+                    text = "${cell.balls}-${cell.strikes}",
+                    fontSize = 7.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.BottomStart),
+                )
+            }
+            if (cell.outNum > 0) {
+                Box(
+                    modifier = Modifier
+                        .size(13.dp)
+                        .clip(CircleShape)
+                        .background(OutCrimson)
+                        .align(Alignment.BottomEnd),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = cell.outNum.toString(),
+                        fontSize = 8.sp,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SideBoxScoreCard(
+    side: SideDerivedState,
+    role: String,
+) {
+    BentoCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("$role • ${side.name}", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = "${side.runs} R • ${side.hits} H • ${side.errors} E",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.ExtraBold,
+            )
+        }
+
+        // Batting Box Table
+        Text("Batting", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            BoxStatRow(
+                nameCol = "BATTER",
+                cols = listOf("AB", "R", "H", "2B", "3B", "HR", "RBI", "BB", "K", "SB"),
+                isHeader = true,
+            )
+            side.lineup.forEach { slot ->
+                val b = side.batterStats[slot.playerId]
+                BoxStatRow(
+                    nameCol = "#${slot.number} ${slot.name}",
+                    cols = listOf(
+                        "${b?.ab ?: 0}",
+                        "${b?.r ?: 0}",
+                        "${b?.h ?: 0}",
+                        "${b?.doubles ?: 0}",
+                        "${b?.triples ?: 0}",
+                        "${b?.hr ?: 0}",
+                        "${b?.rbi ?: 0}",
+                        "${b?.bb ?: 0}",
+                        "${b?.k ?: 0}",
+                        "${b?.sb ?: 0}",
+                    ),
+                )
+            }
+        }
+
+        // Pitching Box Table
+        val pitchers = side.pitcherOrder.mapNotNull { side.pitcherStats[it] }
+        if (pitchers.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text("Pitching", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                BoxStatRow(
+                    nameCol = "PITCHER",
+                    cols = listOf("IP", "H", "R", "ER", "BB", "K", "HR", "P", "S"),
+                    isHeader = true,
+                )
+                pitchers.forEach { p ->
+                    BoxStatRow(
+                        nameCol = "#${p.number} ${p.name}",
+                        cols = listOf(
+                            ScoreEngine.formatIp(p.outsRecorded),
+                            "${p.h}",
+                            "${p.r}",
+                            "${p.er}",
+                            "${p.bb}",
+                            "${p.k}",
+                            "${p.hr}",
+                            "${p.pitches}",
+                            "${p.strikes}",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxStatRow(
+    nameCol: String,
+    cols: List<String>,
+    isHeader: Boolean = false,
+) {
+    Row(
+        modifier = Modifier
+            .background(
+                if (isHeader) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
+                RoundedCornerShape(8.dp),
+            )
+            .padding(vertical = 4.dp, horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = nameCol,
+            style = if (isHeader) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
+            fontWeight = if (isHeader) FontWeight.ExtraBold else FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.width(136.dp),
+        )
+        cols.forEach { c ->
+            Text(
+                text = c,
+                style = if (isHeader) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
+                fontWeight = if (isHeader) FontWeight.ExtraBold else FontWeight.Normal,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(32.dp),
+            )
+        }
+    }
+}
