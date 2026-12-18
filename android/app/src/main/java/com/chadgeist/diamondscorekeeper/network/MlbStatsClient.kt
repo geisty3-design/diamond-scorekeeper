@@ -22,9 +22,49 @@ data class MlbDirectoryClub(
     val colorHex: String,
 )
 
+data class ScheduledProLineupEntry(
+    val mlbPersonId: Int,
+    val fullName: String,
+    val jerseyNumber: String,
+    val posCode: String,
+)
+
+data class ScheduledProGame(
+    val gamePk: Long,
+    val dateIso: String,
+    val sportId: Int,
+    val levelCode: String,
+    val gameType: String, // "R", "S", "F", "D", "L", "W"
+    val scheduledInnings: Int,
+    val statusText: String,
+    val venueName: String,
+    val awayMlbId: Int,
+    val awayName: String,
+    val awayAbbr: String,
+    val awayProbablePitcherMlbId: Int,
+    val awayProbablePitcherName: String,
+    val awayPostedLineup: List<ScheduledProLineupEntry>,
+    val homeMlbId: Int,
+    val homeName: String,
+    val homeAbbr: String,
+    val homeProbablePitcherMlbId: Int,
+    val homeProbablePitcherName: String,
+    val homePostedLineup: List<ScheduledProLineupEntry>,
+) {
+    fun recommendedPresetId(): String = when {
+        sportId == 1 && gameType in setOf("F", "D", "L", "W") -> "mlb-postseason"
+        sportId == 1 -> "mlb-regular"
+        scheduledInnings == 7 -> "milb-7inn-dh"
+        else -> "milb-9inn"
+    }
+}
+
 object MlbStatsClient {
 
     private const val BASE_URL = "https://statsapi.mlb.com/api/v1"
+
+    // Default Starred Clubs: Phillies (143), Pirates (134), Lehigh Valley IronPigs (1410), Altoona Curve (452)
+    val DEFAULT_FAVORITE_CLUB_IDS = setOf(143, 134, 1410, 452)
 
     private val LEVEL_BY_SPORT_ID = mapOf(
         1 to "MLB",
@@ -44,7 +84,7 @@ object MlbStatsClient {
             connectTimeout = 10_000
             readTimeout = 12_000
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "DiamondScorekeeper-Android/5.0.0")
+            setRequestProperty("User-Agent", "DiamondScorekeeper-Android/5.2.0")
         }
         try {
             if (conn.responseCode !in 200..299) {
@@ -156,14 +196,7 @@ object MlbStatsClient {
                 ?: "OF"
 
             val isTwoWay = rawPos == "TWP"
-            val normPos = when (rawPos) {
-                "RHS", "LHS", "RHR", "LHR", "SP", "RP", "CP", "P" -> "P"
-                "TWP" -> "DH"
-                "OF" -> "CF"
-                "IF" -> "2B"
-                "UTL" -> "LF"
-                else -> rawPos
-            }
+            val normPos = normalizePosCode(rawPos)
             val secPos = if (isTwoWay) "P" else ""
 
             players.add(
@@ -181,7 +214,6 @@ object MlbStatsClient {
             )
         }
 
-        // Order everyday position players first so default lineup slots 1-9 are ready to play, followed by pitchers
         val ordered = players.sortedWith(
             compareBy<PlayerModel> { if (it.primaryPos == "P" && !it.isTwoWay) 1 else 0 }
                 .thenBy { it.number.toIntOrNull() ?: 99 }
@@ -206,5 +238,125 @@ object MlbStatsClient {
             colorHex = club.colorHex,
             players = ordered,
         )
+    }
+
+    /**
+     * Fetches live MLB & MiLB games for [dateIso] (YYYY-MM-DD), hydrated with
+     * probable starting pitchers, official posted starting lineups, and ballpark venue.
+     */
+    fun fetchScheduleForDate(
+        dateIso: String,
+        favoriteIds: Set<Int> = DEFAULT_FAVORITE_CLUB_IDS,
+    ): Result<List<ScheduledProGame>> = runCatching {
+        val url = "$BASE_URL/schedule?sportIds=1,11,12,13,14&date=$dateIso&hydrate=team,probablePitcher,lineups,venue"
+        val json = getJson(url)
+        val datesArr = json.optJSONArray("dates") ?: JSONArray()
+        val gamesList = mutableListOf<ScheduledProGame>()
+
+        for (d in 0 until datesArr.length()) {
+            val dateObj = datesArr.optJSONObject(d) ?: continue
+            val gArr = dateObj.optJSONArray("games") ?: continue
+            for (gIdx in 0 until gArr.length()) {
+                val g = gArr.optJSONObject(gIdx) ?: continue
+                val gamePk = g.optLong("gamePk", 0L)
+                val gameType = g.optString("gameType", "R")
+                val schedInn = g.optInt("scheduledInnings", 9).coerceAtLeast(7)
+                val statusTxt = g.optJSONObject("status")?.optString("detailedState", "Scheduled") ?: "Scheduled"
+                val venue = g.optJSONObject("venue")?.optString("name", "") ?: ""
+
+                val teamsObj = g.optJSONObject("teams") ?: continue
+                val awaySide = teamsObj.optJSONObject("away") ?: continue
+                val homeSide = teamsObj.optJSONObject("home") ?: continue
+                val awayTeam = awaySide.optJSONObject("team") ?: continue
+                val homeTeam = homeSide.optJSONObject("team") ?: continue
+
+                val sportId = awayTeam.optJSONObject("sport")?.optInt("id", 1)
+                    ?: homeTeam.optJSONObject("sport")?.optInt("id", 1)
+                    ?: 1
+                val levelCode = LEVEL_BY_SPORT_ID[sportId] ?: "MLB"
+
+                val awayId = awayTeam.optInt("id", 0)
+                val homeId = homeTeam.optInt("id", 0)
+                if (awayId <= 0 || homeId <= 0) continue
+
+                val awayProb = awaySide.optJSONObject("probablePitcher")
+                val homeProb = homeSide.optJSONObject("probablePitcher")
+
+                val lineupsObj = g.optJSONObject("lineups")
+                val awayPosted = parsePostedLineup(lineupsObj?.optJSONArray("awayPlayers"))
+                val homePosted = parsePostedLineup(lineupsObj?.optJSONArray("homePlayers"))
+
+                gamesList.add(
+                    ScheduledProGame(
+                        gamePk = gamePk,
+                        dateIso = dateIso,
+                        sportId = sportId,
+                        levelCode = levelCode,
+                        gameType = gameType,
+                        scheduledInnings = schedInn,
+                        statusText = statusTxt,
+                        venueName = venue,
+                        awayMlbId = awayId,
+                        awayName = awayTeam.optString("name", "Visitor"),
+                        awayAbbr = awayTeam.optString("abbreviation", awayTeam.optString("name", "VIS").take(3).uppercase()),
+                        awayProbablePitcherMlbId = awayProb?.optInt("id", 0) ?: 0,
+                        awayProbablePitcherName = awayProb?.optString("fullName", "") ?: "",
+                        awayPostedLineup = awayPosted,
+                        homeMlbId = homeId,
+                        homeName = homeTeam.optString("name", "Home"),
+                        homeAbbr = homeTeam.optString("abbreviation", homeTeam.optString("name", "HOM").take(3).uppercase()),
+                        homeProbablePitcherMlbId = homeProb?.optInt("id", 0) ?: 0,
+                        homeProbablePitcherName = homeProb?.optString("fullName", "") ?: "",
+                        homePostedLineup = homePosted,
+                    )
+                )
+            }
+        }
+
+        // Prioritize Starred Favorite clubs first, then MLB before MiLB
+        gamesList.sortedWith(
+            compareBy<ScheduledProGame> {
+                if (it.awayMlbId in favoriteIds || it.homeMlbId in favoriteIds) 0 else 1
+            }.thenBy {
+                when (it.levelCode) {
+                    "MLB" -> 0
+                    "AAA" -> 1
+                    "AA" -> 2
+                    "A+" -> 3
+                    else -> 4
+                }
+            }.thenBy { it.awayName }
+        )
+    }
+
+    private fun parsePostedLineup(arr: JSONArray?): List<ScheduledProLineupEntry> {
+        if (arr == null) return emptyList()
+        val list = mutableListOf<ScheduledProLineupEntry>()
+        for (i in 0 until arr.length()) {
+            val p = arr.optJSONObject(i) ?: continue
+            val pid = p.optInt("id", 0)
+            if (pid <= 0) continue
+            val name = p.optString("fullName", "Player")
+            val num = p.optString("primaryNumber", "")
+            val pos = p.optJSONObject("primaryPosition")?.optString("abbreviation", "DH") ?: "DH"
+            list.add(
+                ScheduledProLineupEntry(
+                    mlbPersonId = pid,
+                    fullName = name,
+                    jerseyNumber = num,
+                    posCode = normalizePosCode(pos),
+                )
+            )
+        }
+        return list
+    }
+
+    private fun normalizePosCode(rawPos: String): String = when (rawPos) {
+        "RHS", "LHS", "RHR", "LHR", "SP", "RP", "CP", "P" -> "P"
+        "TWP" -> "DH"
+        "OF" -> "CF"
+        "IF" -> "2B"
+        "UTL" -> "LF"
+        else -> rawPos
     }
 }

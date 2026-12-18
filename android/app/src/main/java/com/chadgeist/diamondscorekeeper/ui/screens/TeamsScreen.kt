@@ -25,6 +25,8 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -65,6 +67,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
 import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
+import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
 import com.chadgeist.diamondscorekeeper.ui.theme.parseHexColor
 
@@ -207,6 +210,14 @@ fun TeamsScreen(
                     }
                     Row {
                         if (selectedTeam.mlbId > 0) {
+                            val isFav = selectedTeam.mlbId in state.favoriteMlbIds
+                            IconButton(onClick = { vm.toggleFavoriteMlbClub(selectedTeam.mlbId) }) {
+                                Icon(
+                                    imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                    contentDescription = "Star for Wi-Fi Autopilot Sync",
+                                    tint = if (isFav) Gold400 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             IconButton(
                                 onClick = {
                                     val club = state.mlbDirectory.find { it.mlbId == selectedTeam.mlbId }
@@ -614,6 +625,7 @@ private fun MlbSyncHubDialog(
                 filteredClubs.take(60).forEach { club ->
                     val isSyncing = state.syncingClubIds.contains(club.mlbId)
                     val isSaved = savedMlbIds.contains(club.mlbId)
+                    val isFav = club.mlbId in state.favoriteMlbIds
                     TonalListTile {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -645,17 +657,30 @@ private fun MlbSyncHubDialog(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            SmallActionPill(
-                                text = when {
-                                    isSyncing -> "Syncing..."
-                                    isSaved -> "Refresh"
-                                    else -> "Import"
-                                },
-                                containerColor = if (isSaved) BallEmerald.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = if (isSaved) Turf950 else MaterialTheme.colorScheme.onPrimaryContainer,
-                                enabled = !isSyncing,
-                                onClick = { vm.syncMlbClub(club, rosterDepth) },
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                IconButton(
+                                    onClick = { vm.toggleFavoriteMlbClub(club.mlbId) },
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                        contentDescription = "Star for Wi-Fi Auto-Sync",
+                                        tint = if (isFav) Gold400 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                                SmallActionPill(
+                                    text = when {
+                                        isSyncing -> "Syncing..."
+                                        isSaved -> "Refresh"
+                                        else -> "Import"
+                                    },
+                                    containerColor = if (isSaved) BallEmerald.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = if (isSaved) Turf950 else MaterialTheme.colorScheme.onPrimaryContainer,
+                                    enabled = !isSyncing,
+                                    onClick = { vm.syncMlbClub(club, rosterDepth) },
+                                )
+                            }
                         }
                     }
                 }

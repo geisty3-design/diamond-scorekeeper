@@ -25,7 +25,11 @@ object PdfScorebookExporter {
     private const val PAGE_W = 792
     private const val PAGE_H = 612
 
-    fun generateAndSharePdf(context: Context, game: GameModel): Result<File> = runCatching {
+    /**
+     * Generates the landscape paper scorebook PDF silently into persistent internal storage
+     * (filesDir/scorebooks or cacheDir/exports) without opening a chooser—used by End-of-Game Autopilot.
+     */
+    fun generatePdfFile(context: Context, game: GameModel, persistent: Boolean = false): Result<File> = runCatching {
         val st = ScoreEngine.deriveGameState(game)
         val doc = PdfDocument()
         try {
@@ -39,17 +43,33 @@ object PdfScorebookExporter {
             drawSideScorebookPage(p2.canvas, game, st, st.home, st.away, isVisitor = false)
             doc.finishPage(p2)
 
-            val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val baseDir = if (persistent) File(context.filesDir, "scorebooks") else File(context.cacheDir, "exports")
+            baseDir.mkdirs()
             val safeAway = st.away.shortName.replace(Regex("[^A-Za-z0-9]"), "")
             val safeHome = st.home.shortName.replace(Regex("[^A-Za-z0-9]"), "")
-            val outFile = File(exportsDir, "Scorebook_${game.date}_${safeAway}_at_${safeHome}.pdf")
+            val outFile = File(baseDir, "Scorebook_${game.date}_${safeAway}_at_${safeHome}.pdf")
             FileOutputStream(outFile).use { doc.writeTo(it) }
             outFile
         } finally {
             doc.close()
         }
-    }.onSuccess { pdfFile ->
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", pdfFile)
+    }
+
+    fun generateAndSharePdf(context: Context, game: GameModel): Result<File> =
+        generatePdfFile(context, game, persistent = false).onSuccess { pdfFile ->
+            sharePdfFile(context, game, pdfFile)
+        }
+
+    fun sharePdfFile(context: Context, game: GameModel, pdfFile: File) {
+        val exportCopy = if (pdfFile.parentFile?.name == "exports") {
+            pdfFile
+        } else {
+            val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val dst = File(exportsDir, pdfFile.name)
+            pdfFile.copyTo(dst, overwrite = true)
+            dst
+        }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", exportCopy)
         val share = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, uri)

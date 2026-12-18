@@ -29,6 +29,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MenuBook
@@ -166,11 +168,23 @@ fun LiveScoringScreen(
     var showReplayDialog by remember { mutableStateOf(false) }
     var showClockViolationDialog by remember { mutableStateOf(false) }
 
-    // Pitch Clock timer state
+    // Pitch Clock timer state (auto-starts after each pitch/play when Autopilot Pitch Clock is enabled!)
     val anyRunners = st.bases.values.any { it != null }
     val targetClockSec = if (anyRunners) st.rules.pitchClockRunnersSec else st.rules.pitchClockEmptySec
     var pitchClockSec by remember(game.events.size, anyRunners) { mutableIntStateOf(targetClockSec) }
-    var clockRunning by remember(game.events.size) { mutableStateOf(false) }
+    var clockRunning by remember(game.events.size, state.autopilot.autoStartPitchClock) {
+        mutableStateOf(state.autopilot.autoStartPitchClock && st.rules.proRules && game.events.isNotEmpty() && !st.isOver)
+    }
+
+    // Smart 1-Tap Play dispatcher: skips modal confirmation on unambiguous plays when Autopilot is ON
+    fun triggerPlayCode(code: String, fromQuickMode: Boolean) {
+        if (state.autopilot.oneTapRoutinePlays && ScoreEngine.isRoutineOneTapPlay(code, st)) {
+            tap()
+            vm.pushEvent(ScoreEngine.buildAutoPlayEvent(code, st, fromQuickMode = fromQuickMode))
+        } else {
+            pendingPlayCode = code
+        }
+    }
 
     LaunchedEffect(clockRunning, pitchClockSec) {
         if (clockRunning && pitchClockSec > 0) {
@@ -226,6 +240,15 @@ fun LiveScoringScreen(
                 icon = Icons.Rounded.SwapHoriz,
                 onClick = { showLineupSubDialog = true },
             )
+            if (st.rules.lineupMode == "continuous" && !st.isOver) {
+                SmallActionPill(
+                    text = "Fair-Play Rotate",
+                    icon = Icons.Rounded.AutoAwesome,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    onClick = { vm.autoRotateCurrentDefense() },
+                )
+            }
             SmallActionPill(
                 text = "Override",
                 icon = Icons.Rounded.Tune,
@@ -380,14 +403,18 @@ fun LiveScoringScreen(
             } else if (state.scoringMode == "pitch") {
                 PitchByPitchPad(
                     st = st,
+                    oneTapAutopilot = state.autopilot.oneTapRoutinePlays,
+                    onToggleOneTap = { vm.updateAutopilotToggle("oneTap", !state.autopilot.oneTapRoutinePlays) },
                     onPitch = { call -> vm.pushEvent(GameEvent(type = "PITCH", call = call)) },
                     onOpenInPlay = { showInPlayPicker = true },
-                    onQuickOutcome = { code -> pendingPlayCode = code },
+                    onQuickOutcome = { code -> triggerPlayCode(code, fromQuickMode = false) },
                 )
             } else {
                 QuickAtBatPad(
                     st = st,
-                    onSelectOutcome = { code -> pendingPlayCode = code },
+                    oneTapAutopilot = state.autopilot.oneTapRoutinePlays,
+                    onToggleOneTap = { vm.updateAutopilotToggle("oneTap", !state.autopilot.oneTapRoutinePlays) },
+                    onSelectOutcome = { code -> triggerPlayCode(code, fromQuickMode = true) },
                 )
             }
         }
@@ -450,7 +477,7 @@ fun LiveScoringScreen(
             onDismiss = { showInPlayPicker = false },
             onPick = { code ->
                 showInPlayPicker = false
-                pendingPlayCode = code
+                triggerPlayCode(code, fromQuickMode = false)
             },
         )
     }
@@ -1059,13 +1086,27 @@ private fun InteractiveFieldDiamondCard(
 @Composable
 private fun PitchByPitchPad(
     st: DerivedGameState,
+    oneTapAutopilot: Boolean,
+    onToggleOneTap: () -> Unit,
     onPitch: (String) -> Unit,
     onOpenInPlay: () -> Unit,
     onQuickOutcome: (String) -> Unit,
 ) {
     val tap = rememberHapticTap()
     BentoCard(contentPadding = PaddingValues(14.dp)) {
-        Text("Pitch-by-Pitch Scorepad", style = MaterialTheme.typography.titleMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Pitch-by-Pitch Scorepad", style = MaterialTheme.typography.titleMedium)
+            SmallActionPill(
+                text = if (oneTapAutopilot) "⚡ 1-Tap Auto: ON" else "1-Tap Auto: OFF",
+                icon = Icons.Rounded.Bolt,
+                containerColor = if (oneTapAutopilot) BallEmerald.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                onClick = onToggleOneTap,
+            )
+        }
 
         // Primary 2x2 Tactile Pitch Buttons
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1106,9 +1147,23 @@ private fun PitchByPitchPad(
             )
         }
 
+        // 1-Tap Fast Ball-In-Play Strip (Zero dialog on routine plays!)
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            listOf("1B", "2B", "3B", "HR", "GO", "FO", "LO").forEach { quickCode ->
+                SmallActionPill(
+                    text = "⚡ $quickCode",
+                    containerColor = if (quickCode in setOf("1B", "2B", "3B", "HR")) BallEmerald.copy(alpha = 0.2f) else OutCrimson.copy(alpha = 0.15f),
+                    onClick = { onQuickOutcome(quickCode) },
+                )
+            }
+        }
+
         // Big Ball In Play CTA + Quick Plate Events
         ExpressivePrimaryButton(
-            text = "BALL IN PLAY / RECORD OUTCOME...",
+            text = "ALL IN-PLAY OUTCOMES & FIELDING...",
             icon = Icons.Rounded.SportsBaseball,
             modifier = Modifier.fillMaxWidth(),
             onClick = onOpenInPlay,
@@ -1160,10 +1215,24 @@ private fun PitchPadButton(
 @Composable
 private fun QuickAtBatPad(
     st: DerivedGameState,
+    oneTapAutopilot: Boolean,
+    onToggleOneTap: () -> Unit,
     onSelectOutcome: (String) -> Unit,
 ) {
     BentoCard(contentPadding = PaddingValues(14.dp)) {
-        Text("Quick At-Bat Outcomes", style = MaterialTheme.typography.titleMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Quick At-Bat Outcomes", style = MaterialTheme.typography.titleMedium)
+            SmallActionPill(
+                text = if (oneTapAutopilot) "⚡ 1-Tap Auto: ON" else "1-Tap Auto: OFF",
+                icon = Icons.Rounded.Bolt,
+                containerColor = if (oneTapAutopilot) BallEmerald.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                onClick = onToggleOneTap,
+            )
+        }
 
         OutcomeCategorySection("Base Hits", Presets.HITS, BallEmerald.copy(alpha = 0.18f), onSelectOutcome)
         OutcomeCategorySection("Outs & Sacrifices", Presets.OUTS, OutCrimson.copy(alpha = 0.15f), onSelectOutcome)

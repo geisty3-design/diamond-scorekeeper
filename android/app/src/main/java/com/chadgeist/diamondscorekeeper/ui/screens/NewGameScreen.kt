@@ -17,7 +17,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,7 +52,11 @@ import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveScreenHeader
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
 import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
 import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
+import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
+import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
+import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -99,6 +106,13 @@ fun NewGameScreen(
     var awaySetup by remember { mutableStateOf<GameSideSetup?>(null) }
     var homeSetup by remember { mutableStateOf<GameSideSetup?>(null) }
     var editingLineupSide by remember { mutableStateOf("away") }
+    var slateDateInput by remember(state.scheduleDate) { mutableStateOf(state.scheduleDate) }
+
+    LaunchedEffect(Unit) {
+        if (state.scheduledProGames.isEmpty() && state.scheduleStatusNote.isBlank()) {
+            vm.loadProSchedule(dateStr)
+        }
+    }
 
     LaunchedEffect(awayTeam, rules.lineupMode, rules.fourOutfielders, rules.twoWayDH, awaySpId) {
         if (awayTeam != null) {
@@ -120,10 +134,118 @@ fun NewGameScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         ExpressiveScreenHeader(
-            eyebrow = "GAME SETUP",
+            eyebrow = "GAME SETUP & AUTOPILOT",
             title = "Start New Game",
-            subtitle = "Choose Baseball or Fastpitch Softball, pick your rule preset, and verify your lineup.",
+            subtitle = "1-tap a live MLB/MiLB game from today's slate, or customize any Baseball / Fastpitch matchup below.",
         )
+
+        // Pre-Game Autopilot: Live MLB & MiLB Daily Slate (1-Tap Probable Pitchers + Posted Lineups)
+        BentoCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Live MLB & MiLB Autopilot Slate", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Auto-loads real matchups, ballpark, probable pitchers, and posted starting 9.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (state.isLoadingSchedule || state.isAutoLaunchingProGame) {
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ModernTextField(
+                    value = slateDateInput,
+                    onValueChange = { slateDateInput = it },
+                    label = "Slate Date (YYYY-MM-DD)",
+                    modifier = Modifier.weight(1f),
+                )
+                SmallActionPill(
+                    text = "Load Slate",
+                    icon = Icons.Rounded.Bolt,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    onClick = { vm.loadProSchedule(slateDateInput) },
+                )
+                SmallActionPill(
+                    text = "Jul 4 Slate",
+                    onClick = {
+                        slateDateInput = "2026-07-04"
+                        vm.loadProSchedule("2026-07-04")
+                    },
+                )
+            }
+
+            if (state.scheduleStatusNote.isNotBlank()) {
+                Text(
+                    text = state.scheduleStatusNote,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            state.scheduledProGames.take(12).forEach { sched ->
+                val isFav = sched.awayMlbId in state.favoriteMlbIds || sched.homeMlbId in state.favoriteMlbIds
+                TonalListTile {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                StatusCapsule(
+                                    text = if (isFav) "★ ${sched.levelCode}" else sched.levelCode,
+                                    containerColor = if (isFav) Gold400 else MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = if (isFav) Turf950 else MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                                Text(
+                                    text = "${sched.awayAbbr} @ ${sched.homeAbbr} • ${sched.awayName} at ${sched.homeName}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            val spInfo = buildString {
+                                if (sched.awayProbablePitcherName.isNotBlank() || sched.homeProbablePitcherName.isNotBlank()) {
+                                    append("SP: ${sched.awayProbablePitcherName.ifBlank { "TBD" }} vs ${sched.homeProbablePitcherName.ifBlank { "TBD" }}")
+                                } else {
+                                    append(sched.statusText)
+                                }
+                                if (sched.venueName.isNotBlank()) append(" • ${sched.venueName}")
+                                if (sched.awayPostedLineup.size >= 9) append(" • Lineups Posted ✓")
+                            }
+                            Text(
+                                text = spInfo,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        SmallActionPill(
+                            text = "⚡ Auto-Score",
+                            containerColor = BallEmerald.copy(alpha = 0.25f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            enabled = !state.isAutoLaunchingProGame,
+                            onClick = { vm.autoSetupAndLaunchProGame(sched) },
+                        )
+                    }
+                }
+            }
+        }
 
         // Sport & Rule Preset Card
         BentoCard {
@@ -216,11 +338,24 @@ fun NewGameScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Starting Lineup & Defense", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = "Mode: ${rules.lineupMode.uppercase()}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (rules.lineupMode == "continuous") {
+                        SmallActionPill(
+                            text = "⚡ Fair-Play Balance",
+                            icon = Icons.Rounded.AutoAwesome,
+                            onClick = {
+                                if (awayTeam != null) awaySetup = vm.buildDefaultSideSetup(awayTeam, rules, awaySpId, useSeasonFairPlay = true)
+                                if (homeTeam != null) homeSetup = vm.buildDefaultSideSetup(homeTeam, rules, homeSpId, useSeasonFairPlay = true)
+                                vm.showToast("Auto-balanced lineups & defense from season Fair-Play stats!")
+                            },
+                        )
+                    }
+                    Text(
+                        text = "Mode: ${rules.lineupMode.uppercase()}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
 
             SegmentedPillRow(

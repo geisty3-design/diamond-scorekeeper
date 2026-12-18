@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
@@ -89,6 +91,7 @@ fun GamesHomeScreen(
     state: DiamondUiState,
     vm: DiamondViewModel,
     onOpenUpdater: () -> Unit = {},
+    onOpenAutopilot: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -189,6 +192,13 @@ fun GamesHomeScreen(
                     )
                 }
                 SmallActionPill(
+                    text = "Autopilot (${state.autopilot.activeCount}/6)",
+                    icon = Icons.Rounded.AutoAwesome,
+                    containerColor = BallEmerald.copy(alpha = 0.26f),
+                    contentColor = Color.White,
+                    onClick = onOpenAutopilot,
+                )
+                SmallActionPill(
                     text = "150 MLB/MiLB Clubs",
                     icon = Icons.Rounded.Sync,
                     containerColor = Color.White.copy(alpha = 0.14f),
@@ -206,6 +216,53 @@ fun GamesHomeScreen(
                     contentColor = if (state.updateState.latestInfo?.isNewer == true) Turf950 else Color.White,
                     onClick = onOpenUpdater,
                 )
+            }
+        }
+
+        // 1-Tap Autopilot Quick-Launch Card (Zero Manual Setup!)
+        BentoCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("1-Tap Autopilot Game Launch", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Skip manual setup — auto-builds lineups, starting pitchers, rules, and fair-play defense in one tap.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                SmallActionPill(
+                    text = "Live Slate",
+                    icon = Icons.Rounded.Bolt,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    onClick = {
+                        vm.loadProSchedule()
+                        vm.selectTab(DiamondTab.NEW_GAME)
+                    },
+                )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val quickPairs = listOf(
+                    Triple("Phillies @ Pirates (MLB)", "mlb_143", "mlb_134"),
+                    Triple("IronPigs @ Curve (MiLB)", "mlb_1410", "mlb_452"),
+                    Triple("Hawks @ Ridge (11U LL)", "tm_hawks_11u", "tm_ridge_11u"),
+                    Triple("Storm @ Blazers (12U SB)", "tm_storm_12u", "tm_blazers_12u"),
+                )
+                quickPairs.forEach { (label, awayId, homeId) ->
+                    if (state.teams.any { it.id == awayId } && state.teams.any { it.id == homeId }) {
+                        SmallActionPill(
+                            text = "⚡ $label",
+                            onClick = { vm.quickLaunchStarredMatchup(awayId, homeId) },
+                        )
+                    }
+                }
             }
         }
 

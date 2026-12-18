@@ -1,8 +1,12 @@
 package com.chadgeist.diamondscorekeeper.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.CalendarContract
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -36,13 +40,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircle
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Scoreboard
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SportsBaseball
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
@@ -79,8 +89,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.chadgeist.diamondscorekeeper.BuildConfig
+import com.chadgeist.diamondscorekeeper.domain.PitcherRestRow
 import com.chadgeist.diamondscorekeeper.network.AppUpdater
+import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
+import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
+import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
+import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
 import com.chadgeist.diamondscorekeeper.ui.components.rememberHapticTap
 import com.chadgeist.diamondscorekeeper.ui.screens.GamesHomeScreen
 import com.chadgeist.diamondscorekeeper.ui.screens.LiveScoringScreen
@@ -93,6 +108,11 @@ import com.chadgeist.diamondscorekeeper.ui.theme.Gold500
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf700
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf800
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
+import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
+import java.io.File
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.ZoneId
 
 private data class NavTabMeta(
     val tab: DiamondTab,
@@ -117,8 +137,8 @@ fun DiamondApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     val tap = rememberHapticTap()
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var showAutopilotDialog by remember { mutableStateOf(false) }
 
-    // Auto-check GitHub Releases on launch & resume (and auto-finish APK install if returning from Unknown Sources permission)
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -217,6 +237,17 @@ fun DiamondApp(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            // Autopilot Control Hub Button
+                            HeaderCircleButton(
+                                icon = Icons.Rounded.AutoAwesome,
+                                contentDescription = "Autopilot Controls",
+                                active = state.autopilot.activeCount > 0,
+                                onClick = {
+                                    tap()
+                                    showAutopilotDialog = true
+                                },
+                            )
+
                             // Cross-launch Geist Command Center
                             HeaderCircleButton(
                                 icon = Icons.Rounded.Explore,
@@ -365,6 +396,7 @@ fun DiamondApp(
                                 state = state,
                                 vm = vm,
                                 onOpenUpdater = { showUpdateDialog = true },
+                                onOpenAutopilot = { showAutopilotDialog = true },
                             )
                             DiamondTab.NEW_GAME -> NewGameScreen(state = state, vm = vm)
                             DiamondTab.LIVE -> LiveScoringScreen(state = state, vm = vm)
@@ -456,6 +488,215 @@ fun DiamondApp(
                 }
             }
         }
+    }
+
+    // =========================================================================
+    // AUTOPILOT CONTROL HUB DIALOG (ALL 4 AUTOMATION PILLARS)
+    // =========================================================================
+    if (showAutopilotDialog) {
+        val ap = state.autopilot
+        AlertDialog(
+            onDismissRequest = { showAutopilotDialog = false },
+            shape = RoundedCornerShape(30.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("Ballpark Autopilot Hub", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        StatusCapsule(
+                            text = "${ap.activeCount}/6 AUTOMATIONS ACTIVE",
+                            containerColor = if (ap.activeCount > 0) BallEmerald else MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = if (ap.activeCount > 0) Turf950 else MaterialTheme.colorScheme.onSurface,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SmallActionPill(text = "All ON", onClick = { vm.setAllAutopilot(true) })
+                            SmallActionPill(text = "Manual", onClick = { vm.setAllAutopilot(false) })
+                        }
+                    }
+
+                    AutopilotSwitchTile(
+                        title = "1-Tap Unambiguous Plays",
+                        desc = "Records routine bases-empty hits/outs, HRs, walks, Ks, and 2-out grounders/flyouts in 1 tap—only asks about runners on real judgment calls.",
+                        checked = ap.oneTapRoutinePlays,
+                        onToggle = { vm.updateAutopilotToggle("oneTap", it) },
+                    )
+                    AutopilotSwitchTile(
+                        title = "Auto-Start 15s / 18s Pitch Clock",
+                        desc = "Automatically resets and starts ticking the MLB/MiLB pitch clock after every pitch and plate appearance.",
+                        checked = ap.autoStartPitchClock,
+                        onToggle = { vm.updateAutopilotToggle("pitchClock", it) },
+                    )
+                    AutopilotSwitchTile(
+                        title = "Auto Pitch-Smart Threshold Lock",
+                        desc = "Automatically locks a youth pitcher's rest-day tier when they cross a threshold while finishing the current batter (Reg VI(c)).",
+                        checked = ap.autoLockPitchThresholds,
+                        onToggle = { vm.updateAutopilotToggle("pitchLock", it) },
+                    )
+                    AutopilotSwitchTile(
+                        title = "Auto Youth Fair-Play Lineup & Rotation",
+                        desc = "Balances starting lineups from season Fair-Play stats and rotates continuous-order defense between innings so nobody sits twice.",
+                        checked = ap.autoFairPlayDefense,
+                        onToggle = { vm.updateAutopilotToggle("fairPlay", it) },
+                    )
+                    AutopilotSwitchTile(
+                        title = "Background Wi-Fi Starred Club Sync",
+                        desc = "Silently keeps your ${state.favoriteMlbIds.size} starred MLB/MiLB rosters fresh in local SQLite over Wi-Fi.${if (state.lastAutopilotSyncNote.isNotBlank()) " (${state.lastAutopilotSyncNote})" else ""}",
+                        checked = ap.backgroundWifiSync,
+                        onToggle = { vm.updateAutopilotToggle("bgSync", it) },
+                    )
+                    AutopilotSwitchTile(
+                        title = "End-of-Game Autopilot Package",
+                        desc = "On Final, automatically saves the PDF Paper Scorebook, writes a rolling Season JSON backup, and opens your BAND Recap & Pitcher Rest alerts.",
+                        checked = ap.postGamePackage,
+                        onToggle = { vm.updateAutopilotToggle("postGame", it) },
+                    )
+                }
+            },
+            confirmButton = {
+                ExpressivePrimaryButton(
+                    text = "Done",
+                    onClick = { showAutopilotDialog = false },
+                )
+            },
+        )
+    }
+
+    // =========================================================================
+    // END-OF-GAME AUTOPILOT SUMMARY SHEET (AUTO PDF + BACKUP + BAND + CALENDAR)
+    // =========================================================================
+    state.postGameReport?.let { report ->
+        AlertDialog(
+            onDismissRequest = { vm.dismissPostGameReport() },
+            shape = RoundedCornerShape(30.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("Post-Game Autopilot Complete", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = report.headline,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (report.savedPdfPath != null) {
+                            StatusCapsule(
+                                text = "✓ PDF Scorebook Saved",
+                                containerColor = BallEmerald,
+                                contentColor = Turf950,
+                            )
+                        }
+                        if (report.savedBackupPath != null) {
+                            StatusCapsule(
+                                text = "✓ JSON Auto-Backup",
+                                containerColor = Gold400,
+                                contentColor = Turf950,
+                            )
+                        }
+                    }
+
+                    // BAND Recap Preview + 1-Tap Share/Copy
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                    ) {
+                        Text(
+                            text = report.bandRecap,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ExpressivePrimaryButton(
+                            text = "Share BAND Recap",
+                            icon = Icons.Rounded.Share,
+                            onClick = {
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, report.bandRecap)
+                                }
+                                context.startActivity(Intent.createChooser(send, "Share Game Recap"))
+                            },
+                        )
+                        SmallActionPill(
+                            text = "Copy",
+                            icon = Icons.Rounded.ContentCopy,
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("Game Recap", report.bandRecap))
+                                vm.showToast("BAND Recap copied!")
+                            },
+                        )
+                    }
+
+                    if (report.savedPdfPath != null) {
+                        OutlinedButton(
+                            onClick = {
+                                val f = File(report.savedPdfPath)
+                                if (f.exists()) {
+                                    PdfScorebookExporter.sharePdfFile(context, report.game, f)
+                                } else {
+                                    PdfScorebookExporter.generateAndSharePdf(context, report.game)
+                                }
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Share / Print Auto-Saved PDF Scorebook")
+                        }
+                    }
+
+                    if (report.pitcherRestAlerts.isNotEmpty()) {
+                        Text("Pitcher Rest-Day Eligibility", style = MaterialTheme.typography.labelMedium)
+                        report.pitcherRestAlerts.forEach { row ->
+                            TonalListTile {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "#${row.number} ${row.name} (${row.actualPitches} P • ${row.restDays}d rest)",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            text = "Eligible: ${row.eligibleDate}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    SmallActionPill(
+                                        text = "Add to Calendar",
+                                        icon = Icons.Rounded.CalendarMonth,
+                                        onClick = { openPitcherEligibilityCalendarEvent(context, row) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.dismissPostGameReport() }) {
+                    Text("Done", fontWeight = FontWeight.Bold)
+                }
+            },
+        )
     }
 
     // =========================================================================
@@ -607,6 +848,58 @@ fun DiamondApp(
             },
         )
     }
+}
+
+@Composable
+private fun AutopilotSwitchTile(
+    title: String,
+    desc: String,
+    checked: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    TonalListTile {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = checked, onCheckedChange = onToggle)
+        }
+    }
+}
+
+/**
+ * Opens an all-day Pixel Calendar reminder for a pitcher's Pitch Smart eligibility return date,
+ * shifting any active bullpen check off Chad's protected days (Wed Roundtable, Thu Scouts, Fri Rest, Sun Family).
+ */
+private fun openPitcherEligibilityCalendarEvent(context: Context, row: PitcherRestRow) {
+    val rawDate = runCatching { LocalDate.parse(row.eligibleDate) }.getOrElse { LocalDate.now().plusDays(1) }
+    val protectedDays = setOf(DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY, DayOfWeek.SUNDAY)
+    var checkDate = rawDate
+    while (checkDate.dayOfWeek in protectedDays) {
+        checkDate = checkDate.plusDays(1)
+    }
+    val startMillis = checkDate.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val shiftNote = if (checkDate != rawDate) {
+        " (Official baseball rest eligibility: ${row.eligibleDate}; reminder placed on next open non-protected day $checkDate.)"
+    } else ""
+
+    val calIntent = Intent(Intent.ACTION_INSERT).apply {
+        data = CalendarContract.Events.CONTENT_URI
+        putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, true)
+        putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMillis)
+        putExtra(CalendarContract.EXTRA_EVENT_END_TIME, startMillis + 86_400_000L)
+        putExtra(CalendarContract.Events.TITLE, "Pitching Eligible: #${row.number} ${row.name} (${row.teamName})")
+        putExtra(
+            CalendarContract.Events.DESCRIPTION,
+            "Threw ${row.actualPitches} pitches on ${row.gameDate} (${row.restDays} mandatory rest days).$shiftNote",
+        )
+    }
+    runCatching { context.startActivity(calIntent) }
 }
 
 @Composable

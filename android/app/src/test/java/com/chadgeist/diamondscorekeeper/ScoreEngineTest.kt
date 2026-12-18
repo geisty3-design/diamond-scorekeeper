@@ -74,4 +74,37 @@ class ScoreEngineTest {
         assertEquals(1, lockedStatus.restDays)
         assertEquals("2026-06-12", ScoreEngine.calculateEligibleReturnDate("2026-06-10", lockedStatus.restDays))
     }
+
+    @Test
+    fun autopilot_oneTapPlayAndFairPlayRotation_workCleanly() {
+        val llRules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules
+        val baseGame = GameModel(
+            id = "g2",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = llRules,
+            date = "2026-06-13",
+            away = sampleSide("Hawks", "HWK"),
+            home = sampleSide("Ridge", "RDG"),
+        )
+        val stEmpty = ScoreEngine.deriveGameState(baseGame)
+        assertTrue(ScoreEngine.isRoutineOneTapPlay("1B", stEmpty))
+        assertTrue(ScoreEngine.isRoutineOneTapPlay("GO", stEmpty))
+        assertFalse(ScoreEngine.isRoutineOneTapPlay("ROE", stEmpty))
+
+        // After a single puts a runner on 1B with 0 outs, a 2B has runner judgment -> false!
+        val afterSingle = baseGame.copy(events = listOf(ScoreEngine.buildAutoPlayEvent("1B", stEmpty, fromQuickMode = true)))
+        val stRunner1 = ScoreEngine.deriveGameState(afterSingle)
+        assertFalse(ScoreEngine.isRoutineOneTapPlay("2B", stRunner1))
+        assertTrue(ScoreEngine.isRoutineOneTapPlay("HR", stRunner1))
+
+        // Fair-play defense rotation prioritizes bench players onto the field
+        val rotated = ScoreEngine.buildFairPlayDefenseRotation(
+            roster = stEmpty.home.roster,
+            currentDefense = stEmpty.home.defense,
+            fairPlayMap = mapOf("RDG_rp" to com.chadgeist.diamondscorekeeper.domain.FairPlayStats(benchInnings = 3)),
+            fourOutfielders = false,
+        )
+        assertTrue(rotated.values.contains("RDG_rp"))
+    }
 }

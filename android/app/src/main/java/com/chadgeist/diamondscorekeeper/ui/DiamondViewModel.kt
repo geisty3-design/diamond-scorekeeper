@@ -11,13 +11,14 @@ import com.chadgeist.diamondscorekeeper.data.SeedData
 import com.chadgeist.diamondscorekeeper.data.SettingEntity
 import com.chadgeist.diamondscorekeeper.data.TeamEntity
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
+import com.chadgeist.diamondscorekeeper.domain.FairPlayStats
 import com.chadgeist.diamondscorekeeper.domain.GameEvent
 import com.chadgeist.diamondscorekeeper.domain.GameModel
 import com.chadgeist.diamondscorekeeper.domain.GameRules
 import com.chadgeist.diamondscorekeeper.domain.GameSideSetup
 import com.chadgeist.diamondscorekeeper.domain.LineupSlot
 import com.chadgeist.diamondscorekeeper.domain.PitchRulesConfig
-import com.chadgeist.diamondscorekeeper.domain.PlayerModel
+import com.chadgeist.diamondscorekeeper.domain.PitcherRestRow
 import com.chadgeist.diamondscorekeeper.domain.Presets
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.domain.TeamModel
@@ -25,7 +26,11 @@ import com.chadgeist.diamondscorekeeper.network.AppUpdater
 import com.chadgeist.diamondscorekeeper.network.MlbDirectoryClub
 import com.chadgeist.diamondscorekeeper.network.MlbStatsClient
 import com.chadgeist.diamondscorekeeper.network.ReleaseUpdateInfo
+import com.chadgeist.diamondscorekeeper.network.ScheduledProGame
+import com.chadgeist.diamondscorekeeper.network.ScheduledProLineupEntry
+import com.chadgeist.diamondscorekeeper.util.AutopilotSyncScheduler
 import com.chadgeist.diamondscorekeeper.util.LiveScoreNotifier
+import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,9 +39,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 enum class DiamondTab {
     GAMES,
@@ -55,6 +60,34 @@ data class UpdateUiState(
     val downloadedApkPath: String? = null,
 )
 
+data class AutopilotSettings(
+    val oneTapRoutinePlays: Boolean = true,
+    val autoStartPitchClock: Boolean = true,
+    val autoLockPitchThresholds: Boolean = true,
+    val autoFairPlayDefense: Boolean = true,
+    val backgroundWifiSync: Boolean = true,
+    val postGamePackage: Boolean = true,
+) {
+    val activeCount: Int
+        get() = listOf(
+            oneTapRoutinePlays,
+            autoStartPitchClock,
+            autoLockPitchThresholds,
+            autoFairPlayDefense,
+            backgroundWifiSync,
+            postGamePackage,
+        ).count { it }
+}
+
+data class PostGameAutopilotReport(
+    val game: GameModel,
+    val headline: String,
+    val bandRecap: String,
+    val savedPdfPath: String?,
+    val savedBackupPath: String?,
+    val pitcherRestAlerts: List<PitcherRestRow>,
+)
+
 data class DiamondUiState(
     val isReady: Boolean = false,
     val currentTab: DiamondTab = DiamondTab.GAMES,
@@ -66,11 +99,20 @@ data class DiamondUiState(
     val dynamicColor: Boolean = false,
     val githubRepo: String = AppUpdater.DEFAULT_REPO,
     val autoCheckUpdates: Boolean = true,
+    val autopilot: AutopilotSettings = AutopilotSettings(),
+    val favoriteMlbIds: Set<Int> = MlbStatsClient.DEFAULT_FAVORITE_CLUB_IDS,
+    val lastAutopilotSyncNote: String = "",
     val pitchRules: PitchRulesConfig = Presets.DEFAULT_PITCH_RULES,
     val mlbDirectory: List<MlbDirectoryClub> = MlbStatsClient.offlineMlbDirectory(),
     val isLoadingDirectory: Boolean = false,
     val syncingClubIds: Set<Int> = emptySet(),
     val syncStatusMessage: String? = null,
+    val scheduleDate: String = ScoreEngine.todayIso(),
+    val scheduledProGames: List<ScheduledProGame> = emptyList(),
+    val isLoadingSchedule: Boolean = false,
+    val scheduleStatusNote: String = "",
+    val isAutoLaunchingProGame: Boolean = false,
+    val postGameReport: PostGameAutopilotReport? = null,
     val updateState: UpdateUiState = UpdateUiState(),
     val toastMessage: String? = null,
 ) {
@@ -87,6 +129,8 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _state = MutableStateFlow(DiamondUiState())
     val state: StateFlow<DiamondUiState> = _state.asStateFlow()
+
+    private var startupBgRefreshDone = false
 
     init {
         viewModelScope.launch {
@@ -114,6 +158,24 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                     savedActiveId != null && games.any { it.id == savedActiveId } -> savedActiveId
                     else -> games.firstOrNull()?.id
                 }
+                val autopilotCfg = AutopilotSettings(
+                    oneTapRoutinePlays = (settingsMap["autopilot_one_tap"] ?: "true") != "false",
+                    autoStartPitchClock = (settingsMap["autopilot_pitch_clock"] ?: "true") != "false",
+                    autoLockPitchThresholds = (settingsMap["autopilot_pitch_lock"] ?: "true") != "false",
+                    autoFairPlayDefense = (settingsMap["autopilot_fair_play"] ?: "true") != "false",
+                    backgroundWifiSync = (settingsMap["autopilot_bg_sync"] ?: "true") != "false",
+                    postGamePackage = (settingsMap["autopilot_post_game"] ?: "true") != "false",
+                )
+                val favIds = settingsMap["favorite_mlb_ids"]
+                    ?.split(",")
+                    ?.mapNotNull { it.trim().toIntOrNull() }
+                    ?.toSet()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: MlbStatsClient.DEFAULT_FAVORITE_CLUB_IDS
+                val lastSyncNote = settingsMap["autopilot_last_roster_sync"]
+                    ?.substringAfter("|", "")
+                    .orEmpty()
+
                 _state.update { prev ->
                     prev.copy(
                         isReady = true,
@@ -125,8 +187,19 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         dynamicColor = (settingsMap["dynamic_color"] ?: "false") == "true",
                         githubRepo = settingsMap["github_repo"]?.ifBlank { AppUpdater.DEFAULT_REPO } ?: AppUpdater.DEFAULT_REPO,
                         autoCheckUpdates = (settingsMap["auto_check_updates"] ?: "true") != "false",
+                        autopilot = autopilotCfg,
+                        favoriteMlbIds = favIds,
+                        lastAutopilotSyncNote = lastSyncNote,
                         pitchRules = PitchRulesJson.decode(settingsMap["pitch_rules_json"]),
                     )
+                }
+
+                if (!startupBgRefreshDone) {
+                    startupBgRefreshDone = true
+                    AutopilotSyncScheduler.syncSchedule(getApplication(), autopilotCfg.backgroundWifiSync)
+                    if (autopilotCfg.backgroundWifiSync) {
+                        silentRefreshFavoriteClubs(favIds)
+                    }
                 }
             }
         }
@@ -138,6 +211,10 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
 
     fun showToast(msg: String) {
         _state.update { it.copy(toastMessage = msg) }
+    }
+
+    fun dismissPostGameReport() {
+        _state.update { it.copy(postGameReport = null) }
     }
 
     fun selectTab(tab: DiamondTab) {
@@ -180,10 +257,280 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- Autopilot Settings & Starred Favorite Clubs ----
+
+    fun updateAutopilotToggle(key: String, enabled: Boolean) {
+        val settingKey = when (key) {
+            "oneTap" -> "autopilot_one_tap"
+            "pitchClock" -> "autopilot_pitch_clock"
+            "pitchLock" -> "autopilot_pitch_lock"
+            "fairPlay" -> "autopilot_fair_play"
+            "bgSync" -> "autopilot_bg_sync"
+            "postGame" -> "autopilot_post_game"
+            else -> return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity(settingKey, enabled.toString()))
+        }
+        if (key == "bgSync") {
+            AutopilotSyncScheduler.syncSchedule(getApplication(), enabled)
+            if (enabled) silentRefreshFavoriteClubs(_state.value.favoriteMlbIds)
+        }
+    }
+
+    fun setAllAutopilot(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            listOf(
+                "autopilot_one_tap",
+                "autopilot_pitch_clock",
+                "autopilot_pitch_lock",
+                "autopilot_fair_play",
+                "autopilot_bg_sync",
+                "autopilot_post_game",
+            ).forEach { k ->
+                dao.setSetting(SettingEntity(k, enabled.toString()))
+            }
+        }
+        AutopilotSyncScheduler.syncSchedule(getApplication(), enabled)
+        showToast(if (enabled) "All 6 Autopilot systems enabled!" else "Autopilot paused — full manual mode")
+    }
+
+    fun toggleFavoriteMlbClub(mlbId: Int) {
+        if (mlbId <= 0) return
+        val cur = _state.value.favoriteMlbIds.toMutableSet()
+        val added = if (cur.contains(mlbId)) {
+            cur.remove(mlbId)
+            false
+        } else {
+            cur.add(mlbId)
+            true
+        }
+        _state.update { it.copy(favoriteMlbIds = cur) }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("favorite_mlb_ids", cur.joinToString(",")))
+        }
+        showToast(if (added) "Starred for background Wi-Fi Autopilot sync" else "Removed from starred auto-sync")
+    }
+
+    private fun silentRefreshFavoriteClubs(favIds: Set<Int>) {
+        if (favIds.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val dir = MlbStatsClient.fetchClubDirectory().getOrNull() ?: return@launch
+            _state.update { it.copy(mlbDirectory = dir) }
+            val targets = dir.filter { it.mlbId in favIds }.take(8)
+            var refreshed = 0
+            targets.forEach { club ->
+                MlbStatsClient.fetchTeamRoster(club, "active").onSuccess { tm ->
+                    dao.upsertTeam(TeamEntity.fromModel(tm))
+                    refreshed++
+                }
+            }
+            if (refreshed > 0) {
+                dao.setSetting(
+                    SettingEntity(
+                        "autopilot_last_roster_sync",
+                        "${System.currentTimeMillis()}|Auto-synced $refreshed starred clubs",
+                    )
+                )
+            }
+        }
+    }
+
+    // ---- Pre-Game Autopilot: Live MLB/MiLB Schedule & 1-Tap Matchup Builder ----
+
+    fun loadProSchedule(dateIso: String = _state.value.scheduleDate) {
+        if (_state.value.isLoadingSchedule) return
+        val cleanDate = dateIso.trim().ifBlank { ScoreEngine.todayIso() }
+        _state.update {
+            it.copy(
+                scheduleDate = cleanDate,
+                isLoadingSchedule = true,
+                scheduleStatusNote = "Checking live MLB & MiLB slate for $cleanDate...",
+            )
+        }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                MlbStatsClient.fetchScheduleForDate(cleanDate, _state.value.favoriteMlbIds)
+            }
+            res.onSuccess { list ->
+                val note = if (list.isEmpty()) {
+                    "No MLB/MiLB games scheduled on $cleanDate (offseason/off-day) — pick an in-season date or 1-tap a Starred Matchup below!"
+                } else {
+                    "Found ${list.size} MLB & MiLB games on $cleanDate — tap any game for 1-tap auto-setup!"
+                }
+                _state.update {
+                    it.copy(
+                        scheduledProGames = list,
+                        isLoadingSchedule = false,
+                        scheduleStatusNote = note,
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        isLoadingSchedule = false,
+                        scheduleStatusNote = "Offline — use 1-Tap Starred Matchups below (${err.message})",
+                    )
+                }
+            }
+        }
+    }
+
+    fun autoSetupAndLaunchProGame(sched: ScheduledProGame) {
+        if (_state.value.isAutoLaunchingProGame) return
+        _state.update { it.copy(isAutoLaunchingProGame = true) }
+        showToast("Autopilot building ${sched.awayAbbr} @ ${sched.homeAbbr} lineups...")
+
+        viewModelScope.launch {
+            val (awayTeam, homeTeam) = withContext(Dispatchers.IO) {
+                val dir = _state.value.mlbDirectory.takeIf { it.size > 30 }
+                    ?: MlbStatsClient.fetchClubDirectory().getOrElse { _state.value.mlbDirectory }
+                val awayTm = ensureTeamSyncedOrLocal(sched.awayMlbId, sched.awayName, sched.awayAbbr, sched.sportId, sched.levelCode, dir)
+                val homeTm = ensureTeamSyncedOrLocal(sched.homeMlbId, sched.homeName, sched.homeAbbr, sched.sportId, sched.levelCode, dir)
+                awayTm to homeTm
+            }
+
+            val presetId = sched.recommendedPresetId()
+            val rules = Presets.RULE_PRESETS.find { it.id == presetId }?.rules
+                ?: Presets.RULE_PRESETS.first().rules
+
+            val awaySpId = resolvePitcherId(awayTeam, sched.awayProbablePitcherMlbId, sched.awayProbablePitcherName)
+            val homeSpId = resolvePitcherId(homeTeam, sched.homeProbablePitcherMlbId, sched.homeProbablePitcherName)
+
+            val awaySetup = applyPostedProLineup(
+                base = buildDefaultSideSetup(awayTeam, rules, awaySpId),
+                posted = sched.awayPostedLineup,
+            )
+            val homeSetup = applyPostedProLineup(
+                base = buildDefaultSideSetup(homeTeam, rules, homeSpId),
+                posted = sched.homePostedLineup,
+            )
+
+            _state.update { it.copy(isAutoLaunchingProGame = false) }
+            createAndStartGame(
+                sport = "baseball",
+                presetId = presetId,
+                rules = rules,
+                date = sched.dateIso,
+                location = sched.venueName.ifBlank { "${homeTeam.name} Ballpark" },
+                awaySetup = awaySetup,
+                homeSetup = homeSetup,
+            )
+            showToast("Play Ball! ${sched.awayAbbr} @ ${sched.homeAbbr} auto-configured!")
+        }
+    }
+
+    fun quickLaunchStarredMatchup(awayTeamId: String, homeTeamId: String) {
+        val awayTm = _state.value.teams.find { it.id == awayTeamId } ?: return
+        val homeTm = _state.value.teams.find { it.id == homeTeamId } ?: return
+        val sport = homeTm.sport
+        val presetId = when {
+            sport == "softball" -> "sb-12u-plus"
+            homeTm.proLevel == "MLB" || awayTm.proLevel == "MLB" -> "mlb-regular"
+            homeTm.proLevel.isNotBlank() || awayTm.proLevel.isNotBlank() -> "milb-9inn"
+            else -> "bb-ll-majors"
+        }
+        val rules = Presets.RULE_PRESETS.find { it.id == presetId }?.rules ?: Presets.RULE_PRESETS.first().rules
+        val awaySetup = buildDefaultSideSetup(awayTm, rules, null, useSeasonFairPlay = _state.value.autopilot.autoFairPlayDefense)
+        val homeSetup = buildDefaultSideSetup(homeTm, rules, null, useSeasonFairPlay = _state.value.autopilot.autoFairPlayDefense)
+        createAndStartGame(
+            sport = sport,
+            presetId = presetId,
+            rules = rules,
+            date = ScoreEngine.todayIso(),
+            location = "${homeTm.shortName} Field",
+            awaySetup = awaySetup,
+            homeSetup = homeSetup,
+        )
+        showToast("Autopilot launched ${awayTm.shortName} @ ${homeTm.shortName}!")
+    }
+
+    private suspend fun ensureTeamSyncedOrLocal(
+        mlbId: Int,
+        fallbackName: String,
+        fallbackAbbr: String,
+        sportId: Int,
+        levelCode: String,
+        dir: List<MlbDirectoryClub>,
+    ): TeamModel {
+        val existing = _state.value.teams.find { it.mlbId == mlbId }
+        val club = dir.find { it.mlbId == mlbId } ?: MlbDirectoryClub(
+            mlbId = mlbId,
+            sportId = sportId,
+            levelCode = levelCode,
+            name = fallbackName,
+            abbreviation = fallbackAbbr,
+            divisionName = levelCode,
+            parentOrgId = mlbId,
+            parentOrgName = fallbackName,
+            colorHex = existing?.colorHex ?: "#183829",
+        )
+        val synced = MlbStatsClient.fetchTeamRoster(club, "active").getOrNull()
+        if (synced != null) {
+            dao.upsertTeam(TeamEntity.fromModel(synced))
+            return synced
+        }
+        return existing ?: TeamModel(
+            id = "mlb_$mlbId",
+            mlbId = mlbId,
+            sportId = sportId,
+            proLevel = levelCode,
+            name = fallbackName,
+            shortName = fallbackAbbr,
+            sport = "baseball",
+            division = levelCode,
+        )
+    }
+
+    private fun resolvePitcherId(team: TeamModel, mlbPersonId: Int, fullName: String): String? {
+        if (mlbPersonId > 0) {
+            team.players.find { it.id == "mlb_pl_$mlbPersonId" }?.let { return it.id }
+        }
+        if (fullName.isNotBlank()) {
+            team.players.find { it.name.equals(fullName, ignoreCase = true) }?.let { return it.id }
+        }
+        return team.players.firstOrNull { it.primaryPos == "P" }?.id
+    }
+
+    private fun applyPostedProLineup(
+        base: GameSideSetup,
+        posted: List<ScheduledProLineupEntry>,
+    ): GameSideSetup {
+        if (posted.size < 9) return base
+        val rosterById = base.roster.associateBy { it.playerId }.toMutableMap()
+        val builtLineup = posted.take(9).map { entry ->
+            val pid = "mlb_pl_${entry.mlbPersonId}"
+            val match = rosterById[pid]
+                ?: base.roster.find { it.name.equals(entry.fullName, ignoreCase = true) }
+                ?: LineupSlot(
+                    playerId = pid,
+                    number = entry.jerseyNumber.ifBlank { "0" },
+                    name = entry.fullName,
+                    age = 26,
+                    primaryPos = entry.posCode,
+                ).also { rosterById[pid] = it }
+            match.copy(startPos = entry.posCode)
+        }
+        val nextDef = base.defense.toMutableMap()
+        builtLineup.forEach { slot ->
+            if (slot.startPos !in setOf("DH", "BN", "DP")) {
+                nextDef[slot.startPos] = slot.playerId
+            }
+        }
+        return base.copy(
+            lineup = builtLineup,
+            roster = rosterById.values.toList(),
+            defense = nextDef,
+        )
+    }
+
+    // ---- Default & Season Fair-Play Lineup Builder ----
+
     fun buildDefaultSideSetup(
         team: TeamModel,
         rules: GameRules,
         selectedPitcherId: String? = null,
+        useSeasonFairPlay: Boolean = _state.value.autopilot.autoFairPlayDefense,
     ): GameSideSetup {
         val allSlots = team.players.map { LineupSlot.fromPlayer(it) }
         if (allSlots.isEmpty()) {
@@ -203,6 +550,36 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             listOf("C", "1B", "2B", "3B", "SS", "LF", "CF", "RF", "SF")
         } else {
             listOf("C", "1B", "2B", "3B", "SS", "LF", "CF", "RF")
+        }
+
+        // For youth continuous games with Fair-Play Autopilot ON, balance starting defense & order using season Fair-Play data!
+        if (useSeasonFairPlay && rules.lineupMode == "continuous" && team.mlbId == 0) {
+            val seasonFpMap = buildSeasonFairPlayMap(team)
+            val seedDef = mapOf("P" to sp.playerId)
+            val fairDef = ScoreEngine.buildFairPlayDefenseRotation(
+                roster = allSlots,
+                currentDefense = seedDef,
+                fairPlayMap = seasonFpMap,
+                fourOutfielders = rules.fourOutfielders,
+                keepPitcher = true,
+                keepCatcher = false,
+            )
+            val posByPlayer = fairDef.entries.associate { (pos, pid) -> pid to pos }
+            // Put kids with fewer season plate appearances higher in the continuous batting order too!
+            val summary = ScoreEngine.aggregateTeamSeasonStats(team, _state.value.games)
+            val paByPlayer = summary.battingRows.associate { it.playerId to it.pa }
+            val balancedOrder = allSlots.sortedBy { paByPlayer[it.playerId] ?: 0 }.map { slot ->
+                slot.copy(startPos = posByPlayer[slot.playerId] ?: "BN")
+            }
+            return GameSideSetup(
+                teamId = team.id,
+                name = team.name,
+                shortName = team.shortName,
+                colorHex = team.colorHex,
+                lineup = balancedOrder,
+                roster = allSlots,
+                defense = fairDef,
+            )
         }
 
         val lineup: List<LineupSlot>
@@ -280,7 +657,6 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
-        // Fill any unoccupied defensive spot from remaining roster
         fieldPositions.forEach { pos ->
             if (!defense.containsKey(pos)) {
                 val fill = lineup.firstOrNull { !defense.values.contains(it.playerId) }
@@ -298,6 +674,42 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             roster = allSlots,
             defense = defense,
         )
+    }
+
+    private fun buildSeasonFairPlayMap(team: TeamModel): Map<String, FairPlayStats> {
+        val summary = ScoreEngine.aggregateTeamSeasonStats(team, _state.value.games)
+        return summary.fairPlayRows.associate { row ->
+            row.playerId to FairPlayStats(
+                infieldInnings = row.infieldInnings,
+                outfieldInnings = row.outfieldInnings,
+                benchInnings = row.benchInnings,
+            )
+        }
+    }
+
+    /**
+     * 1-Tap manual trigger to rotate the current fielding team's positions fairly mid-game.
+     */
+    fun autoRotateCurrentDefense() {
+        val st = _state.value.activeDerived ?: return
+        val defSide = st.defense
+        val rotated = ScoreEngine.buildFairPlayDefenseRotation(
+            roster = defSide.lineup.ifEmpty { defSide.roster },
+            currentDefense = defSide.defense,
+            fairPlayMap = defSide.fairPlay,
+            fourOutfielders = st.rules.fourOutfielders,
+            keepPitcher = true,
+            keepCatcher = true,
+        )
+        pushEvent(
+            GameEvent(
+                type = "DEF_SUB",
+                side = st.defenseKey,
+                defenseMap = rotated,
+                note = "Fair-Play Auto-Rotation",
+            )
+        )
+        showToast("Rotated ${defSide.shortName} defense for balanced Fair-Play innings!")
     }
 
     fun createAndStartGame(
@@ -333,19 +745,111 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
 
     fun pushEvent(event: GameEvent) {
         val game = _state.value.activeGame ?: return
-        val nextEvents = game.events + event
-        val candidate = game.copy(
-            events = nextEvents,
+        val prevDerived = ScoreEngine.deriveGameState(game)
+        val wasAlreadyOver = prevDerived.isOver || game.status == "final"
+
+        val mutEvents = (game.events + event).toMutableList()
+        var candidate = game.copy(
+            events = mutEvents,
             redoStack = emptyList(),
             updatedAt = System.currentTimeMillis(),
         )
-        val derived = ScoreEngine.deriveGameState(candidate)
+        var derived = ScoreEngine.deriveGameState(candidate)
+        val autoCfg = _state.value.autopilot
+
+        // Autopilot 1: Little League Reg VI(c) Auto Pitch-Smart Threshold Lock when crossing tier mid-batter
+        if (autoCfg.autoLockPitchThresholds && event.type in setOf("PITCH", "PLAY")) {
+            val lockHit = ScoreEngine.detectAutoPitchThresholdLock(prevDerived, derived, _state.value.pitchRules)
+            if (lockHit != null) {
+                val (pid, tierMax) = lockHit
+                mutEvents.add(GameEvent(type = "FINISH_BATTER_LOCK", pitcherId = pid, lockedCount = tierMax))
+                candidate = candidate.copy(events = mutEvents.toList())
+                derived = ScoreEngine.deriveGameState(candidate)
+                val pName = prevDerived.defense.findPlayer(pid)?.name ?: "Pitcher"
+                showToast("Autopilot locked $pName at ${tierMax}P rest tier (finishing batter)")
+            }
+        }
+
+        // Autopilot 2: Automatic Youth Fair-Play Defensive Rotation on Half-Inning Change
+        val halfChanged = prevDerived.inning != derived.inning || prevDerived.half != derived.half
+        if (autoCfg.autoFairPlayDefense &&
+            halfChanged &&
+            !derived.isOver &&
+            event.type != "DEF_SUB" &&
+            derived.rules.lineupMode == "continuous" &&
+            derived.rules.freeDefensiveSubs &&
+            derived.defense.lineup.size > 9
+        ) {
+            val newDefSide = derived.defense
+            val rotated = ScoreEngine.buildFairPlayDefenseRotation(
+                roster = newDefSide.lineup,
+                currentDefense = newDefSide.defense,
+                fairPlayMap = newDefSide.fairPlay,
+                fourOutfielders = derived.rules.fourOutfielders,
+                keepPitcher = true,
+                keepCatcher = true,
+            )
+            if (rotated != newDefSide.defense) {
+                mutEvents.add(
+                    GameEvent(
+                        type = "DEF_SUB",
+                        side = derived.defenseKey,
+                        defenseMap = rotated,
+                        note = "Autopilot Fair-Play Rotation",
+                    )
+                )
+                candidate = candidate.copy(events = mutEvents.toList())
+                derived = ScoreEngine.deriveGameState(candidate)
+            }
+        }
+
         val finalGame = if (derived.isOver && candidate.status != "final") {
             candidate.copy(status = "final")
         } else {
             candidate
         }
         saveActiveGame(finalGame, derived)
+
+        // Autopilot 3: End-of-Game Autopilot Package (PDF Scorebook + Rolling Backup + BAND Recap & Rest Alerts)
+        if (!wasAlreadyOver && derived.isOver && autoCfg.postGamePackage) {
+            runPostGameAutopilot(finalGame, derived)
+        }
+    }
+
+    private fun runPostGameAutopilot(finalGame: GameModel, finalDerived: DerivedGameState) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val (pdfPath, backupPath) = withContext(Dispatchers.IO) {
+                val pdfFile = PdfScorebookExporter.generatePdfFile(app, finalGame, persistent = true).getOrNull()
+                val backupFile = runCatching {
+                    val json = exportBackupJson()
+                    val dir = File(app.filesDir, "backups").apply { mkdirs() }
+                    val f = File(dir, "diamond-autobackup-latest.json")
+                    f.writeText(json, Charsets.UTF_8)
+                    f
+                }.getOrNull()
+                pdfFile?.absolutePath to backupFile?.absolutePath
+            }
+
+            val recap = ScoreEngine.formatBandRecap(finalGame, finalDerived)
+            val gamePitcherRest = ScoreEngine.buildPitcherRestBoard(
+                games = listOf(finalGame),
+                config = _state.value.pitchRules,
+            )
+
+            _state.update {
+                it.copy(
+                    postGameReport = PostGameAutopilotReport(
+                        game = finalGame,
+                        headline = "${finalDerived.away.name} ${finalDerived.away.runs}, ${finalDerived.home.name} ${finalDerived.home.runs} (${finalDerived.endReason.ifBlank { "Final" }})",
+                        bandRecap = recap,
+                        savedPdfPath = pdfPath,
+                        savedBackupPath = backupPath,
+                        pitcherRestAlerts = gamePitcherRest,
+                    )
+                )
+            }
+        }
     }
 
     fun undo() {
@@ -505,7 +1009,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
 
     fun syncBulkMlbClubs(clubs: List<MlbDirectoryClub>, rosterType: String = "active") {
         if (clubs.isEmpty()) return
-        val capped = clubs.take(30) // Keep single batch snappy & courteous to MLB API
+        val capped = clubs.take(30)
         _state.update {
             it.copy(
                 syncingClubIds = it.syncingClubIds + capped.map { c -> c.mlbId },
@@ -605,7 +1109,6 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onAppResumed() {
         val app = getApplication<Application>()
-        // If user just granted "Install unknown apps" permission in Settings, finish installing cached APK!
         val pendingPath = _state.value.updateState.downloadedApkPath
         if (!pendingPath.isNullOrBlank()) {
             val f = File(pendingPath)

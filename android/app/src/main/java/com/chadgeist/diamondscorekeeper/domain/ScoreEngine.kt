@@ -1253,4 +1253,193 @@ object ScoreEngine {
         }
         return sb.toString().trim()
     }
+
+    // =========================================================================
+    // AUTOPILOT ENGINE HELPERS (v5.2.0)
+    // =========================================================================
+
+    /**
+     * Returns true if [code] has zero baserunner judgment ambiguity in [st],
+     * allowing 1-Tap Fast Scoring Autopilot to record the play immediately without a modal popup.
+     */
+    fun isRoutineOneTapPlay(code: String, st: DerivedGameState): Boolean {
+        if (code in setOf("HR", "BB", "IBB", "HBP", "CI", "K", "KC")) return true
+        if (code in setOf("DP", "FC", "ROE", "D3K")) return false
+
+        val basesEmpty = st.bases[1] == null && st.bases[2] == null && st.bases[3] == null
+        if (basesEmpty && code in setOf("1B", "BUNT1B", "2B", "3B", "GO", "FO", "LO", "PO", "IFF")) {
+            return true
+        }
+        if (st.outs == 2 && code in setOf("GO", "FO", "LO", "PO", "IFF")) {
+            return true
+        }
+        return false
+    }
+
+    fun buildAutoPlayEvent(
+        code: String,
+        st: DerivedGameState,
+        fromQuickMode: Boolean,
+    ): GameEvent {
+        val defaults = getSmartRunnerDefaults(code, st.bases, st.outs)
+        val notation = Presets.NOTATION_PRESETS[code]?.firstOrNull() ?: code
+        val pAdd = when {
+            code == "IBB" && st.rules.autoIBBZeroPitches -> 0
+            !fromQuickMode -> 1
+            code == "BB" -> 4
+            code in setOf("K", "KC", "D3K") -> 3
+            else -> 1
+        }
+        val sAdd = if (code in setOf("BB", "HBP", "IBB", "CI")) 0 else max(1, pAdd - 1)
+        return GameEvent(
+            type = "PLAY",
+            code = code,
+            notation = notation,
+            fromQuickMode = fromQuickMode,
+            pitchesAdded = pAdd,
+            strikesAdded = sAdd,
+            batterTo = defaults.batterTo,
+            batterOut = defaults.batterOut,
+            runnerMoves = defaults.moves,
+        )
+    }
+
+    /**
+     * Detects when a youth baseball pitcher crosses a Pitch Smart / Little League rest-day tier
+     * threshold *during* an in-progress plate appearance (Regulation VI(c) "Finish Current Batter"),
+     * returning `(pitcherId, lockedThresholdPitches)` so Autopilot can lock their rest tier automatically.
+     */
+    fun detectAutoPitchThresholdLock(
+        prevState: DerivedGameState,
+        nextState: DerivedGameState,
+        config: PitchRulesConfig = Presets.DEFAULT_PITCH_RULES,
+    ): Pair<String, Int>? {
+        if (!prevState.rules.trackPitchLimits || prevState.sport != "baseball") return null
+        val pid = prevState.defense.defense["P"] ?: return null
+        if (pid.isBlank()) return null
+
+        val prevPs = prevState.defense.pitcherStats[pid]
+        val prevPitches = prevPs?.pitches ?: 0
+        if (prevPs?.officialPitchOverride != null) return null
+
+        // Locate the same defense side in nextState (even if the play ended the half-inning!)
+        val nextDefSide = if (prevState.defenseKey == "away") nextState.away else nextState.home
+        val nextPs = nextDefSide.pitcherStats[pid] ?: return null
+        val nextPitches = nextPs.pitches
+        if (nextPitches <= prevPitches) return null
+
+        val midAtBatAlready = prevState.balls > 0 || prevState.strikes > 0
+        for (tier in config.restTiers) {
+            if (tier.max >= 900) continue
+            val crossedDuringThisBatter =
+                (prevPitches < tier.max && nextPitches > tier.max) ||
+                    (prevPitches == tier.max && midAtBatAlready && nextPitches > tier.max)
+            if (crossedDuringThisBatter) {
+                return pid to tier.max
+            }
+        }
+        return null
+    }
+
+    /**
+     * Auto-generates a balanced Fair-Play defensive assignment so no youth player sits the bench
+     * twice before everyone sits once, and balances Infield vs Outfield innings across the roster.
+     */
+    fun buildFairPlayDefenseRotation(
+        roster: List<LineupSlot>,
+        currentDefense: Map<String, String>,
+        fairPlayMap: Map<String, FairPlayStats>,
+        fourOutfielders: Boolean = false,
+        keepPitcher: Boolean = true,
+        keepCatcher: Boolean = true,
+    ): Map<String, String> {
+        if (roster.isEmpty()) return currentDefense
+        val nextDef = mutableMapOf<String, String>()
+        val assignedIds = mutableSetOf<String>()
+
+        val curP = currentDefense["P"]
+        if (keepPitcher && !curP.isNullOrBlank() && roster.any { it.playerId == curP }) {
+            nextDef["P"] = curP
+            assignedIds.add(curP)
+        } else {
+            val bestP = roster.firstOrNull { it.primaryPos == "P" } ?: roster.first()
+            nextDef["P"] = bestP.playerId
+            assignedIds.add(bestP.playerId)
+        }
+
+        val curC = currentDefense["C"]
+        if (keepCatcher && !curC.isNullOrBlank() && !assignedIds.contains(curC) && roster.any { it.playerId == curC }) {
+            nextDef["C"] = curC
+            assignedIds.add(curC)
+        }
+
+        val openInfield = buildList {
+            if (!nextDef.containsKey("C")) add("C")
+            addAll(listOf("1B", "2B", "3B", "SS"))
+        }
+        val openOutfield = if (fourOutfielders) {
+            listOf("LF", "CF", "RF", "SF")
+        } else {
+            listOf("LF", "CF", "RF")
+        }
+        val totalSpotsNeeded = openInfield.size + openOutfield.size
+
+        // Pick fielders first: fewest total played innings (or most bench innings) get priority on the field!
+        val remaining = roster.filterNot { assignedIds.contains(it.playerId) }
+        val chosenFielders = remaining.sortedWith(
+            compareBy<LineupSlot> {
+                val fp = fairPlayMap[it.playerId]
+                (fp?.infieldInnings ?: 0) + (fp?.outfieldInnings ?: 0)
+            }.thenByDescending {
+                fairPlayMap[it.playerId]?.benchInnings ?: 0
+            }
+        ).take(totalSpotsNeeded)
+
+        // Split chosen fielders between Infield and Outfield to balance IF vs OF exposure
+        val forInfield = chosenFielders.sortedWith(
+            compareBy<LineupSlot> {
+                val fp = fairPlayMap[it.playerId]
+                (fp?.infieldInnings ?: 0) - (fp?.outfieldInnings ?: 0)
+            }.thenBy { slot ->
+                if (slot.primaryPos in openInfield) 0 else 1
+            }
+        ).take(openInfield.size).toMutableList()
+
+        val infieldIdSet = forInfield.map { it.playerId }.toSet()
+        val forOutfield = chosenFielders.filterNot { infieldIdSet.contains(it.playerId) }.toMutableList()
+
+        // Match primary positions first inside Infield
+        val remInfieldPos = openInfield.toMutableList()
+        val placedInfield = mutableSetOf<String>()
+        openInfield.forEach { pos ->
+            val match = forInfield.firstOrNull { !placedInfield.contains(it.playerId) && it.primaryPos == pos }
+            if (match != null) {
+                nextDef[pos] = match.playerId
+                placedInfield.add(match.playerId)
+                remInfieldPos.remove(pos)
+            }
+        }
+        forInfield.filterNot { placedInfield.contains(it.playerId) }.forEach { pl ->
+            val pos = remInfieldPos.removeFirstOrNull() ?: return@forEach
+            nextDef[pos] = pl.playerId
+        }
+
+        // Match primary positions inside Outfield
+        val remOutfieldPos = openOutfield.toMutableList()
+        val placedOutfield = mutableSetOf<String>()
+        openOutfield.forEach { pos ->
+            val match = forOutfield.firstOrNull { !placedOutfield.contains(it.playerId) && it.primaryPos == pos }
+            if (match != null) {
+                nextDef[pos] = match.playerId
+                placedOutfield.add(match.playerId)
+                remOutfieldPos.remove(pos)
+            }
+        }
+        forOutfield.filterNot { placedOutfield.contains(it.playerId) }.forEach { pl ->
+            val pos = remOutfieldPos.removeFirstOrNull() ?: return@forEach
+            nextDef[pos] = pl.playerId
+        }
+
+        return nextDef
+    }
 }
