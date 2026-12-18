@@ -1,6 +1,8 @@
 package com.chadgeist.diamondscorekeeper.ui.screens
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -46,7 +49,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,9 +74,14 @@ import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
 import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
+import com.chadgeist.diamondscorekeeper.ui.theme.ClayDirt
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
+import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf700
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf900
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
 import com.chadgeist.diamondscorekeeper.ui.theme.parseHexColor
+import com.chadgeist.diamondscorekeeper.util.CsvStatsExporter
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -250,82 +262,85 @@ fun TeamsScreen(
                 SegmentedPillRow(
                     options = listOf(
                         "roster" to "Roster (${selectedTeam.players.size})",
-                        "stats" to "Season Stats & Fair-Play",
+                        "stats" to "Stats & Spray",
+                        "tourney" to "Tourney Pitch",
                     ),
                     selected = detailTab,
                     onSelect = { detailTab = it },
                 )
 
-                if (detailTab == "roster") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Active Players", style = MaterialTheme.typography.titleSmall)
-                        SmallActionPill(
-                            text = "+ Add Player",
-                            icon = Icons.Rounded.PersonAdd,
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            onClick = { isAddingPlayer = true },
-                        )
-                    }
-
-                    selectedTeam.players.forEach { pl ->
-                        TonalListTile(
-                            onClick = { editingPlayer = pl },
+                when (detailTab) {
+                    "roster" -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                            Text("Active Players", style = MaterialTheme.typography.titleSmall)
+                            SmallActionPill(
+                                text = "+ Add Player",
+                                icon = Icons.Rounded.PersonAdd,
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                onClick = { isAddingPlayer = true },
+                            )
+                        }
+
+                        selectedTeam.players.forEach { pl ->
+                            TonalListTile(
+                                onClick = { editingPlayer = pl },
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(
-                                            text = "#${pl.number} ${pl.name}",
-                                            style = MaterialTheme.typography.titleSmall,
-                                        )
-                                        if (pl.isTwoWay) {
-                                            StatusCapsule(text = "TWO-WAY")
-                                        }
-                                    }
-                                    val posLine = buildString {
-                                        append(pl.primaryPos)
-                                        if (pl.secondaryPos.isNotBlank()) append(" / ${pl.secondaryPos}")
-                                        append(" • Bats ${pl.bats} / Throws ${pl.throwsHand} • Age ${pl.age}")
-                                    }
-                                    Text(
-                                        text = posLine,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        val updated = selectedTeam.copy(
-                                            players = selectedTeam.players.filterNot { it.id == pl.id }
-                                        )
-                                        vm.saveTeam(updated)
-                                    },
-                                    modifier = Modifier.size(30.dp),
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.Delete,
-                                        contentDescription = "Remove player",
-                                        modifier = Modifier.size(17.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text(
+                                                text = "#${pl.number} ${pl.name}",
+                                                style = MaterialTheme.typography.titleSmall,
+                                            )
+                                            if (pl.isTwoWay) {
+                                                StatusCapsule(text = "TWO-WAY")
+                                            }
+                                        }
+                                        val posLine = buildString {
+                                            append(pl.primaryPos)
+                                            if (pl.secondaryPos.isNotBlank()) append(" / ${pl.secondaryPos}")
+                                            append(" • Bats ${pl.bats} / Throws ${pl.throwsHand} • Age ${pl.age}")
+                                        }
+                                        Text(
+                                            text = posLine,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            val updated = selectedTeam.copy(
+                                                players = selectedTeam.players.filterNot { it.id == pl.id }
+                                            )
+                                            vm.saveTeam(updated)
+                                        },
+                                        modifier = Modifier.size(30.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Delete,
+                                            contentDescription = "Remove player",
+                                            modifier = Modifier.size(17.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-                } else {
-                    TeamSeasonStatsBody(team = selectedTeam, state = state)
+                    "tourney" -> TournamentPitchPlannerBody(team = selectedTeam, state = state)
+                    else -> TeamSeasonStatsBody(team = selectedTeam, state = state, vm = vm)
                 }
             }
         }
@@ -386,9 +401,17 @@ fun TeamsScreen(
 private fun TeamSeasonStatsBody(
     team: TeamModel,
     state: DiamondUiState,
+    vm: DiamondViewModel,
 ) {
+    val context = LocalContext.current
     val summary = remember(team, state.games) {
         ScoreEngine.aggregateTeamSeasonStats(team, state.games)
+    }
+    var selectedSprayPlayerId by remember(team) {
+        mutableStateOf(team.players.firstOrNull()?.id)
+    }
+    val spraySummary = remember(selectedSprayPlayerId, state.games) {
+        ScoreEngine.collectBatterSprayTendency(selectedSprayPlayerId, state.games)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -398,21 +421,100 @@ private fun TeamSeasonStatsBody(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Record: ${summary.record} (${summary.gamesCount} GP)",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                    text = "RF ${summary.runsFor} • RA ${summary.runsAgainst}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
+                Column {
+                    Text(
+                        text = "Record: ${summary.record} (${summary.gamesCount} GP)",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = "RF ${summary.runsFor} • RA ${summary.runsAgainst}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                SmallActionPill(
+                    text = "Export CSV",
+                    icon = Icons.Rounded.TableChart,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    onClick = {
+                        CsvStatsExporter.exportAndShareTeamSeasonCsv(context, team, state.games)
+                            .onFailure { vm.showToast("CSV export error: ${it.message}") }
+                    },
                 )
             }
         }
 
-        // Batting Table
-        Text("Season Batting", style = MaterialTheme.typography.labelMedium)
+        // Season Spray Chart & Scouting Tendency Viewer
+        TonalListTile {
+            val activePl = team.players.find { it.id == selectedSprayPlayerId }
+            Text(
+                text = "Batter Season Spray Chart: ${activePl?.let { "#${it.number} ${it.name}" } ?: "Team"}",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = spraySummary.shadeAdvice,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilterChip(
+                    selected = selectedSprayPlayerId == null,
+                    onClick = { selectedSprayPlayerId = null },
+                    label = { Text("Whole Team") },
+                )
+                team.players.take(15).forEach { pl ->
+                    FilterChip(
+                        selected = selectedSprayPlayerId == pl.id,
+                        onClick = { selectedSprayPlayerId = pl.id },
+                        label = { Text("#${pl.number} ${pl.name.substringAfterLast(' ')}") },
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(155.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Turf900),
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val home = Offset(w * 0.5f, h * 0.88f)
+                    drawLine(Color.White.copy(alpha = 0.4f), home, Offset(w * 0.08f, h * 0.30f), strokeWidth = 2f)
+                    drawLine(Color.White.copy(alpha = 0.4f), home, Offset(w * 0.92f, h * 0.30f), strokeWidth = 2f)
+                    val infield = Path().apply {
+                        moveTo(home.x, home.y)
+                        lineTo(w * 0.70f, h * 0.56f)
+                        lineTo(w * 0.50f, h * 0.28f)
+                        lineTo(w * 0.30f, h * 0.56f)
+                        close()
+                    }
+                    drawPath(infield, color = ClayDirt.copy(alpha = 0.55f))
+                    drawPath(infield, color = Color.White.copy(alpha = 0.5f), style = Stroke(width = 1.6f))
+
+                    spraySummary.points.forEach { pt ->
+                        val dst = Offset(w * pt.x, h * pt.y)
+                        val col = when {
+                            pt.isExtraBase -> Gold400
+                            pt.isHit -> BallEmerald
+                            else -> OutCrimson.copy(alpha = 0.75f)
+                        }
+                        drawLine(col.copy(alpha = 0.72f), home, dst, strokeWidth = if (pt.isExtraBase) 4f else 2.6f)
+                        drawCircle(col, radius = if (pt.isExtraBase) 7f else 5f, center = dst)
+                    }
+                }
+            }
+        }
+
+        // Batting Table (with QAB%)
+        Text("Season Batting (Tap Export CSV for full spreadsheet)", style = MaterialTheme.typography.labelMedium)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -421,7 +523,7 @@ private fun TeamSeasonStatsBody(
         ) {
             SeasonTableRow(
                 playerCol = "PLAYER",
-                cols = listOf("GP", "AB", "R", "H", "HR", "RBI", "BB", "K", "SB", "AVG", "OBP", "OPS"),
+                cols = listOf("GP", "AB", "R", "H", "HR", "RBI", "BB", "K", "SB", "QAB%", "AVG", "OBP", "OPS"),
                 isHeader = true,
             )
             summary.battingRows.forEach { b ->
@@ -429,13 +531,13 @@ private fun TeamSeasonStatsBody(
                     playerCol = "#${b.number} ${b.name}",
                     cols = listOf(
                         "${b.gp}", "${b.ab}", "${b.r}", "${b.h}", "${b.hr}",
-                        "${b.rbi}", "${b.bb}", "${b.k}", "${b.sb}", b.avg, b.obp, b.ops,
+                        "${b.rbi}", "${b.bb}", "${b.k}", "${b.sb}", b.qabPct, b.avg, b.obp, b.ops,
                     ),
                 )
             }
         }
 
-        // Pitching Table
+        // Pitching Table (with FPS% & Max MPH)
         if (summary.pitchingRows.isNotEmpty()) {
             Text("Season Pitching (ERA/${summary.eraBaseInnings} Inn)", style = MaterialTheme.typography.labelMedium)
             Column(
@@ -446,14 +548,15 @@ private fun TeamSeasonStatsBody(
             ) {
                 SeasonTableRow(
                     playerCol = "PITCHER",
-                    cols = listOf("APP", "IP", "P", "S%", "H", "ER", "BB", "K", "ERA", "WHIP"),
+                    cols = listOf("APP", "IP", "P", "S%", "FPS%", "MPH", "H", "ER", "BB", "K", "ERA", "WHIP"),
                     isHeader = true,
                 )
                 summary.pitchingRows.forEach { p ->
                     SeasonTableRow(
                         playerCol = "#${p.number} ${p.name}",
                         cols = listOf(
-                            "${p.app}", p.ip, "${p.pitches}", p.strikePct,
+                            "${p.app}", p.ip, "${p.pitches}", p.strikePct, p.fpsPct,
+                            if (p.maxMph > 0) "${p.maxMph}" else "—",
                             "${p.h}", "${p.er}", "${p.bb}", "${p.k}", p.era, p.whip,
                         ),
                     )
@@ -481,6 +584,85 @@ private fun TeamSeasonStatsBody(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TournamentPitchPlannerBody(
+    team: TeamModel,
+    state: DiamondUiState,
+) {
+    var targetDate by remember { mutableStateOf(ScoreEngine.todayIso()) }
+    val rows = remember(team, state.games, state.pitchRules, targetDate) {
+        ScoreEngine.buildTournamentPitchBudget(team, state.games, state.pitchRules, targetDate)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = "Weekend Tournament Pitch-Budget Planner",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = "Plan Saturday/Sunday multi-game rotations: see each arm's pitch ceiling today to stay eligible for tomorrow (0-Day Rest) vs. 2 days out (1-Day Rest).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        ModernTextField(
+            value = targetDate,
+            onValueChange = { targetDate = it },
+            label = "Game Date to Plan (YYYY-MM-DD)",
+        )
+
+        rows.forEach { r ->
+            TonalListTile {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "#${r.number} ${r.name} (Age ${r.age})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    StatusCapsule(
+                        text = if (r.eligibleToday) "AVAILABLE" else "REST TIL ${r.eligibleDate}",
+                        containerColor = if (r.eligibleToday) BallEmerald else OutCrimson,
+                        contentColor = if (r.eligibleToday) Turf950 else Color.White,
+                    )
+                }
+                Text(
+                    text = r.lastOutingSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (r.eligibleToday) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Pitch Tomorrow (0d): ≤${r.zeroDayRestBudget}P",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = BallEmerald,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "1d Rest: ≤${r.oneDayRestBudget}P",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Max: ${r.dailyMaxBudget}P",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
             }
         }
     }

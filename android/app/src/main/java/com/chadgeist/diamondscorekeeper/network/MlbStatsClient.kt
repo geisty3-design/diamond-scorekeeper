@@ -359,4 +359,156 @@ object MlbStatsClient {
         "UTL" -> "LF"
         else -> rawPos
     }
+
+    /**
+     * Live MLB & MiLB Play-by-Play "Catch-Up" Feed Sync:
+     * Pulls `api/v1.1/game/{gamePk}/feed/live` and converts every completed official plate appearance
+     * (including pitch counts, pitch types, MPH velocity, and Statcast spray coordinates!) into
+     * native Diamond Scorekeeper [com.chadgeist.diamondscorekeeper.domain.GameEvent]s.
+     */
+    fun fetchLivePlayByPlayEvents(
+        gamePk: Long,
+        templateGame: com.chadgeist.diamondscorekeeper.domain.GameModel,
+    ): Result<List<com.chadgeist.diamondscorekeeper.domain.GameEvent>> = runCatching {
+        require(gamePk > 0L) { "This game is not linked to a live MLB/MiLB gamePk." }
+        val json = getJson("https://statsapi.mlb.com/api/v1.1/game/$gamePk/feed/live")
+        val allPlays = json.optJSONObject("liveData")
+            ?.optJSONObject("plays")
+            ?.optJSONArray("allPlays")
+            ?: JSONArray()
+
+        val builtEvents = mutableListOf<com.chadgeist.diamondscorekeeper.domain.GameEvent>()
+        var runningGame = templateGame.copy(events = emptyList(), redoStack = emptyList())
+
+        for (i in 0 until allPlays.length()) {
+            val play = allPlays.optJSONObject(i) ?: continue
+            val about = play.optJSONObject("about") ?: continue
+            if (!about.optBoolean("isComplete", false)) continue
+
+            val resultObj = play.optJSONObject("result") ?: continue
+            val eventType = resultObj.optString("eventType", "")
+            if (eventType.isBlank()) continue
+
+            val st = com.chadgeist.diamondscorekeeper.domain.ScoreEngine.deriveGameState(runningGame)
+            val isTop = about.optBoolean("isTopInning", true)
+            val targetHalf = if (isTop) "top" else "bottom"
+            val targetInning = about.optInt("inning", st.inning).coerceAtLeast(1)
+
+            // Sync inning/half alignment if an unusual pickoff/interference ended a half early
+            var safety = 0
+            while ((com.chadgeist.diamondscorekeeper.domain.ScoreEngine.deriveGameState(runningGame).let { it.inning < targetInning || (it.inning == targetInning && it.half != targetHalf) }) && safety < 6) {
+                val endHalf = com.chadgeist.diamondscorekeeper.domain.GameEvent(type = "END_HALF")
+                builtEvents.add(endHalf)
+                runningGame = runningGame.copy(events = builtEvents.toList())
+                safety++
+            }
+
+            val curSt = com.chadgeist.diamondscorekeeper.domain.ScoreEngine.deriveGameState(runningGame)
+
+            // Check if defense changed pitchers in the live MLB feed
+            val matchup = play.optJSONObject("matchup")
+            val pitcherObj = matchup?.optJSONObject("pitcher")
+            val mlbPitcherId = pitcherObj?.optInt("id", 0) ?: 0
+            if (mlbPitcherId > 0) {
+                val expectedPid = "mlb_pl_$mlbPitcherId"
+                if (curSt.defense.defense["P"] != expectedPid && curSt.defense.roster.any { it.playerId == expectedPid }) {
+                    val nextDef = curSt.defense.defense.toMutableMap().apply { put("P", expectedPid) }
+                    val pName = pitcherObj?.optString("fullName", "Reliever") ?: "Reliever"
+                    val subEv = com.chadgeist.diamondscorekeeper.domain.GameEvent(
+                        type = "DEF_SUB",
+                        side = curSt.defenseKey,
+                        defenseMap = nextDef,
+                        note = "MLB Live Feed: $pName",
+                    )
+                    builtEvents.add(subEv)
+                    runningGame = runningGame.copy(events = builtEvents.toList())
+                }
+            }
+
+            val mappedCode = when (eventType) {
+                "single" -> "1B"
+                "double" -> "2B"
+                "triple" -> "3B"
+                "home_run" -> "HR"
+                "walk" -> "BB"
+                "intent_walk" -> "IBB"
+                "hit_by_pitch" -> "HBP"
+                "catcher_interf" -> "CI"
+                "strikeout", "strikeout_double_play" -> "K"
+                "grounded_into_double_play", "double_play", "triple_play" -> "DP"
+                "sac_fly", "sac_fly_double_play" -> "SF"
+                "sac_bunt", "sac_bunt_double_play" -> "SAC"
+                "field_error" -> "ROE"
+                "fielders_choice", "fielders_choice_out", "force_out" -> "FC"
+                "field_out" -> {
+                    val desc = resultObj.optString("description", "").lowercase()
+                    when {
+                        desc.contains("flies out") || desc.contains("fly") -> "FO"
+                        desc.contains("lines out") || desc.contains("line") -> "LO"
+                        desc.contains("pops out") || desc.contains("pop") -> "PO"
+                        else -> "GO"
+                    }
+                }
+                else -> continue
+            }
+
+            // Extract pitch count, last pitch type & velocity, and Statcast spray coordinates
+            val playEvents = play.optJSONArray("playEvents") ?: JSONArray()
+            var totalPitches = 0
+            var totalStrikes = 0
+            var lastPitchType = ""
+            var lastMph = 0
+            var sprayX: Float? = null
+            var sprayY: Float? = null
+
+            for (peIdx in 0 until playEvents.length()) {
+                val pe = playEvents.optJSONObject(peIdx) ?: continue
+                if (pe.optBoolean("isPitch", false)) {
+                    totalPitches++
+                    val isBall = pe.optJSONObject("details")?.optBoolean("isBall", false) ?: false
+                    if (!isBall) totalStrikes++
+                    val pt = pe.optJSONObject("details")?.optJSONObject("type")?.optString("code", "").orEmpty()
+                    if (pt.isNotBlank()) lastPitchType = pt
+                    val spd = pe.optJSONObject("pitchData")?.optDouble("startSpeed", 0.0) ?: 0.0
+                    if (spd > 30.0) lastMph = spd.toInt()
+                }
+                val coords = pe.optJSONObject("hitData")?.optJSONObject("coordinates")
+                if (coords != null && coords.has("coordX") && coords.has("coordY")) {
+                    // MLB Gameday SVG grid is 250x250 with Home Plate near (125, 205)
+                    val cx = coords.optDouble("coordX", 125.0).toFloat()
+                    val cy = coords.optDouble("coordY", 125.0).toFloat()
+                    sprayX = (cx / 250f).coerceIn(0.06f, 0.94f)
+                    sprayY = (cy / 240f).coerceIn(0.06f, 0.90f)
+                }
+            }
+
+            val latestSt = com.chadgeist.diamondscorekeeper.domain.ScoreEngine.deriveGameState(runningGame)
+            val defaults = com.chadgeist.diamondscorekeeper.domain.ScoreEngine.getSmartRunnerDefaults(mappedCode, latestSt.bases, latestSt.outs)
+            val zone = if (sprayX != null && sprayY != null) {
+                com.chadgeist.diamondscorekeeper.domain.ScoreEngine.zoneFromSprayCoords(sprayX, sprayY)
+            } else ""
+            val notation = com.chadgeist.diamondscorekeeper.domain.Presets.NOTATION_PRESETS[mappedCode]?.firstOrNull() ?: mappedCode
+
+            val playEv = com.chadgeist.diamondscorekeeper.domain.GameEvent(
+                type = "PLAY",
+                code = mappedCode,
+                notation = notation,
+                location = zone,
+                fromQuickMode = true,
+                pitchesAdded = totalPitches.coerceAtLeast(if (mappedCode == "IBB") 0 else 1),
+                strikesAdded = totalStrikes.coerceAtMost(totalPitches),
+                batterTo = defaults.batterTo,
+                batterOut = defaults.batterOut,
+                runnerMoves = defaults.moves,
+                sprayX = sprayX,
+                sprayY = sprayY,
+                pitchType = lastPitchType,
+                velocityMph = lastMph,
+            )
+            builtEvents.add(playEv)
+            runningGame = runningGame.copy(events = builtEvents.toList())
+        }
+
+        builtEvents
+    }
 }

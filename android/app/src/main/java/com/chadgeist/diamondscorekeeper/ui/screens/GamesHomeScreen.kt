@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SportsBaseball
@@ -83,6 +84,7 @@ import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
 import com.chadgeist.diamondscorekeeper.ui.theme.parseHexColor
+import com.chadgeist.diamondscorekeeper.util.HighlightCardExporter
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -430,7 +432,15 @@ fun GamesHomeScreen(
                                     onClick = { vm.selectGame(game.id, DiamondTab.SCOREBOOK) },
                                 )
                                 SmallActionPill(
-                                    text = "BAND Recap",
+                                    text = "MVP Card",
+                                    icon = Icons.Rounded.PhotoCamera,
+                                    onClick = {
+                                        HighlightCardExporter.generateAndShareHighlightPng(context, game)
+                                            .onFailure { vm.showToast("Card error: ${it.message}") }
+                                    },
+                                )
+                                SmallActionPill(
+                                    text = "BAND",
                                     icon = Icons.Rounded.Share,
                                     onClick = { recapGame = game },
                                 )
@@ -521,14 +531,20 @@ fun GamesHomeScreen(
             }
         }
 
-        // Offline Backup & Restore Card
+        // Offline Backup, Restore & Pixel Home-Screen Widget Tip Card
         BentoCard {
             Text(
-                text = "Season JSON Backup & Device Transfer",
+                text = "Pixel Widget & Season JSON Backup",
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                text = "All rosters and pitch-by-pitch game logs live in local Room SQLite on your Pixel 10 Pro XL. Export a snapshot anytime.",
+                text = "Tip: Long-press your Pixel 10 Pro XL home screen -> Widgets -> Diamond Scorekeeper to pin the live Ballpark Scoreboard next to Geist Command Center!",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "All rosters and pitch-by-pitch game logs live in local Room SQLite. Export a snapshot anytime.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

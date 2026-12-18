@@ -107,4 +107,32 @@ class ScoreEngineTest {
         )
         assertTrue(rotated.values.contains("RDG_rp"))
     }
+
+    @Test
+    fun v53_sprayTendency_qab_winProb_andInfieldFly_workCleanly() {
+        val mlbRules = Presets.RULE_PRESETS.first { it.id == "mlb-regular" }.rules
+        val g = GameModel(
+            id = "g3",
+            sport = "baseball",
+            presetId = "mlb-regular",
+            rules = mlbRules,
+            date = "2026-07-04",
+            away = sampleSide("Phillies", "PHI"),
+            home = sampleSide("Pirates", "PIT"),
+            events = listOf(
+                GameEvent(type = "PLAY", code = "1B", notation = "1B", batterTo = 1, sprayX = 0.22f, sprayY = 0.30f, location = "LF", pitchesAdded = 6, strikesAdded = 4),
+                GameEvent(type = "PLAY", code = "BB", notation = "BB", batterTo = 1, runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(1, 2))),
+            ),
+        )
+        val st = ScoreEngine.deriveGameState(g)
+        // Runners on 1B & 2B with 0 outs -> Infield Fly is LIVE!
+        assertTrue(st.infieldFlyActive)
+        assertTrue(st.awayWinProbPct in 1..99)
+        assertEquals(100, st.awayWinProbPct + st.homeWinProbPct)
+        assertEquals(1, st.away.batterStats["PHI_p1"]?.qab)
+
+        val spray = ScoreEngine.collectBatterSprayTendency("PHI_p1", listOf(g))
+        assertEquals(1, spray.points.size)
+        assertEquals(100, spray.pullLeftPct)
+    }
 }

@@ -112,6 +112,7 @@ data class GameEntity(
     val eventsJson: String = "[]",
     val redoJson: String = "[]",
     val updatedAt: Long = System.currentTimeMillis(),
+    val mlbGamePk: Long = 0L,
 ) {
     fun toModel(): GameModel {
         val rulesObj = runCatching { JSONObject(rulesJson) }.getOrDefault(JSONObject())
@@ -133,6 +134,7 @@ data class GameEntity(
             events = (0 until evArr.length()).mapNotNull { evArr.optJSONObject(it)?.let(GameEvent::fromJson) },
             redoStack = (0 until redoArr.length()).mapNotNull { redoArr.optJSONObject(it)?.let(GameEvent::fromJson) },
             updatedAt = updatedAt,
+            mlbGamePk = mlbGamePk,
         )
     }
 
@@ -149,6 +151,7 @@ data class GameEntity(
         put("events", runCatching { JSONArray(eventsJson) }.getOrDefault(JSONArray()))
         put("redoStack", runCatching { JSONArray(redoJson) }.getOrDefault(JSONArray()))
         put("updatedAt", updatedAt)
+        put("mlbGamePk", mlbGamePk)
     }
 
     companion object {
@@ -168,6 +171,7 @@ data class GameEntity(
                 eventsJson = evArr.toString(),
                 redoJson = redoArr.toString(),
                 updatedAt = m.updatedAt,
+                mlbGamePk = m.mlbGamePk,
             )
         }
 
@@ -190,6 +194,7 @@ data class GameEntity(
                 eventsJson = evArr.toString(),
                 redoJson = redoArr.toString(),
                 updatedAt = o.optLong("updatedAt", System.currentTimeMillis()),
+                mlbGamePk = o.optLong("mlbGamePk", 0L),
             )
         }
     }

@@ -29,6 +29,7 @@ import com.chadgeist.diamondscorekeeper.network.ReleaseUpdateInfo
 import com.chadgeist.diamondscorekeeper.network.ScheduledProGame
 import com.chadgeist.diamondscorekeeper.network.ScheduledProLineupEntry
 import com.chadgeist.diamondscorekeeper.util.AutopilotSyncScheduler
+import com.chadgeist.diamondscorekeeper.util.BallparkAudioController
 import com.chadgeist.diamondscorekeeper.util.LiveScoreNotifier
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
 import kotlinx.coroutines.Dispatchers
@@ -112,6 +113,8 @@ data class DiamondUiState(
     val isLoadingSchedule: Boolean = false,
     val scheduleStatusNote: String = "",
     val isAutoLaunchingProGame: Boolean = false,
+    val isSyncingLiveMlbFeed: Boolean = false,
+    val paAnnouncerEnabled: Boolean = false,
     val postGameReport: PostGameAutopilotReport? = null,
     val updateState: UpdateUiState = UpdateUiState(),
     val toastMessage: String? = null,
@@ -190,6 +193,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         autopilot = autopilotCfg,
                         favoriteMlbIds = favIds,
                         lastAutopilotSyncNote = lastSyncNote,
+                        paAnnouncerEnabled = (settingsMap["pa_announcer"] ?: "false") == "true",
                         pitchRules = PitchRulesJson.decode(settingsMap["pitch_rules_json"]),
                     )
                 }
@@ -415,6 +419,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                 location = sched.venueName.ifBlank { "${homeTeam.name} Ballpark" },
                 awaySetup = awaySetup,
                 homeSetup = homeSetup,
+                mlbGamePk = sched.gamePk,
             )
             showToast("Play Ball! ${sched.awayAbbr} @ ${sched.homeAbbr} auto-configured!")
         }
@@ -712,6 +717,74 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         showToast("Rotated ${defSide.shortName} defense for balanced Fair-Play innings!")
     }
 
+    fun togglePaAnnouncer() {
+        val next = !_state.value.paAnnouncerEnabled
+        _state.update { it.copy(paAnnouncerEnabled = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("pa_announcer", next.toString()))
+        }
+        if (next) {
+            val st = _state.value.activeDerived
+            val b = st?.currentBatter
+            if (st != null && b != null && !st.isOver) {
+                BallparkAudioController.announceBatter(getApplication(), st.offense.name, b)
+            } else {
+                BallparkAudioController.ensureTts(getApplication())
+            }
+        }
+        showToast(if (next) "Stadium PA Announcer ON" else "Stadium PA Announcer OFF")
+    }
+
+    /**
+     * Live MLB / MiLB Play-by-Play "Catch-Up" Feed Sync:
+     * Pulls official pitch-by-pitch & Statcast spray coordinates from MLB Stats API for the active game!
+     */
+    fun syncLiveMlbPlayByPlay() {
+        val game = _state.value.activeGame ?: return
+        if (_state.value.isSyncingLiveMlbFeed) return
+        _state.update { it.copy(isSyncingLiveMlbFeed = true) }
+        showToast("Syncing official MLB/MiLB play-by-play feed...")
+
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                var pk = game.mlbGamePk
+                if (pk <= 0L) {
+                    val awayMlb = _state.value.teams.find { it.id == game.away.teamId }?.mlbId ?: 0
+                    val homeMlb = _state.value.teams.find { it.id == game.home.teamId }?.mlbId ?: 0
+                    if (awayMlb > 0 && homeMlb > 0) {
+                        val slate = MlbStatsClient.fetchScheduleForDate(game.date).getOrDefault(emptyList())
+                        pk = slate.firstOrNull { it.awayMlbId == awayMlb && it.homeMlbId == homeMlb }?.gamePk ?: 0L
+                    }
+                }
+                if (pk <= 0L) {
+                    Result.failure(IllegalStateException("Launch a scheduled game from the Live MLB/MiLB Slate first to link a live gamePk."))
+                } else {
+                    MlbStatsClient.fetchLivePlayByPlayEvents(pk, game).map { pk to it }
+                }
+            }
+
+            _state.update { it.copy(isSyncingLiveMlbFeed = false) }
+            res.onSuccess { (resolvedPk, events) ->
+                if (events.isEmpty()) {
+                    showToast("Game hasn't recorded completed plays on the live MLB feed yet.")
+                } else {
+                    val candidate = game.copy(
+                        mlbGamePk = resolvedPk,
+                        events = events,
+                        redoStack = emptyList(),
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                    val derived = ScoreEngine.deriveGameState(candidate)
+                    val updated = if (derived.isOver) candidate.copy(status = "final") else candidate
+                    saveActiveGame(updated, derived)
+                    showToast("Synced ${events.size} official MLB/MiLB plays & Statcast spray points!")
+                }
+            }.onFailure { err ->
+                showToast("Live feed: ${err.message}")
+            }
+        }
+    }
+
     fun createAndStartGame(
         sport: String,
         presetId: String,
@@ -720,6 +793,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         location: String,
         awaySetup: GameSideSetup,
         homeSetup: GameSideSetup,
+        mlbGamePk: Long = 0L,
     ) {
         val newGame = GameModel(
             id = "gm_${System.currentTimeMillis()}",
@@ -734,13 +808,20 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             events = emptyList(),
             redoStack = emptyList(),
             updatedAt = System.currentTimeMillis(),
+            mlbGamePk = mlbGamePk,
         )
         viewModelScope.launch(Dispatchers.IO) {
             dao.upsertGame(GameEntity.fromModel(newGame))
             dao.setSetting(SettingEntity("active_game_id", newGame.id))
         }
         _state.update { it.copy(activeGameId = newGame.id, currentTab = DiamondTab.LIVE) }
-        LiveScoreNotifier.update(getApplication(), ScoreEngine.deriveGameState(newGame))
+        val derived = ScoreEngine.deriveGameState(newGame)
+        LiveScoreNotifier.update(getApplication(), derived)
+        if (_state.value.paAnnouncerEnabled) {
+            derived.currentBatter?.let { b ->
+                BallparkAudioController.announceBatter(getApplication(), derived.offense.name, b)
+            }
+        }
     }
 
     fun pushEvent(event: GameEvent) {
@@ -809,6 +890,20 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             candidate
         }
         saveActiveGame(finalGame, derived)
+
+        // Stadium PA Announcer when a new batter steps into the box or a game goes Final
+        if (_state.value.paAnnouncerEnabled) {
+            if (!wasAlreadyOver && derived.isOver) {
+                BallparkAudioController.speak(
+                    getApplication(),
+                    "Ballgame! Final score, ${derived.away.name} ${derived.away.runs}, ${derived.home.name} ${derived.home.runs}.",
+                )
+            } else if (!derived.isOver && (prevDerived.currentBatter?.playerId != derived.currentBatter?.playerId || prevDerived.offenseKey != derived.offenseKey)) {
+                derived.currentBatter?.let { nextBatter ->
+                    BallparkAudioController.announceBatter(getApplication(), derived.offense.name, nextBatter)
+                }
+            }
+        }
 
         // Autopilot 3: End-of-Game Autopilot Package (PDF Scorebook + Rolling Backup + BAND Recap & Rest Alerts)
         if (!wasAlreadyOver && derived.isOver && autoCfg.postGamePackage) {

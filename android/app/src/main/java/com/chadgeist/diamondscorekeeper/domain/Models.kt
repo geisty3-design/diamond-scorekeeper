@@ -327,6 +327,12 @@ data class GameEvent(
     val awayRunsDelta: Int = 0,
     val homeRunsDelta: Int = 0,
     val note: String = "",
+    // v5.3.0: Spray Chart coordinates (0f..1f on field canvas), 9-zone Strike Box (1..13), Pitch Type & MPH
+    val sprayX: Float? = null,
+    val sprayY: Float? = null,
+    val pitchZone: Int = 0, // 0=unset, 1..9=strike zone 3x3, 10..13=outer chase quadrants
+    val pitchType: String = "", // "4SFB", "SL", "CB", "CH", "RISE", "DROP", etc.
+    val velocityMph: Int = 0,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("type", type)
@@ -368,6 +374,11 @@ data class GameEvent(
         if (awayRunsDelta != 0) put("awayRunsDelta", awayRunsDelta)
         if (homeRunsDelta != 0) put("homeRunsDelta", homeRunsDelta)
         if (note.isNotEmpty()) put("note", note)
+        if (sprayX != null) put("sprayX", sprayX.toDouble())
+        if (sprayY != null) put("sprayY", sprayY.toDouble())
+        if (pitchZone != 0) put("pitchZone", pitchZone)
+        if (pitchType.isNotEmpty()) put("pitchType", pitchType)
+        if (velocityMph > 0) put("velocityMph", velocityMph)
     }
 
     companion object {
@@ -423,6 +434,11 @@ data class GameEvent(
                 awayRunsDelta = o.optInt("awayRunsDelta", 0),
                 homeRunsDelta = o.optInt("homeRunsDelta", 0),
                 note = o.optString("note"),
+                sprayX = if (o.has("sprayX")) o.optDouble("sprayX", 0.5).toFloat() else null,
+                sprayY = if (o.has("sprayY")) o.optDouble("sprayY", 0.5).toFloat() else null,
+                pitchZone = o.optInt("pitchZone", 0),
+                pitchType = o.optString("pitchType"),
+                velocityMph = o.optInt("velocityMph", 0),
             )
         }
     }
@@ -441,6 +457,7 @@ data class GameModel(
     val events: List<GameEvent> = emptyList(),
     val redoStack: List<GameEvent> = emptyList(),
     val updatedAt: Long = System.currentTimeMillis(),
+    val mlbGamePk: Long = 0L,
 )
 
 data class BatterStats(
@@ -468,6 +485,7 @@ data class BatterStats(
     var sb: Int = 0,
     var cs: Int = 0,
     var pitchesSeen: Int = 0,
+    var qab: Int = 0,
 )
 
 data class PitcherStats(
@@ -492,6 +510,11 @@ data class PitcherStats(
     var wp: Int = 0,
     var bk: Int = 0,
     var officialPitchOverride: Int? = null,
+    var firstPitchStrikes: Int = 0,
+    var maxVelocityMph: Int = 0,
+    var veloSamples: Int = 0,
+    var veloSum: Int = 0,
+    val pitchTypeCounts: MutableMap<String, Int> = mutableMapOf(),
 )
 
 data class FairPlayStats(
@@ -578,6 +601,10 @@ data class DerivedGameState(
     val isOver: Boolean,
     val endReason: String,
     val d3kEligible: Boolean,
+    val infieldFlyActive: Boolean,
+    val awayWinProbPct: Int,
+    val homeWinProbPct: Int,
+    val isHighLeverage: Boolean,
     val threeBatterStatus: ThreeBatterStatus?,
     val away: SideDerivedState,
     val home: SideDerivedState,
@@ -645,6 +672,8 @@ data class SeasonBatterRow(
     val obp: String,
     val slg: String,
     val ops: String,
+    val qab: Int = 0,
+    val qabPct: String = "0%",
 )
 
 data class SeasonPitcherRow(
@@ -662,6 +691,8 @@ data class SeasonPitcherRow(
     val k: Int,
     val era: String,
     val whip: String,
+    val fpsPct: String = "—",
+    val maxMph: Int = 0,
 )
 
 data class SeasonFairPlayRow(
@@ -683,4 +714,34 @@ data class TeamSeasonSummary(
     val battingRows: List<SeasonBatterRow>,
     val pitchingRows: List<SeasonPitcherRow>,
     val fairPlayRows: List<SeasonFairPlayRow>,
+)
+
+data class SprayPoint(
+    val x: Float,
+    val y: Float,
+    val code: String,
+    val isHit: Boolean,
+    val isExtraBase: Boolean,
+    val zone: String,
+)
+
+data class SprayTendencySummary(
+    val points: List<SprayPoint>,
+    val pullLeftPct: Int,
+    val centerPct: Int,
+    val rightPct: Int,
+    val shadeAdvice: String,
+)
+
+data class TournamentPitchBudgetRow(
+    val playerId: String,
+    val number: String,
+    val name: String,
+    val age: Int,
+    val eligibleToday: Boolean,
+    val eligibleDate: String,
+    val zeroDayRestBudget: Int,
+    val oneDayRestBudget: Int,
+    val dailyMaxBudget: Int,
+    val lastOutingSummary: String,
 )

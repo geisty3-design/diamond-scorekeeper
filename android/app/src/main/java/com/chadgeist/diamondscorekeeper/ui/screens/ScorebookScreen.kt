@@ -11,6 +11,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,10 +27,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Assignment
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -65,9 +70,12 @@ import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf800
+import com.chadgeist.diamondscorekeeper.util.CsvStatsExporter
+import com.chadgeist.diamondscorekeeper.util.HighlightCardExporter
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
 import kotlin.math.max
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ScorebookScreen(
     state: DiamondUiState,
@@ -117,13 +125,42 @@ fun ScorebookScreen(
             subtitle = "${st.away.name} at ${st.home.name}${if (game.location.isNotBlank()) " • ${game.location}" else ""}",
         )
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             ExpressivePrimaryButton(
-                text = "Share / Print PDF Book",
+                text = "Paper Book PDF",
                 icon = Icons.Rounded.PictureAsPdf,
                 onClick = {
                     PdfScorebookExporter.generateAndSharePdf(context, game)
                         .onFailure { vm.showToast("PDF export error: ${it.message}") }
+                },
+            )
+            SmallActionPill(
+                text = "MVP Card (.PNG)",
+                icon = Icons.Rounded.PhotoCamera,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                onClick = {
+                    HighlightCardExporter.generateAndShareHighlightPng(context, game)
+                        .onFailure { vm.showToast("Card export error: ${it.message}") }
+                },
+            )
+            SmallActionPill(
+                text = "4-Copy Umpire Card",
+                icon = Icons.Rounded.Assignment,
+                onClick = {
+                    PdfScorebookExporter.generateAndShareLineupCardPdf(context, game, sideTab)
+                        .onFailure { vm.showToast("Lineup card error: ${it.message}") }
+                },
+            )
+            SmallActionPill(
+                text = "Box CSV",
+                icon = Icons.Rounded.TableChart,
+                onClick = {
+                    CsvStatsExporter.exportAndShareGameBoxCsv(context, game)
+                        .onFailure { vm.showToast("CSV export error: ${it.message}") }
                 },
             )
             SmallActionPill(
@@ -456,7 +493,7 @@ private fun SideBoxScoreCard(
         ) {
             BoxStatRow(
                 nameCol = "BATTER",
-                cols = listOf("AB", "R", "H", "2B", "3B", "HR", "RBI", "BB", "K", "SB"),
+                cols = listOf("AB", "R", "H", "2B", "3B", "HR", "RBI", "BB", "K", "SB", "QAB"),
                 isHeader = true,
             )
             side.lineup.forEach { slot ->
@@ -474,6 +511,7 @@ private fun SideBoxScoreCard(
                         "${b?.bb ?: 0}",
                         "${b?.k ?: 0}",
                         "${b?.sb ?: 0}",
+                        "${b?.qab ?: 0}",
                     ),
                 )
             }
@@ -492,7 +530,7 @@ private fun SideBoxScoreCard(
             ) {
                 BoxStatRow(
                     nameCol = "PITCHER",
-                    cols = listOf("IP", "H", "R", "ER", "BB", "K", "HR", "P", "S"),
+                    cols = listOf("IP", "H", "R", "ER", "BB", "K", "P", "S", "FPS", "MPH"),
                     isHeader = true,
                 )
                 pitchers.forEach { p ->
@@ -505,9 +543,10 @@ private fun SideBoxScoreCard(
                             "${p.er}",
                             "${p.bb}",
                             "${p.k}",
-                            "${p.hr}",
                             "${p.pitches}",
                             "${p.strikes}",
+                            "${p.firstPitchStrikes}",
+                            if (p.maxVelocityMph > 0) "${p.maxVelocityMph}" else "—",
                         ),
                     )
                 }

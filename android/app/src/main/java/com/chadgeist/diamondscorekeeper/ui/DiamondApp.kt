@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Scoreboard
 import androidx.compose.material.icons.rounded.Share
@@ -108,6 +109,7 @@ import com.chadgeist.diamondscorekeeper.ui.theme.Gold500
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf700
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf800
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
+import com.chadgeist.diamondscorekeeper.util.HighlightCardExporter
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
 import java.io.File
 import java.time.DayOfWeek
@@ -657,6 +659,19 @@ fun DiamondApp(
                             Spacer(Modifier.width(8.dp))
                             Text("Share / Print Auto-Saved PDF Scorebook")
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            HighlightCardExporter.generateAndShareHighlightPng(context, report.game)
+                                .onFailure { vm.showToast("Highlight card error: ${it.message}") }
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Share Stadium MVP Highlight Card (.PNG)")
                     }
 
                     if (report.pitcherRestAlerts.isNotEmpty()) {

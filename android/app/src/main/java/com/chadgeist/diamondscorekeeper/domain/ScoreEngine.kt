@@ -3,6 +3,7 @@ package com.chadgeist.diamondscorekeeper.domain
 import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -151,6 +152,7 @@ object ScoreEngine {
         var strikes = 0
         var halfRuns = 0
         var disengagements = 0
+        var paPitches = 0
         var isOver = game.status == "final"
         var endReason = if (isOver) "Final" else ""
 
@@ -297,21 +299,40 @@ object ScoreEngine {
 
         fun advanceBatterPointer(off: MutableSideRuntime, def: MutableSideRuntime) {
             disengagements = 0
+            paPitches = 0
             def.stintBF += 1
             if (off.lineup.isEmpty()) return
             off.batterIdx = (off.batterIdx + 1) % off.lineup.size
             off.advancePastFlexIfNeeded()
         }
 
-        fun recordPitchOnPitcher(def: MutableSideRuntime, isStrike: Boolean, bStats: BatterStats?) {
+        fun recordPitchOnPitcher(
+            def: MutableSideRuntime,
+            isStrike: Boolean,
+            bStats: BatterStats?,
+            pitchType: String = "",
+            velocityMph: Int = 0,
+        ) {
             val pid = def.defense["P"]
             if (!pid.isNullOrBlank()) {
                 def.ensureCurrentPitcherRegistered()
                 def.pitcherStats[pid]?.let { ps ->
+                    if (paPitches == 0 && isStrike) {
+                        ps.firstPitchStrikes += 1
+                    }
                     ps.pitches += 1
                     if (isStrike) ps.strikes += 1 else ps.balls += 1
+                    if (pitchType.isNotBlank()) {
+                        ps.pitchTypeCounts[pitchType] = (ps.pitchTypeCounts[pitchType] ?: 0) + 1
+                    }
+                    if (velocityMph > 0) {
+                        ps.maxVelocityMph = max(ps.maxVelocityMph, velocityMph)
+                        ps.veloSamples += 1
+                        ps.veloSum += velocityMph
+                    }
                 }
             }
+            paPitches += 1
             bStats?.let { it.pitchesSeen += 1 }
         }
 
@@ -344,6 +365,7 @@ object ScoreEngine {
             val startS = strikes
             bStats?.let {
                 it.pa += 1
+                it.qab += 1 // Walk / HBP always qualifies as a Quality At-Bat
                 if (code == "BB") it.bb += 1
                 if (code == "HBP") it.hbp += 1
             }
@@ -397,6 +419,7 @@ object ScoreEngine {
                 it.ab += 1
                 it.k += 1
                 if (code == "KC") it.kc += 1
+                if (paPitches >= 6) it.qab += 1 // 6+ pitch battle is a Quality At-Bat
             }
             pStats?.let {
                 it.bf += 1
@@ -436,19 +459,27 @@ object ScoreEngine {
                 "PITCH" -> {
                     creditFairPlay()
                     val isStrikeCall = ev.call != "BALL"
-                    recordPitchOnPitcher(def, isStrikeCall, bStats)
+                    recordPitchOnPitcher(def, isStrikeCall, bStats, ev.pitchType, ev.velocityMph)
+                    val pitchMeta = buildString {
+                        if (ev.pitchType.isNotBlank()) append(" [${ev.pitchType}")
+                        if (ev.velocityMph > 0) {
+                            if (ev.pitchType.isNotBlank()) append(" ${ev.velocityMph}mph]") else append(" [${ev.velocityMph}mph]")
+                        } else if (ev.pitchType.isNotBlank()) {
+                            append("]")
+                        }
+                    }
                     when (ev.call) {
                         "BALL" -> {
                             balls += 1
                             if (balls >= 4 && rules.allowWalks && !rules.coachPitch) {
                                 applyForceWalkOrHbp("BB", "Walk (4 Balls)", evIndex, off, def, batter, slotIdx, bStats, pStats, pitcherId)
                             } else {
-                                playLog.add(PlayLogEntry(evIndex, inning, half, "Ball $balls to #${batter.number} ${batter.name} ($balls-$strikes)"))
+                                playLog.add(PlayLogEntry(evIndex, inning, half, "Ball $balls$pitchMeta to #${batter.number} ${batter.name} ($balls-$strikes)"))
                             }
                         }
                         "FOUL" -> {
                             if (strikes < 2) strikes += 1
-                            playLog.add(PlayLogEntry(evIndex, inning, half, "Foul by #${batter.number} ${batter.name} ($balls-$strikes)"))
+                            playLog.add(PlayLogEntry(evIndex, inning, half, "Foul$pitchMeta by #${batter.number} ${batter.name} ($balls-$strikes)"))
                         }
                         else -> {
                             strikes += 1
@@ -457,7 +488,7 @@ object ScoreEngine {
                                 applySimpleStrikeout(kCode, evIndex, off, def, batter, slotIdx, bStats, pStats)
                             } else {
                                 val cName = if (ev.call == "CALLED_STRIKE") "Called strike" else "Swinging strike"
-                                playLog.add(PlayLogEntry(evIndex, inning, half, "$cName on #${batter.number} ${batter.name} ($balls-$strikes)"))
+                                playLog.add(PlayLogEntry(evIndex, inning, half, "$cName$pitchMeta on #${batter.number} ${batter.name} ($balls-$strikes)"))
                             }
                         }
                     }
@@ -555,8 +586,10 @@ object ScoreEngine {
                     val pAdd = if (zeroPitchIbb) 0 else ev.pitchesAdded
                     val sAdd = if (zeroPitchIbb) 0 else ev.strikesAdded
                     for (i in 0 until pAdd) {
-                        recordPitchOnPitcher(def, i < sAdd, bStats)
+                        recordPitchOnPitcher(def, i < sAdd, bStats, if (i == pAdd - 1) ev.pitchType else "", if (i == pAdd - 1) ev.velocityMph else 0)
                     }
+                    val totalPitchesThisPa = paPitches
+                    val preRbi = bStats.rbi
 
                     val startB = balls
                     val startS = strikes
@@ -661,6 +694,12 @@ object ScoreEngine {
                     val outNote = if (outsOnPlay > 0) " [$outs out]" else ""
                     val locNote = if (ev.location.isNotBlank()) " to ${ev.location}" else ""
                     playLog.add(PlayLogEntry(evIndex, inning, half, "#${batter.number} ${batter.name}: ${ev.notation.ifEmpty { code }}$locNote$runNote$outNote"))
+
+                    // Credit Quality At-Bat (QAB): Hit, Walk/HBP, Sac, Hard Line-Out, RBI, or 6+ pitch battle!
+                    val earnedQab = totalPitchesThisPa >= 6 ||
+                        (bStats.rbi > preRbi) ||
+                        code in setOf("1B", "BUNT1B", "2B", "3B", "HR", "BB", "HBP", "SAC", "SF", "LO")
+                    if (earnedQab) bStats.qab += 1
 
                     advanceBatterPointer(off, def)
                     checkAutoHalfEnd()
@@ -872,6 +911,18 @@ object ScoreEngine {
             )
         } else null
 
+        val iffActive = rules.infieldFly && outs < 2 && bases[1] != null && bases[2] != null
+        val (awayWp, homeWp, highLev) = computeWinProbAndLeverage(
+            regInnings = regInnings,
+            inning = inning,
+            half = half,
+            outs = outs,
+            bases = bases,
+            awayRuns = awayImm.runs,
+            homeRuns = homeImm.runs,
+            isOver = isOver,
+        )
+
         return DerivedGameState(
             sport = game.sport,
             rules = rules,
@@ -888,6 +939,10 @@ object ScoreEngine {
             isOver = isOver,
             endReason = endReason,
             d3kEligible = rules.droppedThirdStrike && (bases[1] == null || outs == 2),
+            infieldFlyActive = iffActive,
+            awayWinProbPct = awayWp,
+            homeWinProbPct = homeWp,
+            isHighLeverage = highLev,
             threeBatterStatus = tbm,
             away = awayImm,
             home = homeImm,
@@ -1135,6 +1190,7 @@ object ScoreEngine {
                 dst.pa += bs.pa; dst.ab += bs.ab; dst.r += bs.r; dst.h += bs.h
                 dst.singles += bs.singles; dst.doubles += bs.doubles; dst.triples += bs.triples; dst.hr += bs.hr
                 dst.rbi += bs.rbi; dst.bb += bs.bb; dst.hbp += bs.hbp; dst.k += bs.k; dst.sf += bs.sf; dst.sb += bs.sb
+                dst.qab += bs.qab
             }
 
             mySide.pitcherStats.forEach { (pid, ps) ->
@@ -1144,6 +1200,8 @@ object ScoreEngine {
                 appMap[pid] = (appMap[pid] ?: 0) + 1
                 dst.outsRecorded += ps.outsRecorded; dst.bf += ps.bf; dst.pitches += ps.pitches; dst.strikes += ps.strikes
                 dst.h += ps.h; dst.r += ps.r; dst.er += ps.er; dst.bb += ps.bb; dst.k += ps.k
+                dst.firstPitchStrikes += ps.firstPitchStrikes
+                dst.maxVelocityMph = max(dst.maxVelocityMph, ps.maxVelocityMph)
             }
 
             mySide.fairPlay.forEach { (pid, fp) ->
@@ -1174,6 +1232,8 @@ object ScoreEngine {
                 obp = fmtRate((b.h + b.bb + b.hbp).toDouble(), obpDen),
                 slg = fmtRate(tb.toDouble(), b.ab.toDouble()),
                 ops = fmtRate(obpVal + slgVal, 1.0),
+                qab = b.qab,
+                qabPct = if (b.pa > 0) "${((b.qab * 100.0) / b.pa).roundToInt()}%" else "0%",
             )
         }
 
@@ -1182,6 +1242,7 @@ object ScoreEngine {
             val era = if (ipF > 0) String.format(Locale.US, "%.2f", (p.er * eraBase) / ipF) else "0.00"
             val whip = if (ipF > 0) String.format(Locale.US, "%.2f", (p.bb + p.h) / ipF) else "0.00"
             val strPct = if (p.pitches > 0) "${((p.strikes * 100.0) / p.pitches).roundToInt()}%" else "—"
+            val fpsPct = if (p.bf > 0) "${((p.firstPitchStrikes * 100.0) / p.bf).roundToInt()}%" else "—"
             SeasonPitcherRow(
                 playerId = p.playerId,
                 number = p.number,
@@ -1192,6 +1253,8 @@ object ScoreEngine {
                 strikePct = strPct,
                 h = p.h, r = p.r, er = p.er, bb = p.bb, k = p.k,
                 era = era, whip = whip,
+                fpsPct = fpsPct,
+                maxMph = p.maxVelocityMph,
             )
         }
 
@@ -1441,5 +1504,260 @@ object ScoreEngine {
         }
 
         return nextDef
+    }
+
+    // =========================================================================
+    // v5.3.0: WIN PROBABILITY, SPRAY CHARTS & TOURNAMENT PITCH PLANNER
+    // =========================================================================
+
+    fun computeWinProbAndLeverage(
+        regInnings: Int,
+        inning: Int,
+        half: String,
+        outs: Int,
+        bases: Map<Int, BaseOccupant?>,
+        awayRuns: Int,
+        homeRuns: Int,
+        isOver: Boolean,
+    ): Triple<Int, Int, Boolean> {
+        if (isOver) {
+            return when {
+                homeRuns > awayRuns -> Triple(0, 100, false)
+                awayRuns > homeRuns -> Triple(100, 0, false)
+                else -> Triple(50, 50, false)
+            }
+        }
+        val totalOutsReg = regInnings * 6
+        val completedOuts = ((inning - 1) * 6 + (if (half == "bottom") 3 else 0) + outs).coerceAtMost(totalOutsReg - 1)
+        val remFraction = ((totalOutsReg - completedOuts).toDouble() / totalOutsReg).coerceIn(0.08, 1.0)
+
+        // Expected runs in current half-inning from base-out state
+        val runnerCount = listOf(1, 2, 3).count { bases[it] != null }
+        val rispBonus = (if (bases[2] != null) 0.35 else 0.0) + (if (bases[3] != null) 0.65 else 0.0)
+        val outFactor = when (outs) {
+            0 -> 1.0
+            1 -> 0.65
+            else -> 0.32
+        }
+        val liveRunThreat = (runnerCount * 0.28 + rispBonus) * outFactor
+        val signedThreatForHome = if (half == "bottom") liveRunThreat else -liveRunThreat
+
+        // Slight home-field last-ups edge (~0.18 runs)
+        val effectiveHomeLead = (homeRuns - awayRuns) + signedThreatForHome + 0.18 * remFraction
+        val scale = (1.55 * kotlin.math.sqrt(remFraction)).coerceAtLeast(0.45)
+        val homeProb = (1.0 / (1.0 + exp(-effectiveHomeLead / scale)))
+        val homePct = (homeProb * 100.0).roundToInt().coerceIn(2, 98)
+        val awayPct = 100 - homePct
+
+        // High Leverage ("CLUTCH") when late game or RISP with close score
+        val runDiff = abs(homeRuns - awayRuns)
+        val lateInning = inning >= max(3, regInnings - 2)
+        val potentialTyingOrLeadAtPlate = runDiff <= (runnerCount + 1)
+        val isHighLev = (lateInning && potentialTyingOrLeadAtPlate) || (runnerCount >= 2 && runDiff <= 3 && outs < 2)
+        return Triple(awayPct, homePct, isHighLev)
+    }
+
+    fun zoneFromSprayCoords(x: Float, y: Float): String {
+        // Home plate is at (0.50f, 0.86f)
+        val dx = x - 0.50f
+        val dy = 0.86f - y
+        val dist = kotlin.math.hypot(dx, dy)
+        if (dist < 0.16f) return "C"
+        if (dist < 0.33f && abs(dx) < 0.10f) return "P"
+        if (y > 0.45f) {
+            return when {
+                dx < -0.15f -> "3B"
+                dx < 0.0f -> "SS"
+                dx < 0.15f -> "2B"
+                else -> "1B"
+            }
+        }
+        return when {
+            dx < -0.22f -> "LF"
+            dx < -0.07f -> "LCF"
+            dx <= 0.07f -> "CF"
+            dx <= 0.22f -> "RCF"
+            else -> "RF"
+        }
+    }
+
+    fun defaultSprayCoordsForZone(zone: String, isExtraBase: Boolean = false): Pair<Float, Float>? {
+        val deepY = if (isExtraBase) 0.16f else 0.27f
+        return when (zone.uppercase()) {
+            "LF" -> 0.20f to (deepY + 0.07f)
+            "LCF" -> 0.34f to deepY
+            "CF" -> 0.50f to (deepY - 0.03f)
+            "RCF" -> 0.66f to deepY
+            "RF" -> 0.80f to (deepY + 0.07f)
+            "3B" -> 0.26f to 0.53f
+            "SS" -> 0.39f to 0.41f
+            "2B" -> 0.61f to 0.41f
+            "1B" -> 0.74f to 0.53f
+            "P" -> 0.50f to 0.54f
+            "C" -> 0.50f to 0.77f
+            else -> null
+        }
+    }
+
+    /**
+     * Collects all charted balls-in-play for [targetPlayerId] (or all batters if null) across [games]
+     * to render live & season Spray Charts + defensive shift advice!
+     */
+    fun collectBatterSprayTendency(
+        targetPlayerId: String?,
+        games: List<GameModel>,
+    ): SprayTendencySummary {
+        val pts = mutableListOf<SprayPoint>()
+
+        games.forEach { g ->
+            val rules = g.rules
+            val awayLineup = g.away.lineup.toMutableList()
+            val homeLineup = g.home.lineup.toMutableList()
+            var awayIdx = 0
+            var homeIdx = 0
+            var half = "top"
+            var outs = 0
+            var halfRuns = 0
+            var inning = 1
+            val regInnings = max(1, rules.innings)
+
+            fun curLineup() = if (half == "top") awayLineup else homeLineup
+            fun curIdx() = if (half == "top") awayIdx else homeIdx
+            fun advIdx() {
+                val l = curLineup()
+                if (l.isEmpty()) return
+                if (half == "top") {
+                    awayIdx = (awayIdx + 1) % l.size
+                } else {
+                    homeIdx = (homeIdx + 1) % l.size
+                }
+            }
+            fun flipHalf() {
+                outs = 0
+                halfRuns = 0
+                if (half == "top") half = "bottom" else { half = "top"; inning++ }
+            }
+
+            g.events.forEach { ev ->
+                when (ev.type) {
+                    "PITCH" -> {
+                        // Quick check for 4-ball walk or 3-strike K transitions is handled accurately via derive,
+                        // here we track PLAY & lineup subs + inning flips cleanly:
+                    }
+                }
+            }
+
+            // Use exact event-by-event replay snapshots for 100% accuracy with walks/Ks/subs:
+            var prefixEvents = emptyList<GameEvent>()
+            g.events.forEach { ev ->
+                if (ev.type == "PLAY") {
+                    val snapBefore = deriveGameState(g.copy(events = prefixEvents))
+                    val bId = snapBefore.currentBatter?.playerId
+                    if (targetPlayerId == null || bId == targetPlayerId) {
+                        val isHit = ev.code in setOf("1B", "BUNT1B", "2B", "3B", "HR")
+                        val isXbh = ev.code in setOf("2B", "3B", "HR")
+                        val coords = if (ev.sprayX != null && ev.sprayY != null) {
+                            ev.sprayX to ev.sprayY
+                        } else if (ev.location.isNotBlank()) {
+                            defaultSprayCoordsForZone(ev.location, isXbh)
+                        } else null
+
+                        if (coords != null) {
+                            val z = ev.location.ifBlank { zoneFromSprayCoords(coords.first, coords.second) }
+                            pts.add(
+                                SprayPoint(
+                                    x = coords.first.coerceIn(0.05f, 0.95f),
+                                    y = coords.second.coerceIn(0.05f, 0.92f),
+                                    code = ev.code,
+                                    isHit = isHit,
+                                    isExtraBase = isXbh,
+                                    zone = z,
+                                )
+                            )
+                        }
+                    }
+                }
+                prefixEvents = prefixEvents + ev
+            }
+        }
+
+        if (pts.isEmpty()) {
+            return SprayTendencySummary(emptyList(), 0, 0, 0, "No charted balls in play yet")
+        }
+        var leftCnt = 0
+        var centerCnt = 0
+        var rightCnt = 0
+        pts.forEach { p ->
+            when {
+                p.x < 0.42f -> leftCnt++
+                p.x > 0.58f -> rightCnt++
+                else -> centerCnt++
+            }
+        }
+        val tot = pts.size.toDouble()
+        val lPct = ((leftCnt * 100.0) / tot).roundToInt()
+        val cPct = ((centerCnt * 100.0) / tot).roundToInt()
+        val rPct = (100 - lPct - cPct).coerceAtLeast(0)
+        val advice = when {
+            lPct >= 55 -> "$lPct% Left Side — Shade LF & 3B/SS hole"
+            rPct >= 55 -> "$rPct% Right Side — Shade RF & 2B/1B gap"
+            cPct >= 50 -> "$cPct% Up the Middle — Pinch CF & middle IF"
+            else -> "Balanced All-Fields Hitter ($lPct% L / $cPct% C / $rPct% R)"
+        }
+        return SprayTendencySummary(pts, lPct, cPct, rPct, advice)
+    }
+
+    /**
+     * Weekend Tournament Pitch-Budget Planner:
+     * Shows every pitcher on [team] and how many pitches they can throw on [targetDateStr]
+     * while staying eligible for tomorrow (0-day rest ceiling), 2 days out (1-day rest ceiling), or maxing out today.
+     */
+    fun buildTournamentPitchBudget(
+        team: TeamModel,
+        allGames: List<GameModel>,
+        config: PitchRulesConfig = Presets.DEFAULT_PITCH_RULES,
+        targetDateStr: String = todayIso(),
+    ): List<TournamentPitchBudgetRow> {
+        val restBoard = buildPitcherRestBoard(allGames, config, targetDateStr)
+        val restByPitcher = restBoard.filter { it.teamName == team.name }.associateBy { it.pitcherId }
+
+        val zeroDayMax = config.restTiers.firstOrNull { it.restDays == 0 }?.max ?: 20
+        val oneDayMax = config.restTiers.firstOrNull { it.restDays == 1 }?.max ?: 35
+
+        val candidatePlayers = team.players.sortedBy {
+            if (it.primaryPos == "P" || it.secondaryPos == "P") 0 else 1
+        }
+
+        return candidatePlayers.map { pl ->
+            val ageMax = config.ageMaxes.find { pl.age in it.minAge..it.maxAge }?.maxPitches ?: 85
+            val recent = restByPitcher[pl.id]
+            val eligibleToday = recent == null || targetDateStr >= recent.eligibleDate
+            val pitchedSameDay = recent != null && recent.gameDate == targetDateStr
+            val alreadyToday = if (pitchedSameDay) (recent?.actualPitches ?: 0) else 0
+
+            val remDaily = if (eligibleToday || pitchedSameDay) max(0, ageMax - alreadyToday) else 0
+            val remZeroRest = if (eligibleToday || pitchedSameDay) max(0, min(ageMax, zeroDayMax) - alreadyToday) else 0
+            val remOneRest = if (eligibleToday || pitchedSameDay) max(0, min(ageMax, oneDayMax) - alreadyToday) else 0
+
+            val lastNote = when {
+                recent == null -> "Fresh arm — 0 pitches logged"
+                pitchedSameDay -> "Threw ${recent.actualPitches}P today"
+                eligibleToday -> "Last: ${recent.actualPitches}P on ${recent.gameDate} (Rested ✓)"
+                else -> "Resting (${recent.actualPitches}P on ${recent.gameDate}) -> Eligible ${recent.eligibleDate}"
+            }
+
+            TournamentPitchBudgetRow(
+                playerId = pl.id,
+                number = pl.number,
+                name = pl.name,
+                age = pl.age,
+                eligibleToday = eligibleToday || pitchedSameDay,
+                eligibleDate = recent?.eligibleDate ?: targetDateStr,
+                zeroDayRestBudget = remZeroRest,
+                oneDayRestBudget = remOneRest,
+                dailyMaxBudget = remDaily,
+                lastOutingSummary = lastNote,
+            )
+        }
     }
 }

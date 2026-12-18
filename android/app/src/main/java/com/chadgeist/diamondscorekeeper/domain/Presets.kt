@@ -383,6 +383,9 @@ object Presets {
 
     val HIT_ZONES = listOf("LF", "LCF", "CF", "RCF", "RF", "3B", "SS", "2B", "1B", "P", "C")
 
+    val BASEBALL_PITCH_TYPES = listOf("4SFB", "2SFB", "CUT", "SL", "CB", "CH", "SPL")
+    val SOFTBALL_PITCH_TYPES = listOf("FB", "CH", "RISE", "DROP", "CURVE", "SCREW")
+
     val OFFLINE_MLB_30 = listOf(
         OfflineMlbClub(109, "Arizona Diamondbacks", "AZ", "NL West", "#A71930"),
         OfflineMlbClub(144, "Atlanta Braves", "ATL", "NL East", "#CE1141"),

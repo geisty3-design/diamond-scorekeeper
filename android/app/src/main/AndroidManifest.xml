@@ -1,14 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Network access for GitHub Release OTA updates and live MLB/MiLB roster sync -->
+    <!-- Network access for GitHub Release OTA updates and live MLB/MiLB roster & play-by-play sync -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Optional microphone permission for Hands-Free Offline Pixel Voice Scoring -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
-    <!-- Package visibility to one-tap launch native Geist Command Center app -->
+    <!-- Package & service visibility for Geist Command Center, Pixel Voice Recognition, and PA TTS -->
     <queries>
         <package android:name="com.geist.commandcenter" />
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
     </queries>
 
     <application
@@ -30,6 +38,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Native Pixel Home-Screen Live Scoreboard Widget -->
+        <receiver
+            android:name=".widget.DiamondScoreWidgetProvider"
+            android:exported="true"
+            android:label="Diamond Live Scoreboard">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/diamond_widget_info" />
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -310,4 +310,123 @@ object PdfScorebookExporter {
             canvas.drawText(cell.outNum.toString(), ox - 2f, oy + 2.3f, outTxt)
         }
     }
+
+    /**
+     * Generates a 1-page Landscape US Letter PDF containing 4 side-by-side Official Home-Plate
+     * Lineup Exchange Cards (Plate Umpire Copy, Opposing Coach Copy, Scorekeeper Copy, Dugout Bench Copy)
+     * for [sideKey] ("away" or "home")—ready to print or share before first pitch!
+     */
+    fun generateAndShareLineupCardPdf(
+        context: Context,
+        game: GameModel,
+        sideKey: String = "home",
+    ): Result<File> = runCatching {
+        val st = ScoreEngine.deriveGameState(game)
+        val mySide = if (sideKey == "away") st.away else st.home
+        val oppSide = if (sideKey == "away") st.home else st.away
+
+        val doc = PdfDocument()
+        try {
+            val page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, 1).create())
+            val canvas = page.canvas
+            canvas.drawRect(0f, 0f, PAGE_W.toFloat(), PAGE_H.toFloat(), Paint().apply { color = Color.WHITE })
+
+            val copies = listOf("PLATE UMPIRE COPY", "OPPOSING COACH COPY", "SCOREKEEPER COPY", "DUGOUT BENCH COPY")
+            val margin = 16f
+            val gap = 10f
+            val cardW = (PAGE_W - 2 * margin - 3 * gap) / 4f
+            val cardTop = 18f
+            val cardBot = PAGE_H - 18f
+
+            val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(20, 48, 36) }
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(175, 190, 182)
+                style = Paint.Style.STROKE
+                strokeWidth = 0.9f
+            }
+            val titleWhite = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                textSize = 9.5f
+            }
+            val subWhite = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(220, 238, 228)
+                textSize = 7.2f
+            }
+            val boldDark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(18, 28, 24)
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                textSize = 8f
+            }
+            val regDark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(42, 56, 50)
+                textSize = 7.6f
+            }
+
+            copies.forEachIndexed { cIdx, copyTitle ->
+                val x0 = margin + cIdx * (cardW + gap)
+                val x1 = x0 + cardW
+                canvas.drawRoundRect(RectF(x0, cardTop, x1, cardBot), 8f, 8f, borderPaint)
+                canvas.drawRoundRect(RectF(x0, cardTop, x1, cardTop + 48f), 8f, 8f, headerPaint)
+
+                canvas.drawText(copyTitle, x0 + 8f, cardTop + 14f, subWhite)
+                canvas.drawText(mySide.name.take(22), x0 + 8f, cardTop + 28f, titleWhite)
+                canvas.drawText("vs ${oppSide.shortName} • ${game.date}", x0 + 8f, cardTop + 40f, subWhite)
+
+                var y = cardTop + 62f
+                canvas.drawText("ORD  #   PLAYER                POS", x0 + 8f, y, boldDark)
+                y += 6f
+                canvas.drawLine(x0 + 6f, y, x1 - 6f, y, borderPaint)
+
+                val maxRows = max(10, mySide.lineup.size.coerceAtMost(14))
+                for (r in 0 until maxRows) {
+                    y += 22f
+                    val slot = mySide.lineup.getOrNull(r)
+                    if (slot != null) {
+                        val ordLbl = if (slot.isFlexOnly) "FLX" else "${r + 1}."
+                        val posLbl = slot.startPos.ifBlank { slot.primaryPos }
+                        canvas.drawText(ordLbl, x0 + 8f, y, boldDark)
+                        canvas.drawText("#${slot.number}", x0 + 30f, y, boldDark)
+                        canvas.drawText(slot.name.take(16), x0 + 54f, y, regDark)
+                        canvas.drawText(posLbl, x1 - 26f, y, boldDark)
+                    } else {
+                        canvas.drawText("${r + 1}.", x0 + 8f, y, regDark)
+                    }
+                    canvas.drawLine(x0 + 6f, y + 5f, x1 - 6f, y + 5f, borderPaint)
+                }
+
+                // Starting Pitcher & Eligible Bench / Bullpen
+                y += 20f
+                val sp = mySide.findPlayer(mySide.defense["P"])
+                canvas.drawText("STARTING PITCHER:", x0 + 8f, y, boldDark)
+                y += 12f
+                canvas.drawText(sp?.let { "#${it.number} ${it.name} (${it.throwsHand}HP)" } ?: "TBD", x0 + 8f, y, regDark)
+
+                val inLineup = mySide.lineup.map { it.playerId }.toSet()
+                val subs = mySide.roster.filterNot { inLineup.contains(it.playerId) }
+                y += 18f
+                canvas.drawText("ELIGIBLE SUBS / BULLPEN (${subs.size}):", x0 + 8f, y, boldDark)
+                subs.take(7).forEach { sub ->
+                    y += 11f
+                    canvas.drawText("#${sub.number} ${sub.name.take(17)} (${sub.primaryPos})", x0 + 8f, y, regDark)
+                }
+
+                // Coach Signature Footer
+                canvas.drawLine(x0 + 10f, cardBot - 24f, x1 - 10f, cardBot - 24f, borderPaint)
+                canvas.drawText("Coach / Manager Signature", x0 + 10f, cardBot - 12f, regDark)
+            }
+
+            doc.finishPage(page)
+
+            val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val safeTeam = mySide.shortName.replace(Regex("[^A-Za-z0-9]"), "")
+            val outFile = File(dir, "LineupCard_${game.date}_$safeTeam.pdf")
+            FileOutputStream(outFile).use { doc.writeTo(it) }
+            outFile
+        } finally {
+            doc.close()
+        }
+    }.onSuccess { pdfFile ->
+        sharePdfFile(context, game, pdfFile)
+    }
 }

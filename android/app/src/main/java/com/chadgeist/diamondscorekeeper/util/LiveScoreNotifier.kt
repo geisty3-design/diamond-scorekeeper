@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import com.chadgeist.diamondscorekeeper.MainActivity
 import com.chadgeist.diamondscorekeeper.R
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
+import com.chadgeist.diamondscorekeeper.widget.DiamondScoreWidgetProvider
 
 object LiveScoreNotifier {
 
@@ -37,6 +38,9 @@ object LiveScoreNotifier {
     }
 
     fun update(context: Context, st: DerivedGameState) {
+        // Always refresh the Pixel Home-Screen Live Scoreboard Widget regardless of notification permission
+        DiamondScoreWidgetProvider.pushLiveState(context, st)
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 return
