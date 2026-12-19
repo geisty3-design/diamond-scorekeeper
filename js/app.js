@@ -16,7 +16,7 @@ const accentBtn = document.getElementById('accent-cycle-btn');
 const updateBtn = document.getElementById('app-update-btn');
 const offlineBadge = document.getElementById('offline-badge');
 
-const APP_VERSION = '4.1.0';
+const APP_VERSION = '8.0.0';
 const GITHUB_REPO = 'geisty3-design/diamond-scorekeeper';
 const COMMAND_CENTER_URL = 'https://geisty3-design.github.io/geist-command-center/';
 const bottomNav = document.getElementById('bottom-nav');
@@ -418,9 +418,10 @@ function renderParentGamedayCast(castId, initialSnap) {
       <div style="max-width:640px;margin:0 auto;padding:12px 14px 48px;">
         <div style="background:linear-gradient(135deg,#071610,#123526,#184632);color:#fff;border-radius:26px;padding:18px;box-shadow:0 10px 28px rgba(0,0,0,0.25);">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:14px;">
-            <div style="display:flex;align-items:center;gap:8px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <span style="background:#F3BE58;color:#071610;font-weight:800;font-size:12px;padding:4px 11px;border-radius:999px;">${statusLabel}</span>
-              <span style="font-size:12px;color:#AED4C1;">${escapeCastHtml(state.loc || '')}${state.tag ? ' • ' + escapeCastHtml(state.tag) : ''}</span>
+              <span style="font-size:12px;color:#AED4C1;">${escapeCastHtml(state.loc || '')}${state.tag ? ' • ' + escapeCastHtml(state.tag) : ''}${state.wx ? ' • ' + escapeCastHtml(state.wx) : ''}</span>
+              ${Number(state.dly || 0) > 0 ? `<span style="background:#EF4444;color:#fff;font-weight:800;font-size:11px;padding:3px 9px;border-radius:999px;">⚡ LIGHTNING DELAY</span>` : ''}
             </div>
             <div style="font-size:12px;font-weight:800;">
               B${dots(state.b || 0, 3, '#22C55E')} &nbsp; S${dots(state.s || 0, 2, '#F59E0B')} &nbsp; O${dots(state.o || 0, 2, '#EF4444')}
@@ -520,8 +521,171 @@ function renderParentGamedayCast(castId, initialSnap) {
   }
 }
 
+function renderDugoutCoachBoard(castId, initialSnap) {
+  if (activeCastSource) {
+    try { activeCastSource.close(); } catch {}
+    activeCastSource = null;
+  }
+  bottomNav?.classList.add('hidden');
+  liveCapsule?.classList.add('hidden');
+
+  let state = initialSnap || {
+    aS: 'AWAY', aN: 'Visitor', aC: '#1E3A8A', aR: 0, aH: 0, aE: 0,
+    hS: 'HOME', hN: 'Home', hC: '#183829', hR: 0, hH: 0, hE: 0,
+    inn: 1, hlf: 'top', b: 0, s: 0, o: 0, over: false, loc: 'Ballpark'
+  };
+  let selectedSide = 'home';
+  let streamStatus = 'Connecting to dugout stream...';
+
+  function draw() {
+    const dugout = selectedSide === 'away' ? (state.awayDugout || {}) : (state.homeDugout || {});
+    const dueUp = Array.isArray(dugout.dueUp) ? dugout.dueUp : [];
+    const gloves = Array.isArray(dugout.gloves) ? dugout.gloves : [];
+    const arms = Array.isArray(dugout.arms) ? dugout.arms : [];
+    const scout = state.scout || null;
+    const statusLabel = state.over
+      ? escapeCastHtml(state.rsn || 'FINAL').toUpperCase()
+      : `${state.hlf === 'top' ? '▲ TOP' : '▼ BOT'} ${Number(state.inn || 1)}`;
+
+    const zoneGridHtml = scout && scout.zones ? (() => {
+      let maxCnt = 1;
+      for (let z = 1; z <= 9; z++) maxCnt = Math.max(maxCnt, Number(scout.zones[String(z)] || 0));
+      let rows = '';
+      for (let r = 0; r < 3; r++) {
+        rows += '<div style="display:flex;gap:5px;margin-bottom:5px;">';
+        for (let c = 1; c <= 3; c++) {
+          const zId = r * 3 + c;
+          const cnt = Number(scout.zones[String(zId)] || 0);
+          const bg = cnt > 0 ? `rgba(239,68,68,${(0.3 + 0.65 * (cnt / maxCnt)).toFixed(2)})` : 'rgba(255,255,255,0.08)';
+          rows += `<div style="width:40px;height:40px;border-radius:9px;background:${bg};display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;color:#fff;">${cnt > 0 ? cnt + 'x' : '·'}</div>`;
+        }
+        rows += '</div>';
+      }
+      return rows;
+    })() : '<div style="font-size:12px;color:#AED4C1;">Waiting for 2-strike pitch locations...</div>';
+
+    mainEl.innerHTML = `
+      <div style="max-width:780px;margin:0 auto;padding:12px 14px 48px;">
+        <div style="background:linear-gradient(135deg,#071610,#113223,#184632);color:#fff;border-radius:26px;padding:18px;box-shadow:0 10px 28px rgba(0,0,0,0.28);">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span style="background:#F3BE58;color:#071610;font-weight:900;font-size:12px;padding:4px 11px;border-radius:999px;">DUGOUT OPS • ${statusLabel}</span>
+              <span style="font-size:12px;color:#AED4C1;">${escapeCastHtml(state.aS)} ${Number(state.aR || 0)} – ${Number(state.hR || 0)} ${escapeCastHtml(state.hS)} • ${Number(state.b || 0)}-${Number(state.s || 0)} • ${Number(state.o || 0)} Out</span>
+              ${state.wx ? `<span style="font-size:12px;color:#F3BE58;">${escapeCastHtml(state.wx)}</span>` : ''}
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button id="dugout-away-btn" style="border:0;border-radius:999px;padding:6px 13px;font-weight:800;font-size:12px;cursor:pointer;background:${selectedSide === 'away' ? '#F3BE58' : 'rgba(255,255,255,0.14)'};color:${selectedSide === 'away' ? '#071610' : '#fff'};">${escapeCastHtml(state.aS)} Dugout</button>
+              <button id="dugout-home-btn" style="border:0;border-radius:999px;padding:6px 13px;font-weight:800;font-size:12px;cursor:pointer;background:${selectedSide === 'home' ? '#F3BE58' : 'rgba(255,255,255,0.14)'};color:${selectedSide === 'home' ? '#071610' : '#fff'};">${escapeCastHtml(state.hS)} Dugout</button>
+            </div>
+          </div>
+
+          ${Number(state.dly || 0) > 0 ? `<div style="background:#EF4444;color:#fff;padding:10px 14px;border-radius:16px;font-weight:800;font-size:13px;margin-bottom:12px;">⚡ 30:00 NFHS / LITTLE LEAGUE LIGHTNING DELAY ACTIVE — Clear Field & Dugouts</div>` : ''}
+
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
+            <div style="background:rgba(0,0,0,0.3);border-radius:18px;padding:14px;">
+              <div style="color:#F3BE58;font-weight:900;font-size:12px;letter-spacing:0.6px;margin-bottom:8px;">DUE UP 1-2-3 (${escapeCastHtml(dugout.short || '')})</div>
+              ${dueUp.length ? dueUp.map(b => `
+                <div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid rgba(255,255,255,0.1);font-size:13px;">
+                  <span><strong>${Number(b.ord)}. #${escapeCastHtml(b.num)} ${escapeCastHtml(b.name)}</strong> (${escapeCastHtml(b.bats)})</span>
+                  <span style="color:#AED4C1;font-weight:700;">${escapeCastHtml(b.pos)} • ${escapeCastHtml(b.line)}</span>
+                </div>
+              `).join('') : '<div style="font-size:12px;color:#AED4C1;">Waiting for live pitch sync...</div>'}
+            </div>
+
+            <div style="background:rgba(0,0,0,0.3);border-radius:18px;padding:14px;">
+              <div style="color:#22C55E;font-weight:900;font-size:12px;letter-spacing:0.6px;margin-bottom:8px;">NEXT-INNING GLOVE & BENCH BOARD</div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px;">
+                ${gloves.length ? gloves.map(g => `
+                  <div style="background:${g.pos === 'BN' ? 'rgba(255,255,255,0.08)' : 'rgba(34,197,94,0.16)'};padding:6px 8px;border-radius:10px;display:flex;justify-content:space-between;gap:6px;">
+                    <strong style="color:${g.pos === 'BN' ? '#AED4C1' : '#F3BE58'};">${escapeCastHtml(g.pos)}</strong>
+                    <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeCastHtml(g.player)}</span>
+                  </div>
+                `).join('') : '<div style="color:#AED4C1;">Waiting for roster sync...</div>'}
+              </div>
+            </div>
+
+            <div style="background:rgba(0,0,0,0.3);border-radius:18px;padding:14px;">
+              <div style="color:#AED4C1;font-weight:900;font-size:12px;letter-spacing:0.6px;margin-bottom:8px;">BULLPEN & PITCH SMART TRACKER</div>
+              ${arms.length ? arms.map(a => `
+                <div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.1);font-size:13px;">
+                  <span>${a.active ? '🟢 ' : ''}<strong>#${escapeCastHtml(a.num)} ${escapeCastHtml(a.name)}</strong> (${escapeCastHtml(a.hand)})</span>
+                  <span style="color:#F3BE58;font-weight:800;">${Number(a.p || 0)}P • ${escapeCastHtml(a.ip)} IP</span>
+                </div>
+              `).join('') : '<div style="font-size:12px;color:#AED4C1;">Waiting for bullpen sync...</div>'}
+            </div>
+
+            <div style="background:rgba(0,0,0,0.3);border-radius:18px;padding:14px;">
+              <div style="color:#EF4444;font-weight:900;font-size:12px;letter-spacing:0.6px;margin-bottom:8px;">OPPOSING PITCHER 2-STRIKE SCOUT</div>
+              ${scout ? `
+                <div style="font-size:13px;font-weight:800;margin-bottom:4px;">${escapeCastHtml(scout.name)} • ${Number(scout.p || 0)}P (${Number(scout.sPct || 0)}% S)</div>
+                <div style="font-size:12px;color:${scout.tiring ? '#F59E0B' : '#AED4C1'};margin-bottom:8px;">${escapeCastHtml(scout.headline || '')} • Out: ${escapeCastHtml(scout.outPitch || '—')}</div>
+                ${zoneGridHtml}
+              ` : '<div style="font-size:12px;color:#AED4C1;">Charting pitches...</div>'}
+            </div>
+          </div>
+
+          <div style="margin-top:12px;font-size:11px;color:#AED4C1;display:flex;justify-content:space-between;">
+            <span>📋 Read-Only Dugout Sync • Channel ${escapeCastHtml(castId.toUpperCase())}</span>
+            <span>${escapeCastHtml(streamStatus)}</span>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('dugout-away-btn')?.addEventListener('click', () => { selectedSide = 'away'; draw(); });
+    document.getElementById('dugout-home-btn')?.addEventListener('click', () => { selectedSide = 'home'; draw(); });
+  }
+
+  draw();
+
+  if (castId) {
+    fetch(`https://ntfy.sh/dsk-${encodeURIComponent(castId)}/json?poll=1&since=12h`)
+      .then(r => r.text())
+      .then(txt => {
+        const lines = txt.trim().split('\n').filter(Boolean);
+        for (const ln of lines) {
+          try {
+            const env = JSON.parse(ln);
+            if (env.event === 'message' && env.message) {
+              const parsed = JSON.parse(env.message);
+              if (parsed && parsed.aS) state = parsed;
+            }
+          } catch {}
+        }
+        streamStatus = '🟢 Dugout Live Sync Active';
+        draw();
+      })
+      .catch(() => {});
+
+    try {
+      const es = new EventSource(`https://ntfy.sh/dsk-${encodeURIComponent(castId)}/sse`);
+      activeCastSource = es;
+      es.onopen = () => { streamStatus = '🟢 Dugout Live Sync Active'; draw(); };
+      es.onmessage = (ev) => {
+        try {
+          const env = JSON.parse(ev.data);
+          if (env.message) {
+            const parsed = JSON.parse(env.message);
+            if (parsed && parsed.aS) {
+              state = parsed;
+              streamStatus = '🟢 Dugout Live Sync Active';
+              draw();
+            }
+          }
+        } catch {}
+      };
+    } catch {}
+  }
+}
+
 function routeFromHash() {
   const hash = window.location.hash.replace(/^#/, '');
+  if (hash.startsWith('dugout=')) {
+    const params = new URLSearchParams(hash);
+    const castId = params.get('dugout') || '';
+    const snap = params.get('s') ? decodeUrlSafeBase64Json(params.get('s')) : null;
+    return renderDugoutCoachBoard(castId, snap);
+  }
   if (hash.startsWith('cast=')) {
     const params = new URLSearchParams(hash);
     const castId = params.get('cast') || '';

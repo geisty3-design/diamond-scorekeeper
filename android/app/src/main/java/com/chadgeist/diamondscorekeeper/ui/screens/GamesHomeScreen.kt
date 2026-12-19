@@ -6,6 +6,9 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Assignment
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -60,12 +64,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.chadgeist.diamondscorekeeper.R
 import com.chadgeist.diamondscorekeeper.domain.AgePitchMax
+import com.chadgeist.diamondscorekeeper.domain.BracketMatchupNode
 import com.chadgeist.diamondscorekeeper.domain.GameModel
 import com.chadgeist.diamondscorekeeper.domain.PitchRestTier
 import com.chadgeist.diamondscorekeeper.domain.PitchRulesConfig
@@ -78,9 +87,11 @@ import com.chadgeist.diamondscorekeeper.ui.components.AnimatedScoreNumber
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
-import com.chadgeist.diamondscorekeeper.ui.components.JerseyAvatarBadge
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
+import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
+import com.chadgeist.diamondscorekeeper.ui.components.RadialStatGauge
+import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
 import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
 import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
 import com.chadgeist.diamondscorekeeper.ui.components.TeamCrestBadge
@@ -88,6 +99,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
 import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
+import com.chadgeist.diamondscorekeeper.ui.theme.StrikeAmber
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
 import com.chadgeist.diamondscorekeeper.util.CommandCenterBridge
@@ -112,7 +124,7 @@ fun GamesHomeScreen(
     var deleteConfirmGame by remember { mutableStateOf<GameModel?>(null) }
     var showPitchRulesSheet by remember { mutableStateOf(false) }
     var selectedSeasonTag by remember { mutableStateOf("") }
-    var showStandingsCard by remember { mutableStateOf(false) }
+    var hubViewMode by remember { mutableStateOf("games") } // "games" | "standings" | "bracket"
 
     val seasonTags = remember(state.games) {
         state.games.mapNotNull { it.rules.seasonTag.trim().takeIf { t -> t.isNotEmpty() } }.distinct()
@@ -121,9 +133,14 @@ fun GamesHomeScreen(
         if (selectedSeasonTag.isBlank()) state.games
         else state.games.filter { it.rules.seasonTag.equals(selectedSeasonTag, ignoreCase = true) }
     }
-    val standingsRows = remember(state.games, selectedSeasonTag, showStandingsCard) {
-        if (showStandingsCard || selectedSeasonTag.isNotBlank()) {
+    val standingsRows = remember(state.games, selectedSeasonTag, hubViewMode) {
+        if (hubViewMode == "standings" || selectedSeasonTag.isNotBlank()) {
             ScoreEngine.buildTournamentStandings(state.games, selectedSeasonTag)
+        } else emptyList()
+    }
+    val bracketNodes = remember(state.games, state.teams, selectedSeasonTag, hubViewMode) {
+        if (hubViewMode == "bracket") {
+            ScoreEngine.buildChampionshipBracket(state.games, state.teams, selectedSeasonTag)
         } else emptyList()
     }
 
@@ -137,7 +154,7 @@ fun GamesHomeScreen(
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(json.toByteArray(Charsets.UTF_8))
                     }
-                    vm.showToast("Season backup exported!")
+                    vm.showToast("Backup exported")
                 }.onFailure { err ->
                     vm.showToast("Export failed: ${err.message}")
                 }
@@ -169,8 +186,8 @@ fun GamesHomeScreen(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // 1. Clean Flagship Hero Card (Zero Button Soup — 1 Primary Action + Contextual Resume)
-        ExpressiveHeroCard {
+        // 1. Cinematic Photographic Stadium Floodlight Hero Banner (Zero Verbose Copy!)
+        ExpressiveHeroCard(contentPadding = PaddingValues(20.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -202,22 +219,20 @@ fun GamesHomeScreen(
                         )
                     }
                 }
-                Text(
-                    text = "${state.teams.size} Clubs • ${state.games.size} Games",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Turf100,
+                StatusCapsule(
+                    text = "${state.teams.size} CLUBS • ${state.games.size} GP",
+                    containerColor = Color.Black.copy(alpha = 0.45f),
+                    contentColor = Turf100,
                 )
             }
 
+            Spacer(Modifier.height(14.dp))
+
             Text(
-                text = "Ballpark Command",
+                text = "GAMEDAY BOOTH",
                 style = MaterialTheme.typography.headlineLarge,
                 color = Color.White,
-            )
-            Text(
-                text = "MLB, MiLB, Little League & Fastpitch scorekeeping synced across Pixel 10 Pro XL and Pixel Watch 4.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Turf100.copy(alpha = 0.90f),
+                fontWeight = FontWeight.ExtraBold,
             )
 
             Row(
@@ -234,10 +249,10 @@ fun GamesHomeScreen(
                 val liveGame = state.games.firstOrNull { it.status == "live" }
                 if (liveGame != null) {
                     ExpressivePrimaryButton(
-                        text = "Resume ${liveGame.away.shortName}@${liveGame.home.shortName}",
+                        text = "${liveGame.away.shortName} @ ${liveGame.home.shortName}",
                         icon = Icons.Rounded.PlayArrow,
-                        containerColor = Color.White.copy(alpha = 0.16f),
-                        contentColor = Color.White,
+                        containerColor = BallEmerald,
+                        contentColor = Turf950,
                         modifier = Modifier.weight(1f),
                         onClick = { vm.selectGame(liveGame.id, DiamondTab.LIVE) },
                     )
@@ -245,7 +260,7 @@ fun GamesHomeScreen(
             }
         }
 
-        // 2. Horizontal Broadcast Quick-Launch Matchup Carousel
+        // 2. Photographic Matchup Poster Cards Carousel
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -253,12 +268,12 @@ fun GamesHomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "1-Tap Quick Matchups",
+                    text = "Featured Matchups",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.ExtraBold,
                 )
                 SmallActionPill(
-                    text = "Today's Pro Slate →",
+                    text = "Live Pro Slate",
                     icon = Icons.Rounded.Bolt,
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -271,62 +286,108 @@ fun GamesHomeScreen(
 
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 val quickPairs = listOf(
                     Triple("MLB", "mlb_143", "mlb_134"),
-                    Triple("MiLB", "mlb_1410", "mlb_452"),
-                    Triple("11U LL", "tm_hawks_11u", "tm_ridge_11u"),
+                    Triple("AAA/AA", "mlb_1410", "mlb_452"),
+                    Triple("11U", "tm_hawks_11u", "tm_ridge_11u"),
                     Triple("12U SB", "tm_storm_12u", "tm_blazers_12u"),
                 )
                 quickPairs.forEach { (tag, awayId, homeId) ->
                     val awayTm = state.teams.find { it.id == awayId }
                     val homeTm = state.teams.find { it.id == homeId }
                     if (awayTm != null && homeTm != null) {
+                        val awayStar = awayTm.players.firstOrNull()
+                        val homeStar = homeTm.players.firstOrNull()
                         Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            shadowElevation = 1.dp,
+                            shape = RoundedCornerShape(24.dp),
+                            color = Turf950,
+                            shadowElevation = 5.dp,
                             modifier = Modifier
-                                .width(166.dp)
-                                .clip(RoundedCornerShape(22.dp))
+                                .width(204.dp)
+                                .height(132.dp)
+                                .clip(RoundedCornerShape(24.dp))
                                 .clickable { vm.quickLaunchStarredMatchup(awayId, homeId) },
                         ) {
-                            Column(
-                                modifier = Modifier.padding(13.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    StatusCapsule(
-                                        text = tag,
-                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    )
-                                    Text(
-                                        text = "⚡ Play",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.ExtraBold,
-                                    )
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    TeamCrestBadge(awayTm.shortName, awayTm.colorHex, size = 34.dp)
-                                    Text("at", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    TeamCrestBadge(homeTm.shortName, homeTm.colorHex, size = 34.dp)
-                                }
-                                Text(
-                                    text = "${awayTm.shortName} @ ${homeTm.shortName}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.bg_baseball_turf),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
                                 )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Turf950.copy(alpha = 0.45f), Turf950.copy(alpha = 0.90f))
+                                            )
+                                        ),
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        StatusCapsule(text = tag, containerColor = Gold400, contentColor = Turf950)
+                                        Icon(
+                                            Icons.Rounded.PlayArrow,
+                                            contentDescription = "Start",
+                                            tint = Gold400,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            if (awayStar != null) {
+                                                PlayerPortraitAvatar(
+                                                    playerId = awayStar.id,
+                                                    number = awayStar.number,
+                                                    teamColorHex = awayTm.colorHex,
+                                                    photoUri = awayStar.photoUri,
+                                                    size = 42.dp,
+                                                    cornerRadius = 12.dp,
+                                                    showNumberPill = false,
+                                                )
+                                            } else {
+                                                TeamCrestBadge(awayTm.shortName, awayTm.colorHex, size = 36.dp)
+                                            }
+                                            Text("VS", color = Gold400, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold)
+                                            if (homeStar != null) {
+                                                PlayerPortraitAvatar(
+                                                    playerId = homeStar.id,
+                                                    number = homeStar.number,
+                                                    teamColorHex = homeTm.colorHex,
+                                                    photoUri = homeStar.photoUri,
+                                                    size = 42.dp,
+                                                    cornerRadius = 12.dp,
+                                                    showNumberPill = false,
+                                                )
+                                            } else {
+                                                TeamCrestBadge(homeTm.shortName, homeTm.colorHex, size = 36.dp)
+                                            }
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(awayTm.shortName, color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                                            Text("@ ${homeTm.shortName}", color = Turf100, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -334,27 +395,17 @@ fun GamesHomeScreen(
             }
         }
 
-        // 3. Season / Tournament Filter & Pool-Play Standings + Apple Sports Scoreboard Cards
+        // 3. Scoreboard, Pool Standings & Sunday Championship Bracket Hub
         BentoCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (selectedSeasonTag.isBlank()) "Recent & Live Games" else selectedSeasonTag,
-                    style = MaterialTheme.typography.titleLarge,
-                )
-                if (state.games.isNotEmpty()) {
-                    SmallActionPill(
-                        text = if (showStandingsCard || selectedSeasonTag.isNotBlank()) "Standings ▲" else "Standings",
-                        icon = Icons.Rounded.EmojiEvents,
-                        containerColor = if (showStandingsCard || selectedSeasonTag.isNotBlank()) Gold400 else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = if (showStandingsCard || selectedSeasonTag.isNotBlank()) Turf950 else MaterialTheme.colorScheme.onSurface,
-                        onClick = { showStandingsCard = !showStandingsCard },
-                    )
-                }
-            }
+            SegmentedPillRow(
+                options = listOf(
+                    "games" to "Scoreboard",
+                    "standings" to "Standings",
+                    "bracket" to "Bracket",
+                ),
+                selected = hubViewMode,
+                onSelect = { hubViewMode = it },
+            )
 
             if (seasonTags.isNotEmpty()) {
                 Row(
@@ -371,7 +422,6 @@ fun GamesHomeScreen(
                             selected = selectedSeasonTag.equals(tag, ignoreCase = true),
                             onClick = {
                                 selectedSeasonTag = if (selectedSeasonTag.equals(tag, ignoreCase = true)) "" else tag
-                                showStandingsCard = true
                             },
                             label = { Text(tag) },
                         )
@@ -379,259 +429,197 @@ fun GamesHomeScreen(
                 }
             }
 
-            // Pool-Play / Season Standings Table (W-L-T, Runs Allowed Tiebreaker, Run Differential)
-            if ((showStandingsCard || selectedSeasonTag.isNotBlank()) && standingsRows.isNotEmpty()) {
-                TonalListTile {
-                    Text(
-                        text = if (selectedSeasonTag.isBlank()) "Overall Club Standings (Tiebreaker: Win% • RA • Diff)"
-                        else "$selectedSeasonTag Pool Standings (Tiebreaker: Win% • RA • Diff)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    standingsRows.forEachIndexed { idx, row ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 3.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = "${idx + 1}.",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                )
-                                TeamCrestBadge(row.shortName, row.colorHex, size = 26.dp)
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = row.teamName,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "RF ${row.runsFor} • RA ${row.runsAgainst} (${row.raPerGame}/G)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                val diffTxt = if (row.runDiff >= 0) "+${row.runDiff}" else "${row.runDiff}"
-                                Text(
-                                    text = "${row.wins}-${row.losses}${if (row.ties > 0) "-${row.ties}" else ""}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                )
-                                StatusCapsule(
-                                    text = diffTxt,
-                                    containerColor = if (row.runDiff >= 0) BallEmerald.copy(alpha = 0.22f) else OutCrimson.copy(alpha = 0.18f),
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (visibleGames.isEmpty()) {
-                TonalListTile(onClick = { vm.selectTab(DiamondTab.NEW_GAME) }) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(44.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Rounded.SportsBaseball,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                )
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Ready for Opening Pitch",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = "Tap a 1-Tap Matchup above or build a custom lineup.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            } else {
-                visibleGames.forEach { game ->
-                    val derived = remember(game) { ScoreEngine.deriveGameState(game) }
-                    val presetBadge = Presets.RULE_PRESETS.find { it.id == game.presetId }?.badge
-                        ?: if (game.sport == "softball") "Softball" else "Baseball"
-                    val isLive = !derived.isOver && game.status == "live"
-
-                    TonalListTile(
-                        cornerRadius = 22.dp,
-                        onClick = { vm.selectGame(game.id, DiamondTab.LIVE) },
-                    ) {
-                        // Top Status & Overflow Menu
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                StatusCapsule(
-                                    text = if (isLive) {
-                                        "● LIVE • ${if (derived.half == "top") "▲" else "▼"} ${derived.inning}"
-                                    } else {
-                                        derived.endReason.ifBlank { "FINAL" }.uppercase()
-                                    },
-                                    containerColor = if (isLive) BallEmerald else MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    contentColor = if (isLive) Turf950 else MaterialTheme.colorScheme.onSurface,
-                                )
-                                StatusCapsule(
-                                    text = presetBadge,
-                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                )
-                                if (game.rules.seasonTag.isNotBlank()) {
-                                    StatusCapsule(text = game.rules.seasonTag)
-                                }
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = game.date,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                IconButton(
-                                    onClick = { actionSheetGame = game },
-                                    modifier = Modifier.size(30.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.MoreHoriz,
-                                        contentDescription = "More Game Options",
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(Modifier.height(4.dp))
-
-                        // Visitor & Home Broadcast Crest Rows
-                        listOf(derived.away, derived.home).forEach { side ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
+            when (hubViewMode) {
+                "standings" -> {
+                    if (standingsRows.isEmpty()) {
+                        EmptyVisualPlaceholder(
+                            icon = Icons.Rounded.EmojiEvents,
+                            title = "No Completed Pool Games",
+                            onAction = { vm.selectTab(DiamondTab.NEW_GAME) },
+                        )
+                    } else {
+                        standingsRows.forEachIndexed { idx, row ->
+                            TonalListTile {
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.weight(1f),
                                 ) {
-                                    TeamCrestBadge(
-                                        shortName = side.shortName,
-                                        colorHex = side.colorHex,
-                                        size = 36.dp,
-                                    )
-                                    Column {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
                                         Text(
-                                            text = side.name,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                            text = "#${idx + 1}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (idx == 0) Gold400 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontWeight = FontWeight.ExtraBold,
                                         )
+                                        TeamCrestBadge(row.shortName, row.colorHex, size = 34.dp)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(row.teamName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("RF ${row.runsFor} • RA ${row.runsAgainst} (${row.raPerGame}/G)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(
-                                            text = "${side.hits} H • ${side.errors} E",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            text = "${row.wins}-${row.losses}${if (row.ties > 0) "-${row.ties}" else ""}",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.ExtraBold,
+                                        )
+                                        val diffTxt = if (row.runDiff >= 0) "+${row.runDiff}" else "${row.runDiff}"
+                                        StatusCapsule(
+                                            text = diffTxt,
+                                            containerColor = if (row.runDiff >= 0) BallEmerald.copy(alpha = 0.22f) else OutCrimson.copy(alpha = 0.18f),
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
                                         )
                                     }
                                 }
-                                AnimatedScoreNumber(
-                                    score = side.runs,
-                                    style = MaterialTheme.typography.headlineMedium,
-                                )
                             }
                         }
+                    }
+                }
 
-                        Spacer(Modifier.height(6.dp))
+                "bracket" -> {
+                    ChampionshipBracketView(
+                        nodes = bracketNodes,
+                        onTapNode = { node -> vm.launchBracketMatchup(node, selectedSeasonTag) },
+                    )
+                }
 
-                        // Clean 2-Button Footer (No Clutter!)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            SmallActionPill(
-                                text = if (isLive) "Live Scorepad" else "Review Pad",
-                                icon = Icons.Rounded.PlayArrow,
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                else -> {
+                    if (visibleGames.isEmpty()) {
+                        EmptyVisualPlaceholder(
+                            icon = Icons.Rounded.SportsBaseball,
+                            title = "No Games Logged Yet",
+                            onAction = { vm.selectTab(DiamondTab.NEW_GAME) },
+                        )
+                    } else {
+                        visibleGames.forEach { game ->
+                            val derived = remember(game) { ScoreEngine.deriveGameState(game) }
+                            val presetBadge = Presets.RULE_PRESETS.find { it.id == game.presetId }?.badge
+                                ?: if (game.sport == "softball") "Softball" else "Baseball"
+                            val isLive = !derived.isOver && game.status == "live"
+
+                            TonalListTile(
+                                cornerRadius = 22.dp,
                                 onClick = { vm.selectGame(game.id, DiamondTab.LIVE) },
-                            )
-                            SmallActionPill(
-                                text = "Scorebook & PDF",
-                                icon = Icons.Rounded.MenuBook,
-                                onClick = { vm.selectGame(game.id, DiamondTab.SCOREBOOK) },
-                            )
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        StatusCapsule(
+                                            text = if (isLive) {
+                                                "LIVE • ${if (derived.half == "top") "▲" else "▼"}${derived.inning}"
+                                            } else {
+                                                derived.endReason.ifBlank { "FINAL" }.uppercase()
+                                            },
+                                            containerColor = if (isLive) BallEmerald else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                            contentColor = if (isLive) Turf950 else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        StatusCapsule(
+                                            text = presetBadge,
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        )
+                                        if (game.rules.bracketRound.isNotBlank()) {
+                                            StatusCapsule(text = game.rules.bracketRound, containerColor = Gold400, contentColor = Turf950)
+                                        } else if (game.rules.seasonTag.isNotBlank()) {
+                                            StatusCapsule(text = game.rules.seasonTag)
+                                        }
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { vm.selectGame(game.id, DiamondTab.SCOREBOOK) },
+                                            modifier = Modifier.size(30.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.MenuBook, contentDescription = "Scorebook", modifier = Modifier.size(18.dp))
+                                        }
+                                        IconButton(
+                                            onClick = { actionSheetGame = game },
+                                            modifier = Modifier.size(30.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.MoreHoriz, contentDescription = "Actions", modifier = Modifier.size(19.dp))
+                                        }
+                                    }
+                                }
+
+                                Spacer(Modifier.height(4.dp))
+
+                                listOf(derived.away, derived.home).forEach { side ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            TeamCrestBadge(
+                                                shortName = side.shortName,
+                                                colorHex = side.colorHex,
+                                                size = 36.dp,
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = side.name,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = "${side.hits} H • ${side.errors} E",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                        AnimatedScoreNumber(
+                                            score = side.runs,
+                                            style = MaterialTheme.typography.headlineMedium,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // 4. Pitch Smart & Rest-Day Tracker
-        BentoCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Pitch Smart Rest Tracker", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        text = "Automatic Little League & Pitch Smart arm eligibility.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        // 4. Photographic Pitch Smart Arm-Health Board (Portraits + Radial Load Rings!)
+        if (restRows.isNotEmpty()) {
+            BentoCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Pitch Smart Arm Watch", style = MaterialTheme.typography.titleLarge)
+                    SmallActionPill(
+                        text = "Limits",
+                        icon = Icons.Rounded.Tune,
+                        onClick = { showPitchRulesSheet = true },
                     )
                 }
-                SmallActionPill(
-                    text = "Rules",
-                    icon = Icons.Rounded.Tune,
-                    onClick = { showPitchRulesSheet = true },
-                )
-            }
 
-            if (restRows.isEmpty()) {
-                Text(
-                    text = "Pitcher counts and mandatory rest days appear automatically as pitches are logged.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
                 restRows.forEach { row ->
+                    val tm = state.teams.find { it.name == row.teamName }
+                    val pl = tm?.players?.find { it.id == row.pitcherId }
+                    val ageMax = state.pitchRules.ageMaxes.find { row.age in it.minAge..it.maxAge }?.maxPitches ?: 85
+                    val loadPct = ((row.actualPitches * 100f) / ageMax.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+
                     TonalListTile {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -640,26 +628,45 @@ fun GamesHomeScreen(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.weight(1f),
                             ) {
-                                JerseyAvatarBadge(number = row.number, size = 38.dp)
+                                PlayerPortraitAvatar(
+                                    playerId = row.pitcherId,
+                                    number = row.number,
+                                    teamColorHex = tm?.colorHex ?: "#183829",
+                                    photoUri = pl?.photoUri ?: "",
+                                    size = 48.dp,
+                                    cornerRadius = 14.dp,
+                                )
                                 Column {
                                     Text(
-                                        text = "${row.name} (Age ${row.age})",
+                                        text = row.name,
                                         style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
                                     )
                                     Text(
-                                        text = "${row.teamName} • ${row.actualPitches}P (${row.restDays}d rest)",
-                                        style = MaterialTheme.typography.bodySmall,
+                                        text = "${row.teamName} • ${row.restDays}d Rest",
+                                        style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    StatusCapsule(
+                                        text = if (row.isEligibleToday) "AVAILABLE" else "TIL ${row.eligibleDate.takeLast(5)}",
+                                        containerColor = if (row.isEligibleToday) BallEmerald else OutCrimson,
+                                        contentColor = if (row.isEligibleToday) Turf950 else Color.White,
                                     )
                                 }
                             }
-                            StatusCapsule(
-                                text = if (row.isEligibleToday) "ELIGIBLE" else "TIL ${row.eligibleDate.takeLast(5)}",
-                                containerColor = if (row.isEligibleToday) BallEmerald else OutCrimson,
-                                contentColor = if (row.isEligibleToday) Turf950 else Color.White,
+                            RadialStatGauge(
+                                valuePct = loadPct,
+                                label = "Max $ageMax",
+                                centerText = "${row.actualPitches}P",
+                                accentColor = when {
+                                    loadPct >= 90 -> OutCrimson
+                                    loadPct >= 70 -> StrikeAmber
+                                    else -> BallEmerald
+                                },
+                                size = 56.dp,
                             )
                         }
                     }
@@ -667,20 +674,17 @@ fun GamesHomeScreen(
             }
         }
 
-        // 5. Geist Command Center Bridge, Pixel Widget & Season JSON Backup
+        // 5. Compact Ecosystem Dock (Geist Command Center + Backup)
         BentoCard {
-            Text("Command Center Sync, Widget & Backup", style = MaterialTheme.typography.titleMedium)
-            Text(
-                text = "Beam tournament standings & Pitch Smart rest dates straight into Geist Command Center, pin the Pixel home-screen widget, or export an offline JSON backup.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 SmallActionPill(
-                    text = "Sync Command Center",
+                    text = "Command Center Sync",
                     icon = Icons.Rounded.Explore,
                     containerColor = Gold400,
                     contentColor = Turf950,
@@ -695,16 +699,19 @@ fun GamesHomeScreen(
                     },
                 )
                 SmallActionPill(
-                    text = "Export Backup",
+                    text = "Pitch Limits",
+                    icon = Icons.Rounded.Tune,
+                    onClick = { showPitchRulesSheet = true },
+                )
+                SmallActionPill(
+                    text = "Export JSON",
                     icon = Icons.Rounded.Download,
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     onClick = {
                         exportBackupLauncher.launch("diamond-scorekeeper-backup-${ScoreEngine.todayIso()}.json")
                     },
                 )
                 SmallActionPill(
-                    text = "Import Backup",
+                    text = "Import JSON",
                     icon = Icons.Rounded.Upload,
                     onClick = {
                         importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
@@ -716,10 +723,10 @@ fun GamesHomeScreen(
         Spacer(Modifier.height(84.dp))
     }
 
-    // Smooth Thumb-Zone Game Actions Bottom Sheet (Replaces Button Clutter!)
+    // Game Actions Bottom Sheet
     actionSheetGame?.let { g ->
         ProBottomSheet(
-            title = "${g.away.shortName} at ${g.home.shortName}",
+            title = "${g.away.shortName} @ ${g.home.shortName}",
             subtitle = "${g.date}${if (g.location.isNotBlank()) " • ${g.location}" else ""}",
             onDismiss = { actionSheetGame = null },
         ) {
@@ -734,10 +741,7 @@ fun GamesHomeScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column {
-                        Text("Backstop QR & Live Parent Cast Link", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text("Share scannable QR poster & live pitch-by-pitch spectator URL", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    Text("Backstop QR & Live Spectator Cast", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -750,12 +754,49 @@ fun GamesHomeScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon(Icons.Rounded.PhotoCamera, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column {
-                        Text("Share Stadium MVP Graphic (.PNG)", style = MaterialTheme.typography.titleSmall)
-                        Text("High-res scoreboard & Player of the Game card for BAND or texts", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    Text("Stadium MVP Scoreboard Graphic (.PNG)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
             }
+
+            TonalListTile(
+                onClick = {
+                    actionSheetGame = null
+                    PdfScorebookExporter.generateAndSharePdf(context, g)
+                        .onFailure { vm.showToast("PDF error: ${it.message}") }
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("Official Paper Scorebook (.PDF)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            TonalListTile(
+                onClick = {
+                    actionSheetGame = null
+                    PdfScorebookExporter.generateAndShareLineupCardPdf(context, g, "away")
+                        .onFailure { vm.showToast("Lineup PDF error: ${it.message}") }
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.Assignment, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("4-Copy Official Umpire Lineup Card (.PDF)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            TonalListTile(
+                onClick = {
+                    actionSheetGame = null
+                    CsvStatsExporter.exportAndShareGameBoxCsv(context, g)
+                        .onFailure { vm.showToast("CSV error: ${it.message}") }
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.TableChart, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("Spreadsheet Box Score (.CSV)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+            }
+
             TonalListTile(
                 onClick = {
                     actionSheetGame = null
@@ -764,79 +805,34 @@ fun GamesHomeScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon(Icons.Rounded.Share, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column {
-                        Text("BAND & Parent Chat Text Recap", style = MaterialTheme.typography.titleSmall)
-                        Text("Copy or share formatted batting & pitching highlights", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    Text("BAND Text Recap", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
             }
+
             TonalListTile(
-                onClick = {
-                    actionSheetGame = null
-                    PdfScorebookExporter.generateAndSharePdf(context, g)
-                },
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column {
-                        Text("Print / Share Paper Scorebook (.PDF)", style = MaterialTheme.typography.titleSmall)
-                        Text("Landscape traditional diamond scorebook sheets", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-            TonalListTile(
-                onClick = {
-                    actionSheetGame = null
-                    PdfScorebookExporter.generateAndShareLineupCardPdf(context, g, "home")
-                },
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Rounded.Assignment, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column {
-                        Text("Official 4-Copy Umpire Lineup Card (.PDF)", style = MaterialTheme.typography.titleSmall)
-                        Text("Plate Umpire, Opposing Coach, Scorekeeper & Bench copies", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-            TonalListTile(
-                onClick = {
-                    actionSheetGame = null
-                    CsvStatsExporter.exportAndShareGameBoxCsv(context, g)
-                },
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Rounded.TableChart, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column {
-                        Text("Export Box Score (.CSV)", style = MaterialTheme.typography.titleSmall)
-                        Text("Open straight in Google Sheets or Excel", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-            TonalListTile(
+                containerColor = OutCrimson.copy(alpha = 0.12f),
                 onClick = {
                     actionSheetGame = null
                     deleteConfirmGame = g
                 },
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                    Text("Delete Game", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+                    Icon(Icons.Rounded.Delete, contentDescription = null, tint = OutCrimson)
+                    Text("Delete Game", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = OutCrimson)
                 }
             }
         }
     }
 
-    // BAND Recap Bottom Sheet
     recapSheetGame?.let { g ->
         val recapText = remember(g) { ScoreEngine.formatBandRecap(g) }
         ProBottomSheet(
-            title = "BAND & Team Chat Recap",
+            title = "BAND Recap",
             onDismiss = { recapSheetGame = null },
         ) {
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
                     text = recapText,
@@ -844,39 +840,26 @@ fun GamesHomeScreen(
                     modifier = Modifier.padding(14.dp),
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ExpressivePrimaryButton(
-                    text = "Share Recap",
-                    icon = Icons.Rounded.Share,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, recapText)
-                        }
-                        context.startActivity(Intent.createChooser(send, "Share Game Recap"))
-                        recapSheetGame = null
-                    },
-                )
-                SmallActionPill(
-                    text = "Copy Text",
-                    onClick = {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("Game Recap", recapText))
-                        vm.showToast("Copied recap to clipboard!")
-                        recapSheetGame = null
-                    },
-                )
-            }
+            ExpressivePrimaryButton(
+                text = "Share Recap",
+                icon = Icons.Rounded.Share,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, recapText)
+                    }
+                    context.startActivity(Intent.createChooser(send, "Share Game Recap"))
+                },
+            )
         }
     }
 
-    // Destructive Delete Confirmation (Standard minimal safety dialog)
     deleteConfirmGame?.let { g ->
         AlertDialog(
             onDismissRequest = { deleteConfirmGame = null },
-            title = { Text("Delete Game?") },
-            text = { Text("Remove ${g.away.name} at ${g.home.name} (${g.date}) from your scorebook?") },
+            title = { Text("Delete ${g.away.shortName} @ ${g.home.shortName}?") },
+            text = { Text("Removes this game from local storage.") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -884,7 +867,7 @@ fun GamesHomeScreen(
                         deleteConfirmGame = null
                     },
                 ) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                    Text("Delete", color = OutCrimson, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -893,17 +876,16 @@ fun GamesHomeScreen(
         )
     }
 
-    // Pitch Smart Rules Bottom Sheet
     if (showPitchRulesSheet) {
         PitchRulesEditorSheet(
             initial = state.pitchRules,
             onDismiss = { showPitchRulesSheet = false },
-            onSave = {
-                vm.savePitchRules(it)
+            onResetDefaults = {
+                vm.resetDefaultPitchRules()
                 showPitchRulesSheet = false
             },
-            onReset = {
-                vm.resetPitchRules()
+            onSave = { updated ->
+                vm.savePitchRules(updated)
                 showPitchRulesSheet = false
             },
         )
@@ -911,85 +893,231 @@ fun GamesHomeScreen(
 }
 
 @Composable
+private fun ChampionshipBracketView(
+    nodes: List<BracketMatchupNode>,
+    onTapNode: (BracketMatchupNode) -> Unit,
+) {
+    if (nodes.isEmpty()) {
+        EmptyVisualPlaceholder(icon = Icons.Rounded.AccountTree, title = "Add at least 2 clubs to seed bracket", onAction = {})
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val champNode = nodes.find { it.roundCode == "CHAMP" }
+        if (champNode?.winner != null) {
+            ExpressiveHeroCard(useMacroBaseballPhoto = true, contentPadding = PaddingValues(14.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = Gold400, modifier = Modifier.size(34.dp))
+                    TeamCrestBadge(champNode.winner.shortName, champNode.winner.colorHex, size = 40.dp)
+                    Column {
+                        Text("TOURNAMENT CHAMPIONS", style = MaterialTheme.typography.labelSmall, color = Gold400, fontWeight = FontWeight.ExtraBold)
+                        Text(champNode.winner.name, style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+            }
+        }
+
+        nodes.forEach { node ->
+            val isChamp = node.roundCode == "CHAMP"
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = if (isChamp) Turf950 else MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (isChamp) Modifier.border(1.5.dp, Gold400.copy(alpha = 0.7f), RoundedCornerShape(20.dp)) else Modifier
+                    )
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable { onTapNode(node) },
+            ) {
+                Column(modifier = Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        StatusCapsule(
+                            text = node.roundTitle,
+                            containerColor = if (isChamp) Gold400 else MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = if (isChamp) Turf950 else MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        val actionTxt = when {
+                            node.isFinal -> "FINAL"
+                            node.isLive -> "LIVE →"
+                            node.topSeed != null && node.bottomSeed != null -> "Play Matchup →"
+                            else -> "Awaiting Winner"
+                        }
+                        Text(
+                            text = actionTxt,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isChamp) Gold400 else MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                    }
+
+                    listOf(
+                        node.topSeed to node.topScore,
+                        node.bottomSeed to node.bottomScore,
+                    ).forEach { (seedClub, score) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (seedClub != null) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "#${seedClub.seed}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isChamp) Gold400 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.ExtraBold,
+                                    )
+                                    TeamCrestBadge(seedClub.shortName, seedClub.colorHex, size = 26.dp)
+                                    Text(
+                                        text = seedClub.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (isChamp) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                Text(
+                                    text = score?.toString() ?: "—",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (isChamp) Gold400 else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                            } else {
+                                Text(
+                                    text = "TBD (Semifinal Winner)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isChamp) Turf100 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyVisualPlaceholder(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    onAction: () -> Unit,
+) {
+    TonalListTile(onClick = onAction) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(42.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+            }
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
 private fun PitchRulesEditorSheet(
     initial: PitchRulesConfig,
     onDismiss: () -> Unit,
+    onResetDefaults: () -> Unit,
     onSave: (PitchRulesConfig) -> Unit,
-    onReset: () -> Unit,
 ) {
-    var warnBuf by remember { mutableStateOf(initial.warnBuffer.toString()) }
-    var ageMaxValues by remember { mutableStateOf(initial.ageMaxes.map { it.maxPitches.toString() }) }
-    var tierMaxValues by remember { mutableStateOf(initial.restTiers.map { it.max.toString() }) }
+    var ageMaxes by remember { mutableStateOf(initial.ageMaxes) }
+    var restTiers by remember { mutableStateOf(initial.restTiers) }
+    var warnBuffer by remember { mutableStateOf(initial.warnBuffer.toString()) }
 
     ProBottomSheet(
-        title = "Pitch Smart & League Limits",
-        subtitle = "Customize daily age maximums and mandatory calendar rest tiers.",
+        title = "Pitch Smart Limits",
         onDismiss = onDismiss,
+        trailingHeader = {
+            SmallActionPill(text = "Defaults", onClick = onResetDefaults)
+        },
     ) {
-        ModernTextField(
-            value = warnBuf,
-            onValueChange = { warnBuf = it.filter(Char::isDigit) },
-            label = "Warning Buffer (Pitches before threshold)",
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Text("Daily Max Pitches by Age", style = MaterialTheme.typography.titleSmall)
-        initial.ageMaxes.forEachIndexed { idx, row ->
-            ModernTextField(
-                value = ageMaxValues.getOrElse(idx) { row.maxPitches.toString() },
-                onValueChange = { v ->
-                    val clean = v.filter(Char::isDigit)
-                    ageMaxValues = ageMaxValues.toMutableList().also { it[idx] = clean }
-                },
-                label = "${row.label} (Max Pitches)",
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        Text("Mandatory Rest-Day Thresholds", style = MaterialTheme.typography.titleSmall)
-        initial.restTiers.forEachIndexed { idx, tier ->
-            if (idx < initial.restTiers.lastIndex) {
+        ageMaxes.forEachIndexed { idx, row ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(row.label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                 ModernTextField(
-                    value = tierMaxValues.getOrElse(idx) { tier.max.toString() },
+                    value = row.maxPitches.toString(),
                     onValueChange = { v ->
-                        val clean = v.filter(Char::isDigit)
-                        tierMaxValues = tierMaxValues.toMutableList().also { it[idx] = clean }
+                        val num = v.filter(Char::isDigit).toIntOrNull() ?: row.maxPitches
+                        ageMaxes = ageMaxes.toMutableList().also { it[idx] = row.copy(maxPitches = num) }
                     },
-                    label = "${tier.restDays} Days Rest — Max Pitches",
-                    modifier = Modifier.fillMaxWidth(),
+                    label = "Max",
+                    modifier = Modifier.width(96.dp),
                 )
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onReset) { Text("Reset Official Defaults") }
-            ExpressivePrimaryButton(
-                text = "Save Rules",
-                onClick = {
-                    val updatedAges = initial.ageMaxes.mapIndexed { idx, a ->
-                        val parsed = ageMaxValues.getOrNull(idx)?.toIntOrNull() ?: a.maxPitches
-                        AgePitchMax(a.minAge, a.maxAge, parsed.coerceIn(15, 200), a.label)
-                    }
-                    val updatedTiers = mutableListOf<PitchRestTier>()
-                    var prevMax = 0
-                    initial.restTiers.forEachIndexed { idx, t ->
-                        val minP = prevMax + 1
-                        val maxP = if (idx == initial.restTiers.lastIndex) 999 else {
-                            (tierMaxValues.getOrNull(idx)?.toIntOrNull() ?: t.max).coerceAtLeast(minP)
-                        }
-                        updatedTiers.add(PitchRestTier(minP, maxP, t.restDays))
-                        prevMax = maxP
-                    }
-                    onSave(
-                        PitchRulesConfig(
-                            ageMaxes = updatedAges,
-                            restTiers = updatedTiers,
-                            warnBuffer = (warnBuf.toIntOrNull() ?: 5).coerceIn(1, 20),
-                        )
-                    )
-                },
-            )
+
+        restTiers.forEachIndexed { idx, tier ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ModernTextField(
+                    value = tier.min.toString(),
+                    onValueChange = { v ->
+                        val num = v.filter(Char::isDigit).toIntOrNull() ?: tier.min
+                        restTiers = restTiers.toMutableList().also { it[idx] = tier.copy(min = num) }
+                    },
+                    label = "Min",
+                    modifier = Modifier.weight(1f),
+                )
+                ModernTextField(
+                    value = tier.max.toString(),
+                    onValueChange = { v ->
+                        val num = v.filter(Char::isDigit).toIntOrNull() ?: tier.max
+                        restTiers = restTiers.toMutableList().also { it[idx] = tier.copy(max = num) }
+                    },
+                    label = "Max",
+                    modifier = Modifier.weight(1f),
+                )
+                ModernTextField(
+                    value = tier.restDays.toString(),
+                    onValueChange = { v ->
+                        val num = v.filter(Char::isDigit).toIntOrNull() ?: tier.restDays
+                        restTiers = restTiers.toMutableList().also { it[idx] = tier.copy(restDays = num) }
+                    },
+                    label = "Days",
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
+
+        ModernTextField(
+            value = warnBuffer,
+            onValueChange = { warnBuffer = it.filter(Char::isDigit) },
+            label = "Warning Buffer",
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        ExpressivePrimaryButton(
+            text = "Save Rules",
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                onSave(
+                    PitchRulesConfig(
+                        ageMaxes = ageMaxes,
+                        restTiers = restTiers,
+                        warnBuffer = warnBuffer.toIntOrNull() ?: 5,
+                    )
+                )
+            },
+        )
     }
 }

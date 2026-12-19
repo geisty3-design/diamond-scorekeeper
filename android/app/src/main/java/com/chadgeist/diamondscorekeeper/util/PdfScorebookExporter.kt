@@ -126,7 +126,10 @@ object PdfScorebookExporter {
         val roleTag = if (isVisitor) "VISITOR" else "HOME"
         canvas.drawText("$roleTag: ${side.name} (${side.shortName})", margin + 12f, 37f, whiteTitle)
         val statusStr = if (st.isOver) "FINAL" else "LIVE (${if (st.half == "top") "Top" else "Bot"} ${st.inning})"
-        val metaLine = "${game.away.shortName} ${st.away.runs} at ${game.home.shortName} ${st.home.runs} • $statusStr • ${game.date}${if (game.location.isNotBlank()) " • ${game.location}" else ""}"
+        val wxPart = if (game.rules.weatherSummary.isNotBlank()) {
+            " • ${game.rules.weatherSummary}${if (game.rules.windMph > 0) " (${game.rules.windMph}mph ${game.rules.windDirLabel})" else ""}"
+        } else ""
+        val metaLine = "${game.away.shortName} ${st.away.runs} at ${game.home.shortName} ${st.home.runs} • $statusStr • ${game.date}${if (game.location.isNotBlank()) " • ${game.location}" else ""}$wxPart"
         canvas.drawText(metaLine, margin + 12f, 52f, whiteSub)
         canvas.drawText("R: ${side.runs}   H: ${side.hits}   E: ${side.errors}", PAGE_W - margin - 130f, 38f, whiteTitle)
 

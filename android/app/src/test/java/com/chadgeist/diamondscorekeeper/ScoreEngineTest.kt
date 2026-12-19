@@ -135,4 +135,51 @@ class ScoreEngineTest {
         assertEquals(1, spray.points.size)
         assertEquals(100, spray.pullLeftPct)
     }
+
+    @Test
+    fun v80_weatherDelay_moundDistance_postGameAwards_andOcrParser_workCleanly() {
+        assertEquals(46.0, ScoreEngine.moundDistanceFeet("baseball", "bb-ll-majors"), 0.01)
+        assertEquals(60.5, ScoreEngine.moundDistanceFeet("baseball", "mlb-regular"), 0.01)
+        assertEquals(43.0, ScoreEngine.moundDistanceFeet("softball", "sb-12u-hs"), 0.01)
+
+        val llRules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules
+        val g = GameModel(
+            id = "g_v8",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = llRules,
+            date = "2026-07-10",
+            away = sampleSide("Hawks", "HWK"),
+            home = sampleSide("Ridge", "RDG"),
+            events = listOf(
+                GameEvent(type = "WEATHER_DELAY", epochMs = 1_750_000_000_000L),
+                GameEvent(type = "PLAY", code = "HR", notation = "HR", batterTo = 4, pitchesAdded = 4, strikesAdded = 3),
+            ),
+        )
+        val stDelayed = ScoreEngine.deriveGameState(g)
+        assertEquals(1_750_000_000_000L, stDelayed.lightningDelayEpochMs)
+
+        val stResumed = ScoreEngine.deriveGameState(
+            g.copy(events = g.events + GameEvent(type = "WEATHER_DELAY", epochMs = 0L))
+        )
+        assertEquals(0L, stResumed.lightningDelayEpochMs)
+
+        val insights = ScoreEngine.buildPostGameInsights(g, stResumed)
+        assertTrue(insights.awards.isNotEmpty())
+        assertTrue(insights.practiceFocus.isNotEmpty())
+
+        val ocrPlayers = com.chadgeist.diamondscorekeeper.util.LineupCardOcrScanner.parseLineupLines(
+            listOf(
+                "1. #7 Chase Geist SS",
+                "2. #12 Bryce Harper 1B",
+                "3) 27 Aaron Nola P",
+            )
+        )
+        assertEquals(3, ocrPlayers.size)
+        assertEquals("7", ocrPlayers[0].number)
+        assertEquals("Chase Geist", ocrPlayers[0].name)
+        assertEquals("SS", ocrPlayers[0].primaryPos)
+        assertEquals("1B", ocrPlayers[1].primaryPos)
+        assertEquals("P", ocrPlayers[2].primaryPos)
+    }
 }

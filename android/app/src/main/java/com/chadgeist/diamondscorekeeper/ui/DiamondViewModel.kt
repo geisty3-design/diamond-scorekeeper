@@ -10,6 +10,8 @@ import com.chadgeist.diamondscorekeeper.data.PitchRulesJson
 import com.chadgeist.diamondscorekeeper.data.SeedData
 import com.chadgeist.diamondscorekeeper.data.SettingEntity
 import com.chadgeist.diamondscorekeeper.data.TeamEntity
+import com.chadgeist.diamondscorekeeper.domain.AgePitchMax
+import com.chadgeist.diamondscorekeeper.domain.BracketMatchupNode
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
 import com.chadgeist.diamondscorekeeper.domain.FairPlayStats
 import com.chadgeist.diamondscorekeeper.domain.GameEvent
@@ -19,10 +21,13 @@ import com.chadgeist.diamondscorekeeper.domain.GameSideSetup
 import com.chadgeist.diamondscorekeeper.domain.LineupSlot
 import com.chadgeist.diamondscorekeeper.domain.PitchRulesConfig
 import com.chadgeist.diamondscorekeeper.domain.PitcherRestRow
+import com.chadgeist.diamondscorekeeper.domain.PlayerModel
 import com.chadgeist.diamondscorekeeper.domain.Presets
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.domain.TeamModel
 import com.chadgeist.diamondscorekeeper.network.AppUpdater
+import com.chadgeist.diamondscorekeeper.network.BallparkWeatherClient
+import com.chadgeist.diamondscorekeeper.network.BallparkWeatherSnapshot
 import com.chadgeist.diamondscorekeeper.network.MlbDirectoryClub
 import com.chadgeist.diamondscorekeeper.network.MlbStatsClient
 import com.chadgeist.diamondscorekeeper.network.ReleaseUpdateInfo
@@ -811,6 +816,110 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         val ts = if (reset) 0L else System.currentTimeMillis()
         pushEvent(GameEvent(type = "FIRST_PITCH_STAMP", epochMs = ts))
         showToast(if (reset) "Official Game Clock cleared" else "Official First Pitch stamped!")
+    }
+
+    fun triggerLightningDelay(clear: Boolean = false) {
+        val ts = if (clear) 0L else System.currentTimeMillis()
+        pushEvent(GameEvent(type = "WEATHER_DELAY", epochMs = ts))
+        showToast(if (clear) "All-Clear — Play resumed" else "30:00 Lightning Delay Countdown started!")
+    }
+
+    fun fetchBallparkWeather(
+        locationQuery: String,
+        onResult: (BallparkWeatherSnapshot) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                BallparkWeatherClient.fetchCurrentBallparkWeather(locationQuery)
+            }
+            res.onSuccess { snap ->
+                onResult(snap)
+                showToast("${snap.summaryStamp} • Wind ${snap.windMph} mph ${snap.windDirLabel}")
+            }.onFailure {
+                showToast("Weather unavailable offline")
+            }
+        }
+    }
+
+    fun stampWeatherOnActiveGame() {
+        val g = _state.value.activeGame ?: return
+        fetchBallparkWeather(g.location) { snap ->
+            val updated = g.copy(
+                rules = g.rules.copy(
+                    weatherSummary = snap.summaryStamp,
+                    windMph = snap.windMph,
+                    windDirLabel = snap.windDirLabel,
+                    windAngleDeg = snap.windAngleDeg,
+                ),
+                updatedAt = System.currentTimeMillis(),
+            )
+            saveActiveGame(updated, ScoreEngine.deriveGameState(updated))
+        }
+    }
+
+    fun saveScannedOpposingTeam(
+        teamName: String,
+        sport: String,
+        colorHex: String,
+        players: List<PlayerModel>,
+        onCreated: (TeamModel) -> Unit,
+    ) {
+        val cleanName = teamName.trim().ifBlank { "Scanned Opponent" }
+        val short = cleanName.filter(Char::isLetterOrDigit).take(4).uppercase().ifBlank { "OPP" }
+        val newTeam = TeamModel(
+            id = "tm_ocr_${System.currentTimeMillis()}",
+            name = cleanName,
+            shortName = short,
+            sport = sport,
+            division = "Scanned Lineup",
+            colorHex = colorHex,
+            players = players,
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.upsertTeam(TeamEntity.fromModel(newTeam))
+        }
+        showToast("Imported ${players.size} players for $cleanName!")
+        onCreated(newTeam)
+    }
+
+    fun launchBracketMatchup(node: BracketMatchupNode, seasonTag: String) {
+        if (node.linkedGameId != null) {
+            selectGame(node.linkedGameId, DiamondTab.LIVE)
+            return
+        }
+        val top = node.topSeed
+        val bot = node.bottomSeed
+        if (top == null || bot == null) {
+            showToast("Waiting on prior bracket round winner")
+            return
+        }
+        // Higher seed (smaller seed number) gets Home last-ups!
+        val homeSeed = if (top.seed <= bot.seed) top else bot
+        val awaySeed = if (homeSeed === top) bot else top
+        val homeTm = _state.value.teams.find { it.id == homeSeed.teamId || it.name == homeSeed.name }
+        val awayTm = _state.value.teams.find { it.id == awaySeed.teamId || it.name == awaySeed.name }
+        if (homeTm == null || awayTm == null) {
+            showToast("Roster not found for bracket seed")
+            return
+        }
+        val sport = homeTm.sport
+        val presetId = if (sport == "softball") "sb-12u-plus" else "bb-ll-majors"
+        val baseRules = Presets.RULE_PRESETS.find { it.id == presetId }?.rules ?: Presets.RULE_PRESETS.first().rules
+        val rules = baseRules.copy(
+            seasonTag = seasonTag.ifBlank { "Championship Bracket" },
+            bracketRound = node.roundCode,
+        )
+        val awaySetup = buildSmartOptimizedSideSetup(awayTm, rules)
+        val homeSetup = buildSmartOptimizedSideSetup(homeTm, rules)
+        createAndStartGame(
+            sport = sport,
+            presetId = presetId,
+            rules = rules,
+            date = ScoreEngine.todayIso(),
+            location = node.roundTitle,
+            awaySetup = awaySetup,
+            homeSetup = homeSetup,
+        )
     }
 
     /**

@@ -155,6 +155,7 @@ object ScoreEngine {
         var paPitches = 0
         val currentPaPitchDots = mutableListOf<PaPitchDot>()
         var firstPitchEpochMs = 0L
+        var lightningDelayEpochMs = 0L
         val pitcherCallHistory = mutableMapOf<String, MutableList<Boolean>>()
         val pitcherFirstPitchTotals = mutableMapOf<String, Int>()
         val pitcherTwoStrikeZones = mutableMapOf<String, MutableMap<Int, Int>>()
@@ -476,6 +477,15 @@ object ScoreEngine {
                     firstPitchEpochMs = ev.epochMs
                     if (ev.epochMs > 0L) {
                         playLog.add(PlayLogEntry(evIndex, inning, half, "Official First Pitch clock stamped"))
+                    }
+                }
+
+                "WEATHER_DELAY" -> {
+                    lightningDelayEpochMs = ev.epochMs
+                    if (ev.epochMs > 0L) {
+                        playLog.add(PlayLogEntry(evIndex, inning, half, "⚡ 30:00 Lightning / Weather Delay started"))
+                    } else {
+                        playLog.add(PlayLogEntry(evIndex, inning, half, "All-Clear — Weather Delay resumed"))
                     }
                 }
 
@@ -1065,6 +1075,7 @@ object ScoreEngine {
             currentPitcherStats = curPitcherStats,
             currentPaPitches = currentPaPitchDots.toList(),
             firstPitchEpochMs = firstPitchEpochMs,
+            lightningDelayEpochMs = lightningDelayEpochMs,
             liveCastId = cleanCastCode,
             pitcherScouting = scoutingReport,
             playLog = playLog,
@@ -2120,6 +2131,216 @@ object ScoreEngine {
             streakBadge = streakBadge,
             milestones = milestones,
             spray = spray,
+            photoUri = player.photoUri,
+            bestHomeToFirstSec = player.bestHomeToFirstSec,
+            bestPopTimeSec = player.bestPopTimeSec,
+            bestSixtyYdSec = player.bestSixtyYdSec,
         )
+    }
+
+    // =========================================================================
+    // v8.0.0: MOUND DISTANCE, POST-GAME VISUAL INSIGHTS, GAME BALLS & BRACKETS
+    // =========================================================================
+
+    fun moundDistanceFeet(sport: String, presetId: String): Double = when {
+        sport == "softball" && presetId.contains("8u") -> 35.0
+        sport == "softball" -> 43.0
+        presetId in setOf("bb-ll-majors", "bb-8u-cp") -> 46.0
+        presetId.contains("50") -> 50.0
+        else -> 60.5
+    }
+
+    fun buildPostGameInsights(
+        game: GameModel,
+        st: DerivedGameState = deriveGameState(game),
+    ): PostGameInsights {
+        val allPitchers = st.away.pitcherStats.values + st.home.pitcherStats.values
+        val totBf = allPitchers.sumOf { it.bf }.coerceAtLeast(1)
+        val totFps = allPitchers.sumOf { it.firstPitchStrikes }
+        val fpsPct = ((totFps * 100.0) / totBf).roundToInt().coerceIn(0, 100)
+
+        val allBatters = st.away.batterStats.values + st.home.batterStats.values
+        val totPa = allBatters.sumOf { it.pa }.coerceAtLeast(1)
+        val totQab = allBatters.sumOf { it.qab }
+        val qabPct = ((totQab * 100.0) / totPa).roundToInt().coerceIn(0, 100)
+
+        val totalOuts = (allPitchers.sumOf { it.outsRecorded }).coerceAtLeast(1)
+        val totalErrors = st.away.errors + st.home.errors
+        val cleanDefPct = (((totalOuts).toDouble() / (totalOuts + totalErrors)) * 100.0).roundToInt().coerceIn(0, 100)
+
+        val drills = buildList {
+            if (fpsPct < 56) {
+                add(PracticeDrillFocus("BULLPEN", "$fpsPct% FPS", "0-0 Strike Competitive Bullpens (Goal 60%+)"))
+            } else {
+                add(PracticeDrillFocus("BULLPEN", "$fpsPct% FPS", "2-Strike Put-Away Chase Sequencing"))
+            }
+            if (qabPct < 50) {
+                add(PracticeDrillFocus("APPROACH", "$qabPct% QAB", "2-Strike Choke-Up & Opposite-Field Rounds"))
+            } else {
+                add(PracticeDrillFocus("OFFENSE", "$qabPct% QAB", "Situational 1-Out Runner-on-3B Execution"))
+            }
+            if (totalErrors >= 2) {
+                add(PracticeDrillFocus("DEFENSE", "$totalErrors ERR", "21-Out Rapid Infield Footwork & First-Step Transfers"))
+            } else {
+                add(PracticeDrillFocus("DEFENSE", "$cleanDefPct% CLEAN", "Cutoffs, Double-Cuts & 1st-and-3rd Situational Defense"))
+            }
+        }
+
+        val awards = mutableListOf<GameBallAward>()
+        val winningSide = if (st.away.runs >= st.home.runs) st.away else st.home
+        val otherSide = if (winningSide === st.away) st.home else st.away
+
+        // 1. Game Ball MVP
+        val mvpBatter = (winningSide.batterStats.values + otherSide.batterStats.values)
+            .filter { it.pa > 0 }
+            .maxByOrNull { it.h * 4 + it.hr * 5 + it.rbi * 3 + it.r * 2 + it.bb + it.sb * 2 }
+        if (mvpBatter != null) {
+            val side = if (winningSide.batterStats.containsKey(mvpBatter.playerId)) winningSide else otherSide
+            val slot = side.findPlayer(mvpBatter.playerId)
+            val line = buildString {
+                append("${mvpBatter.h}-${mvpBatter.ab}")
+                if (mvpBatter.hr > 0) append(" • ${mvpBatter.hr} HR")
+                if (mvpBatter.rbi > 0) append(" • ${mvpBatter.rbi} RBI")
+                if (mvpBatter.r > 0) append(" • ${mvpBatter.r} R")
+                if (mvpBatter.sb > 0) append(" • ${mvpBatter.sb} SB")
+            }
+            awards.add(
+                GameBallAward(
+                    awardTitle = "GAME BALL MVP",
+                    playerId = mvpBatter.playerId,
+                    number = mvpBatter.number,
+                    name = mvpBatter.name,
+                    teamName = side.name,
+                    teamShort = side.shortName,
+                    colorHex = side.colorHex,
+                    photoUri = slot?.photoUri ?: "",
+                    statLine = line,
+                )
+            )
+        }
+
+        // 2. Mound Ace
+        val topArm = (winningSide.pitcherStats.values + otherSide.pitcherStats.values)
+            .filter { it.outsRecorded > 0 || it.pitches >= 10 }
+            .maxByOrNull { it.outsRecorded * 3 + it.k * 4 - it.er * 4 - it.bb * 2 }
+        if (topArm != null) {
+            val side = if (winningSide.pitcherStats.containsKey(topArm.playerId)) winningSide else otherSide
+            val slot = side.findPlayer(topArm.playerId)
+            awards.add(
+                GameBallAward(
+                    awardTitle = "MOUND ACE",
+                    playerId = topArm.playerId,
+                    number = topArm.number,
+                    name = topArm.name,
+                    teamName = side.name,
+                    teamShort = side.shortName,
+                    colorHex = side.colorHex,
+                    photoUri = slot?.photoUri ?: "",
+                    statLine = "${formatIp(topArm.outsRecorded)} IP • ${topArm.k} K • ${topArm.er} ER",
+                )
+            )
+        }
+
+        // 3. QAB Sparkplug
+        val qabLeader = (winningSide.batterStats.values + otherSide.batterStats.values)
+            .filter { it.qab > 0 && it.playerId != mvpBatter?.playerId }
+            .maxByOrNull { it.qab * 3 + it.bb * 2 + it.pitchesSeen }
+        if (qabLeader != null) {
+            val side = if (winningSide.batterStats.containsKey(qabLeader.playerId)) winningSide else otherSide
+            val slot = side.findPlayer(qabLeader.playerId)
+            awards.add(
+                GameBallAward(
+                    awardTitle = "QAB SPARKPLUG",
+                    playerId = qabLeader.playerId,
+                    number = qabLeader.number,
+                    name = qabLeader.name,
+                    teamName = side.name,
+                    teamShort = side.shortName,
+                    colorHex = side.colorHex,
+                    photoUri = slot?.photoUri ?: "",
+                    statLine = "${qabLeader.qab} QAB • ${qabLeader.h + qabLeader.bb} On-Base",
+                )
+            )
+        }
+
+        return PostGameInsights(
+            firstPitchStrikePct = fpsPct,
+            qualityAtBatPct = qabPct,
+            cleanDefensePct = cleanDefPct,
+            drills = drills,
+            awards = awards,
+        )
+    }
+
+    /**
+     * Auto-seeds a 4-Team Championship Bracket (#1 vs #4, #2 vs #3 -> Championship)
+     * from Pool-Play Standings and links live/completed bracket games automatically!
+     */
+    fun buildChampionshipBracket(
+        games: List<GameModel>,
+        teams: List<TeamModel>,
+        seasonFilter: String = "",
+    ): List<BracketMatchupNode> {
+        val standings = buildTournamentStandings(games, seasonFilter)
+        val seeds: List<BracketSeedClub> = if (standings.size >= 4) {
+            standings.take(4).mapIndexed { idx, row ->
+                val matchedTm = teams.find { it.id == row.clubKey || it.name == row.teamName }
+                BracketSeedClub(idx + 1, matchedTm?.id, row.teamName, row.shortName, row.colorHex)
+            }
+        } else {
+            val merged = mutableListOf<BracketSeedClub>()
+            standings.forEachIndexed { idx, row ->
+                val matchedTm = teams.find { it.id == row.clubKey || it.name == row.teamName }
+                merged.add(BracketSeedClub(idx + 1, matchedTm?.id, row.teamName, row.shortName, row.colorHex))
+            }
+            teams.filter { tm -> merged.none { it.teamId == tm.id || it.name == tm.name } }
+                .take(4 - merged.size)
+                .forEach { tm ->
+                    merged.add(BracketSeedClub(merged.size + 1, tm.id, tm.name, tm.shortName, tm.colorHex))
+                }
+            merged
+        }
+        if (seeds.size < 2) return emptyList()
+
+        val scopedGames = if (seasonFilter.isBlank()) games else games.filter {
+            it.rules.seasonTag.equals(seasonFilter, ignoreCase = true)
+        }
+
+        fun resolveNode(code: String, title: String, sTop: BracketSeedClub?, sBot: BracketSeedClub?): BracketMatchupNode {
+            val g = scopedGames.firstOrNull { it.rules.bracketRound == code }
+            if (g == null) {
+                return BracketMatchupNode(code, title, sTop, sBot)
+            }
+            val st = deriveGameState(g)
+            val topIsAway = sTop == null || g.away.teamId == sTop.teamId || g.away.shortName == sTop.shortName
+            val topRuns = if (topIsAway) st.away.runs else st.home.runs
+            val botRuns = if (topIsAway) st.home.runs else st.away.runs
+            val over = st.isOver || g.status == "final"
+            val winClub = if (over && topRuns != botRuns) {
+                if (topRuns > botRuns) sTop else sBot
+            } else null
+            return BracketMatchupNode(
+                roundCode = code,
+                roundTitle = title,
+                topSeed = sTop,
+                bottomSeed = sBot,
+                linkedGameId = g.id,
+                topScore = topRuns,
+                bottomScore = botRuns,
+                isFinal = over,
+                isLive = !over,
+                winner = winClub,
+            )
+        }
+
+        val sf1 = resolveNode("SF1", "SEMIFINAL 1", seeds.getOrNull(0), seeds.getOrNull(3) ?: seeds.getOrNull(1))
+        val sf2 = if (seeds.size >= 4) {
+            resolveNode("SF2", "SEMIFINAL 2", seeds.getOrNull(1), seeds.getOrNull(2))
+        } else null
+        val champTop = sf1.winner
+        val champBot = if (sf2 != null) sf2.winner else seeds.getOrNull(1)
+        val champ = resolveNode("CHAMP", "CHAMPIONSHIP", champTop, champBot)
+
+        return listOfNotNull(sf1, sf2, champ)
     }
 }

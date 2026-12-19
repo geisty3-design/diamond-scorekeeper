@@ -10,6 +10,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -61,23 +64,34 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.chadgeist.diamondscorekeeper.R
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold500
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf700
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf800
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
 import com.chadgeist.diamondscorekeeper.ui.theme.parseHexColor
+import com.chadgeist.diamondscorekeeper.util.PlayerPhotoManager
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -117,30 +131,187 @@ fun ExpressiveHeroCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 28.dp,
     contentPadding: PaddingValues = PaddingValues(18.dp),
+    useMacroBaseballPhoto: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val heroBrush = Brush.linearGradient(
-        colors = listOf(Turf950, Turf800, Turf700),
-        start = Offset(0f, 0f),
-        end = Offset(900f, 700f),
+    val scrimBrush = Brush.verticalGradient(
+        colors = listOf(
+            Turf950.copy(alpha = 0.48f),
+            Turf950.copy(alpha = 0.80f),
+            Turf950.copy(alpha = 0.94f),
+        ),
     )
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(cornerRadius),
-        color = Color.Transparent,
-        shadowElevation = 6.dp,
+        color = Turf950,
+        shadowElevation = 8.dp,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(heroBrush),
-        ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Image(
+                painter = painterResource(
+                    id = if (useMacroBaseballPhoto) R.drawable.bg_baseball_turf else R.drawable.bg_stadium_hero
+                ),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(scrimBrush),
+            )
             Column(
                 modifier = Modifier.padding(contentPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 content = content,
             )
         }
+    }
+}
+
+/**
+ * Photographic Player Headshot Portrait (MLB/MiLB official CDN headshot or custom Pixel photo)
+ * over a studio team-colored rim-lit backdrop with an ESPN/EA-style athlete silhouette fallback.
+ */
+@Composable
+fun PlayerPortraitAvatar(
+    playerId: String,
+    number: String,
+    teamColorHex: String = "#183829",
+    photoUri: String = "",
+    modifier: Modifier = Modifier,
+    size: Dp = 54.dp,
+    cornerRadius: Dp = 16.dp,
+    showNumberPill: Boolean = true,
+) {
+    val context = LocalContext.current
+    val base = parseHexColor(teamColorHex, Turf800)
+    val lighter = lerp(base, Color.White, 0.22f)
+    val darker = lerp(base, Color.Black, 0.48f)
+    val model = remember(playerId, photoUri) {
+        PlayerPhotoManager.resolveHeadshotModel(playerId, photoUri)
+    }
+    val shape = RoundedCornerShape(cornerRadius)
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(Brush.radialGradient(listOf(lighter, base, darker)))
+            .border(1.2.dp, Color.White.copy(alpha = 0.24f), shape),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        // Studio Athlete Cap & Shoulders Vector Silhouette Backdrop
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = this.size.width
+            val h = this.size.height
+            val silCol = Color.White.copy(alpha = 0.20f)
+            // Shoulders arc
+            val shoulders = Path().apply {
+                moveTo(w * 0.10f, h)
+                quadraticTo(w * 0.16f, h * 0.66f, w * 0.50f, h * 0.66f)
+                quadraticTo(w * 0.84f, h * 0.66f, w * 0.90f, h)
+                close()
+            }
+            drawPath(shoulders, color = silCol)
+            // Head + Ballcap visor
+            drawCircle(color = silCol, radius = w * 0.19f, center = Offset(w * 0.50f, h * 0.41f))
+            val visor = Path().apply {
+                moveTo(w * 0.31f, h * 0.35f)
+                quadraticTo(w * 0.55f, h * 0.25f, w * 0.76f, h * 0.36f)
+                lineTo(w * 0.66f, h * 0.40f)
+                close()
+            }
+            drawPath(visor, color = Color.White.copy(alpha = 0.28f))
+        }
+
+        if (model != null) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(model)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        if (showNumberPill && number.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(2.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Turf950.copy(alpha = 0.86f))
+                    .border(0.8.dp, Gold400.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 4.5.dp, vertical = 1.dp),
+            ) {
+                Text(
+                    text = "#${number.trim()}",
+                    color = Gold400,
+                    fontSize = (size.value * 0.18f).coerceIn(8.5f, 12f).sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Apple Sports / Statcast-style Radial Telemetry Ring Gauge replacing text-heavy stat paragraphs.
+ */
+@Composable
+fun RadialStatGauge(
+    valuePct: Int,
+    label: String,
+    centerText: String = "$valuePct%",
+    accentColor: Color = Gold400,
+    size: Dp = 74.dp,
+) {
+    val clamped = valuePct.coerceIn(0, 100)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(size),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize().padding(5.dp)) {
+                val stroke = 6.5.dp.toPx()
+                drawArc(
+                    color = accentColor.copy(alpha = 0.18f),
+                    startAngle = -90f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                    size = Size(this.size.width, this.size.height),
+                )
+                drawArc(
+                    color = accentColor,
+                    startAngle = -90f,
+                    sweepAngle = 360f * (clamped / 100f),
+                    useCenter = false,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                    size = Size(this.size.width, this.size.height),
+                )
+            }
+            Text(
+                text = centerText,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold,
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
     }
 }
 

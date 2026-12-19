@@ -92,8 +92,8 @@ import com.chadgeist.diamondscorekeeper.BuildConfig
 import com.chadgeist.diamondscorekeeper.domain.PitcherRestRow
 import com.chadgeist.diamondscorekeeper.network.AppUpdater
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
-import com.chadgeist.diamondscorekeeper.ui.components.JerseyAvatarBadge
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
+import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
 import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
 import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
@@ -521,37 +521,37 @@ fun DiamondApp(
 
             AutopilotSwitchTile(
                 title = "1-Tap Unambiguous Plays",
-                desc = "Records routine bases-empty hits/outs, HRs, walks, Ks, and 2-out grounders/flyouts in 1 tap—only asks about runners on real judgment calls.",
+                desc = "Instant 1-tap routine hits & outs; prompts only on runner judgment plays.",
                 checked = ap.oneTapRoutinePlays,
                 onToggle = { vm.updateAutopilotToggle("oneTap", it) },
             )
             AutopilotSwitchTile(
                 title = "Auto-Start 15s / 18s Pitch Clock",
-                desc = "Automatically resets and starts ticking the MLB/MiLB pitch clock after every pitch and plate appearance.",
+                desc = "Resets and starts the MLB/MiLB pitch clock after each pitch.",
                 checked = ap.autoStartPitchClock,
                 onToggle = { vm.updateAutopilotToggle("pitchClock", it) },
             )
             AutopilotSwitchTile(
                 title = "Auto Pitch-Smart Threshold Lock",
-                desc = "Automatically locks a youth pitcher's rest-day tier when they cross a threshold while finishing the current batter (Reg VI(c)).",
+                desc = "Locks rest-day tier automatically under Little League Reg VI(c).",
                 checked = ap.autoLockPitchThresholds,
                 onToggle = { vm.updateAutopilotToggle("pitchLock", it) },
             )
             AutopilotSwitchTile(
-                title = "Auto Youth Fair-Play Lineup & Rotation",
-                desc = "Balances starting lineups from season Fair-Play stats and rotates continuous-order defense between innings so nobody sits twice.",
+                title = "Auto Fair-Play Lineup & Rotation",
+                desc = "Balances continuous batting order and defensive innings.",
                 checked = ap.autoFairPlayDefense,
                 onToggle = { vm.updateAutopilotToggle("fairPlay", it) },
             )
             AutopilotSwitchTile(
-                title = "Background Wi-Fi Starred Club Sync",
-                desc = "Silently keeps your ${state.favoriteMlbIds.size} starred MLB/MiLB rosters fresh in local SQLite over Wi-Fi.${if (state.lastAutopilotSyncNote.isNotBlank()) " (${state.lastAutopilotSyncNote})" else ""}",
+                title = "Background Wi-Fi Club Sync",
+                desc = "Keeps ${state.favoriteMlbIds.size} starred MLB/MiLB rosters fresh offline.${if (state.lastAutopilotSyncNote.isNotBlank()) " (${state.lastAutopilotSyncNote})" else ""}",
                 checked = ap.backgroundWifiSync,
                 onToggle = { vm.updateAutopilotToggle("bgSync", it) },
             )
             AutopilotSwitchTile(
-                title = "End-of-Game Autopilot Package",
-                desc = "On Final, automatically saves the PDF Paper Scorebook, writes a rolling Season JSON backup, and opens your BAND Recap & Pitcher Rest alerts.",
+                title = "End-of-Game Package",
+                desc = "Auto-saves PDF scorebook, JSON backup, BAND recap & rest alerts.",
                 checked = ap.postGamePackage,
                 onToggle = { vm.updateAutopilotToggle("postGame", it) },
             )
@@ -672,7 +672,12 @@ fun DiamondApp(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                JerseyAvatarBadge(number = row.number, size = 36.dp)
+                                PlayerPortraitAvatar(
+                                    playerId = row.pitcherId,
+                                    playerName = row.name,
+                                    number = row.number,
+                                    size = 40.dp,
+                                )
                                 Column {
                                     Text(
                                         text = "${row.name} (${row.actualPitches} P • ${row.restDays}d rest)",
@@ -732,12 +737,6 @@ fun DiamondApp(
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
             }
-
-            Text(
-                text = "Checks GitHub Releases automatically on launch & resume and installs signed Pixel updates while preserving all Room SQLite rosters & scored games.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

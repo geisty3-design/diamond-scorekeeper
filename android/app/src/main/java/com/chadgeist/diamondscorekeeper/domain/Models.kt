@@ -15,6 +15,11 @@ data class PlayerModel(
     val isTwoWay: Boolean = false,
     val walkupTheme: String = "", // "", "charge", "organ_rally", "hype_beat", "walkup_brass", "power_chime", "custom"
     val walkupUri: String = "",
+    // v8.0.0: Photographic Portrait & Combine / Showcase Split Personal Bests
+    val photoUri: String = "",
+    val bestHomeToFirstSec: Double = 0.0,
+    val bestPopTimeSec: Double = 0.0,
+    val bestSixtyYdSec: Double = 0.0,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -28,6 +33,10 @@ data class PlayerModel(
         put("isTwoWay", isTwoWay)
         if (walkupTheme.isNotEmpty()) put("walkupTheme", walkupTheme)
         if (walkupUri.isNotEmpty()) put("walkupUri", walkupUri)
+        if (photoUri.isNotEmpty()) put("photoUri", photoUri)
+        if (bestHomeToFirstSec > 0.0) put("bestHomeToFirstSec", bestHomeToFirstSec)
+        if (bestPopTimeSec > 0.0) put("bestPopTimeSec", bestPopTimeSec)
+        if (bestSixtyYdSec > 0.0) put("bestSixtyYdSec", bestSixtyYdSec)
     }
 
     companion object {
@@ -43,6 +52,10 @@ data class PlayerModel(
             isTwoWay = o.optBoolean("isTwoWay", false),
             walkupTheme = o.optString("walkupTheme", ""),
             walkupUri = o.optString("walkupUri", ""),
+            photoUri = o.optString("photoUri", ""),
+            bestHomeToFirstSec = o.optDouble("bestHomeToFirstSec", 0.0),
+            bestPopTimeSec = o.optDouble("bestPopTimeSec", 0.0),
+            bestSixtyYdSec = o.optDouble("bestSixtyYdSec", 0.0),
         )
     }
 }
@@ -109,6 +122,12 @@ data class GameRules(
     val seasonTag: String = "",
     val noNewInningMin: Int = 0, // e.g., 105 = No new inning after 1h 45m
     val dropDeadMin: Int = 0,    // e.g., 120 = Drop-dead at 2h 00m
+    // v8.0.0: Ballpark Weather Stamp, Outfield Wind Vector & Championship Bracket Round
+    val weatherSummary: String = "",
+    val windMph: Int = 0,
+    val windDirLabel: String = "",
+    val windAngleDeg: Float = 0f,
+    val bracketRound: String = "", // "", "SF1", "SF2", "CHAMP"
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("innings", innings)
@@ -140,6 +159,11 @@ data class GameRules(
         if (seasonTag.isNotEmpty()) put("seasonTag", seasonTag)
         if (noNewInningMin > 0) put("noNewInningMin", noNewInningMin)
         if (dropDeadMin > 0) put("dropDeadMin", dropDeadMin)
+        if (weatherSummary.isNotEmpty()) put("weatherSummary", weatherSummary)
+        if (windMph > 0) put("windMph", windMph)
+        if (windDirLabel.isNotEmpty()) put("windDirLabel", windDirLabel)
+        if (windAngleDeg != 0f) put("windAngleDeg", windAngleDeg.toDouble())
+        if (bracketRound.isNotEmpty()) put("bracketRound", bracketRound)
     }
 
     companion object {
@@ -179,6 +203,11 @@ data class GameRules(
                 seasonTag = o.optString("seasonTag", ""),
                 noNewInningMin = o.optInt("noNewInningMin", 0),
                 dropDeadMin = o.optInt("dropDeadMin", 0),
+                weatherSummary = o.optString("weatherSummary", ""),
+                windMph = o.optInt("windMph", 0),
+                windDirLabel = o.optString("windDirLabel", ""),
+                windAngleDeg = o.optDouble("windAngleDeg", 0.0).toFloat(),
+                bracketRound = o.optString("bracketRound", ""),
             )
         }
     }
@@ -197,6 +226,7 @@ data class LineupSlot(
     val isTwoWay: Boolean = false,
     val walkupTheme: String = "",
     val walkupUri: String = "",
+    val photoUri: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("playerId", playerId)
@@ -211,6 +241,7 @@ data class LineupSlot(
         put("isTwoWay", isTwoWay)
         if (walkupTheme.isNotEmpty()) put("walkupTheme", walkupTheme)
         if (walkupUri.isNotEmpty()) put("walkupUri", walkupUri)
+        if (photoUri.isNotEmpty()) put("photoUri", photoUri)
     }
 
     companion object {
@@ -227,6 +258,7 @@ data class LineupSlot(
             isTwoWay = o.optBoolean("isTwoWay", false),
             walkupTheme = o.optString("walkupTheme", ""),
             walkupUri = o.optString("walkupUri", ""),
+            photoUri = o.optString("photoUri", ""),
         )
 
         fun fromPlayer(p: PlayerModel, startPos: String = p.primaryPos, isFlexOnly: Boolean = false) = LineupSlot(
@@ -242,6 +274,7 @@ data class LineupSlot(
             isTwoWay = p.isTwoWay,
             walkupTheme = p.walkupTheme,
             walkupUri = p.walkupUri,
+            photoUri = p.photoUri,
         )
     }
 }
@@ -653,6 +686,7 @@ data class DerivedGameState(
     val currentPitcherStats: PitcherStats?,
     val currentPaPitches: List<PaPitchDot> = emptyList(),
     val firstPitchEpochMs: Long = 0L,
+    val lightningDelayEpochMs: Long = 0L,
     val liveCastId: String = "",
     val pitcherScouting: PitcherScoutingReport? = null,
     val playLog: List<PlayLogEntry>,
@@ -850,4 +884,55 @@ data class PlayerCareerCard(
     val streakBadge: String,
     val milestones: List<String>,
     val spray: SprayTendencySummary,
+    val photoUri: String = "",
+    val bestHomeToFirstSec: Double = 0.0,
+    val bestPopTimeSec: Double = 0.0,
+    val bestSixtyYdSec: Double = 0.0,
+)
+
+data class GameBallAward(
+    val awardTitle: String, // "GAME BALL MVP", "QAB SPARKPLUG", "MOUND ACE"
+    val playerId: String,
+    val number: String,
+    val name: String,
+    val teamName: String,
+    val teamShort: String,
+    val colorHex: String,
+    val photoUri: String,
+    val statLine: String,
+)
+
+data class PracticeDrillFocus(
+    val category: String,
+    val metricBadge: String,
+    val drillTitle: String,
+)
+
+data class PostGameInsights(
+    val firstPitchStrikePct: Int,
+    val qualityAtBatPct: Int,
+    val cleanDefensePct: Int,
+    val drills: List<PracticeDrillFocus>,
+    val awards: List<GameBallAward>,
+)
+
+data class BracketSeedClub(
+    val seed: Int,
+    val teamId: String?,
+    val name: String,
+    val shortName: String,
+    val colorHex: String,
+)
+
+data class BracketMatchupNode(
+    val roundCode: String, // "SF1", "SF2", "CHAMP"
+    val roundTitle: String,
+    val topSeed: BracketSeedClub?,
+    val bottomSeed: BracketSeedClub?,
+    val linkedGameId: String? = null,
+    val topScore: Int? = null,
+    val bottomScore: Int? = null,
+    val isFinal: Boolean = false,
+    val isLive: Boolean = false,
+    val winner: BracketSeedClub? = null,
 )

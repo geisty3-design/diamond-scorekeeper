@@ -62,16 +62,24 @@ import com.chadgeist.diamondscorekeeper.domain.SideDerivedState
 import com.chadgeist.diamondscorekeeper.ui.DiamondTab
 import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
 import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
+import com.chadgeist.diamondscorekeeper.ui.components.AnimatedScoreNumber
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
+import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
-import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveScreenHeader
+import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
+import com.chadgeist.diamondscorekeeper.ui.components.RadialStatGauge
 import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
 import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
+import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
 import com.chadgeist.diamondscorekeeper.ui.components.TeamCrestBadge
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
+import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
 import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
+import com.chadgeist.diamondscorekeeper.ui.theme.StrikeAmber
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
 import com.chadgeist.diamondscorekeeper.util.CsvStatsExporter
 import com.chadgeist.diamondscorekeeper.util.HighlightCardExporter
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
@@ -111,8 +119,9 @@ fun ScorebookScreen(
         return
     }
 
-    var subTab by remember { mutableStateOf("paper") } // "paper" | "box" | "recap"
+    var subTab by remember { mutableStateOf("paper") } // "paper" | "box" | "awards" | "recap"
     var sideTab by remember { mutableStateOf("away") }
+    val insights = remember(game, st) { ScoreEngine.buildPostGameInsights(game, st) }
 
     Column(
         modifier = Modifier
@@ -121,13 +130,61 @@ fun ScorebookScreen(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        ExpressiveScreenHeader(
-            eyebrow = "${game.date} • ${if (st.isOver) "FINAL" else "LIVE"}",
-            title = "${st.away.shortName} ${st.away.runs} — ${st.home.shortName} ${st.home.runs}",
-            subtitle = "${st.away.name} at ${st.home.name}${if (game.location.isNotBlank()) " • ${game.location}" else ""}",
-        )
+        // Photographic Broadcast Scoreboard Hero Banner
+        ExpressiveHeroCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusCapsule(
+                    text = if (st.isOver) st.endReason.ifBlank { "FINAL" }.uppercase() else "LIVE • ${if (st.half == "top") "▲" else "▼"}${st.inning}",
+                    containerColor = Gold400,
+                    contentColor = Turf950,
+                )
+                val metaParts = buildList {
+                    add(game.date)
+                    if (game.location.isNotBlank()) add(game.location)
+                    if (game.rules.weatherSummary.isNotBlank()) {
+                        val wWind = if (game.rules.windMph > 0) " (${game.rules.windMph}mph ${game.rules.windDirLabel})" else ""
+                        add("${game.rules.weatherSummary}$wWind")
+                    }
+                }
+                Text(
+                    text = metaParts.joinToString(" • "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Turf100,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
 
-        // Clean 3-Control Action Row (No 5-Button Wrap Soup!)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TeamCrestBadge(st.away.shortName, st.away.colorHex, size = 42.dp)
+                    Column {
+                        Text(st.away.shortName, style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.ExtraBold)
+                        Text("${st.away.hits}H • ${st.away.errors}E", style = MaterialTheme.typography.labelSmall, color = Turf100)
+                    }
+                }
+                AnimatedScoreNumber(score = st.away.runs, style = MaterialTheme.typography.headlineLarge, color = Gold400)
+                Text("—", style = MaterialTheme.typography.titleLarge, color = Turf100)
+                AnimatedScoreNumber(score = st.home.runs, style = MaterialTheme.typography.headlineLarge, color = Gold400)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(st.home.shortName, style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.ExtraBold)
+                        Text("${st.home.hits}H • ${st.home.errors}E", style = MaterialTheme.typography.labelSmall, color = Turf100)
+                    }
+                    TeamCrestBadge(st.home.shortName, st.home.colorHex, size = 42.dp)
+                }
+            }
+        }
+
+        // Clean 3-Control Action Row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -143,7 +200,7 @@ fun ScorebookScreen(
                 },
             )
             SmallActionPill(
-                text = "Share & Exports",
+                text = "Exports",
                 icon = Icons.Rounded.IosShare,
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -158,9 +215,10 @@ fun ScorebookScreen(
 
         SegmentedPillRow(
             options = listOf(
-                "paper" to "Paper Scorebook",
-                "box" to "Box Score",
-                "recap" to "BAND Recap",
+                "paper" to "Book",
+                "box" to "Box",
+                "awards" to "Awards",
+                "recap" to "Recap",
             ),
             selected = subTab,
             onSelect = { subTab = it },
@@ -170,8 +228,8 @@ fun ScorebookScreen(
             "paper" -> {
                 SegmentedPillRow(
                     options = listOf(
-                        "away" to "Visitor (${st.away.shortName} • ${st.away.runs}R)",
-                        "home" to "Home (${st.home.shortName} • ${st.home.runs}R)",
+                        "away" to "${st.away.shortName} (${st.away.runs}R)",
+                        "home" to "${st.home.shortName} (${st.home.runs}R)",
                     ),
                     selected = sideTab,
                     onSelect = { sideTab = it },
@@ -183,6 +241,113 @@ fun ScorebookScreen(
             "box" -> {
                 SideBoxScoreCard(side = st.away, role = "VISITOR")
                 SideBoxScoreCard(side = st.home, role = "HOME")
+            }
+
+            "awards" -> {
+                // Visual Telemetry Ring Gauges (Zero Wall-of-Text!)
+                BentoCard {
+                    Text("Game Execution Telemetry", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        RadialStatGauge(
+                            valuePct = insights.firstPitchStrikePct,
+                            label = "0-0 Strike %",
+                            accentColor = if (insights.firstPitchStrikePct >= 56) BallEmerald else StrikeAmber,
+                        )
+                        RadialStatGauge(
+                            valuePct = insights.qualityAtBatPct,
+                            label = "Quality AB %",
+                            accentColor = Gold400,
+                        )
+                        RadialStatGauge(
+                            valuePct = insights.cleanDefensePct,
+                            label = "Clean Defense",
+                            accentColor = BallEmerald,
+                        )
+                    }
+                }
+
+                // Photographic Game-Ball Trading Cards
+                insights.awards.forEach { award ->
+                    ExpressiveHeroCard(useMacroBaseballPhoto = true, contentPadding = PaddingValues(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                PlayerPortraitAvatar(
+                                    playerId = award.playerId,
+                                    number = award.number,
+                                    teamColorHex = award.colorHex,
+                                    photoUri = award.photoUri,
+                                    size = 64.dp,
+                                    cornerRadius = 18.dp,
+                                )
+                                Column {
+                                    StatusCapsule(text = award.awardTitle, containerColor = Gold400, contentColor = Turf950)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = award.name,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold,
+                                    )
+                                    Text(
+                                        text = "${award.teamShort} • ${award.statLine}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Gold400,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                            SmallActionPill(
+                                text = "Share",
+                                icon = Icons.Rounded.Share,
+                                containerColor = Gold400,
+                                contentColor = Turf950,
+                                onClick = {
+                                    HighlightCardExporter.shareGameBallAwardPng(
+                                        context = context,
+                                        award = award,
+                                        gameDate = game.date,
+                                        matchupLabel = "${st.away.shortName} @ ${st.home.shortName}",
+                                    ).onFailure { vm.showToast("Export error: ${it.message}") }
+                                },
+                            )
+                        }
+                    }
+                }
+
+                // 3 Crisp Practice Prescription Cards
+                BentoCard {
+                    Text("Next Practice Focus", style = MaterialTheme.typography.titleMedium)
+                    insights.drills.forEach { d ->
+                        TonalListTile {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(d.category, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.ExtraBold)
+                                    Text(d.drillTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                }
+                                StatusCapsule(
+                                    text = d.metricBadge,
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             "recap" -> {

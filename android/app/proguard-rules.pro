@@ -1,3 +1,5 @@
 -keep class com.chadgeist.diamondscorekeeper.data.** { *; }
 -keep class com.chadgeist.diamondscorekeeper.domain.** { *; }
 -dontwarn com.google.zxing.**
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.odml.**
