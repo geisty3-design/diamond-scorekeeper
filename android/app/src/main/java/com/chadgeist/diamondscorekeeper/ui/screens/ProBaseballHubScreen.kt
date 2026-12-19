@@ -165,7 +165,7 @@ fun ProBaseballHubScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         // 1. Photographic Night-Stadium Broadcast Hero
-        ExpressiveHeroCard(photoRes = R.drawable.bg_stadium_hero) {
+        ExpressiveHeroCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -888,7 +888,7 @@ private fun ProLeadersTabBody(
     // #1 Leader Photographic Stadium Spotlight Poster
     if (topLeader != null) {
         ExpressiveHeroCard(
-            photoRes = R.drawable.bg_baseball_turf,
+            useMacroBaseballPhoto = true,
             modifier = Modifier.clickable { onTapPlayer(topLeader.mlbPersonId) },
         ) {
             Row(
@@ -1085,7 +1085,7 @@ private fun ProGameCenterSheet(
         },
     ) {
         // 1. Photographic Stadium Inning-by-Inning Line Score
-        ExpressiveHeroCard(photoRes = R.drawable.bg_stadium_hero, contentPadding = PaddingValues(14.dp)) {
+        ExpressiveHeroCard(contentPadding = PaddingValues(14.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1422,7 +1422,7 @@ private fun ProPlayerProfileSheet(
         subtitle = "${profile.teamName} • ${profile.pos} • ${profile.batsThrows}",
         onDismiss = onDismiss,
     ) {
-        ExpressiveHeroCard(photoRes = R.drawable.bg_stadium_hero, contentPadding = PaddingValues(16.dp)) {
+        ExpressiveHeroCard(contentPadding = PaddingValues(16.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
