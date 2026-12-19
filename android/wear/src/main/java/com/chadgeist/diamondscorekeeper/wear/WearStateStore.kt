@@ -1,11 +1,13 @@
 package com.chadgeist.diamondscorekeeper.wear
 
+import android.content.ComponentName
 import android.content.Context
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.wear.tiles.TileService
+import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
 import kotlinx.coroutines.CoroutineScope
@@ -47,6 +49,9 @@ data class WearLiveState(
     val pitchLevel: String = "ok", // "ok" | "warn" | "danger"
     val pitchAlert: String = "0d rest",
     val pitchClockSec: Int = 15,
+    val firstPitchEpochMs: Long = 0L,
+    val noNewInningMin: Int = 0,
+    val dropDeadMin: Int = 0,
     val isClutch: Boolean = false,
     val lastPlay: String = "Tap Sync or use Standalone Mode",
 )
@@ -98,6 +103,7 @@ object WearStateStore {
         runCatching {
             TileService.getUpdater(appCtx).requestUpdate(DiamondWearTileService::class.java)
         }
+        requestComplicationRefresh(appCtx)
     }
 
     private fun applyParsedJson(rawJson: String, standaloneOverride: Boolean) {
@@ -143,6 +149,9 @@ object WearStateStore {
                 pitchLevel = o.optString("pitchLevel", "ok"),
                 pitchAlert = o.optString("pitchAlert", ""),
                 pitchClockSec = o.optInt("pitchClockSec", 15),
+                firstPitchEpochMs = o.optLong("firstPitchEpochMs", 0L),
+                noNewInningMin = o.optInt("noNewInningMin", 0),
+                dropDeadMin = o.optInt("dropDeadMin", 0),
                 isClutch = o.optBoolean("isClutch", false),
                 lastPlay = o.optString("lastPlay", ""),
             )
@@ -181,7 +190,7 @@ object WearStateStore {
 
     fun dispatchAction(context: Context, cmd: String, argKey: String = "", argVal: String = "", delta: Int = 1) {
         val appCtx = context.applicationContext
-        buzzTick(appCtx)
+        buzzEyesFreeAction(appCtx, cmd, argVal, _state.value)
         if (_state.value.standaloneMode) {
             applyStandaloneAction(appCtx, cmd, argVal, delta)
             return
@@ -317,6 +326,30 @@ object WearStateStore {
                 }
             }
             "END_HALF" -> nextHalf()
+            "FIRST_PITCH" -> {
+                val updated = cur.copy(
+                    firstPitchEpochMs = System.currentTimeMillis(),
+                    lastPlay = "1st Pitch Clock Started",
+                )
+                _state.value = updated
+                requestComplicationRefresh(context)
+                return
+            }
+            "VOICE" -> {
+                val spoken = argVal.trim().lowercase()
+                when {
+                    spoken.contains("undo") -> applyStandaloneAction(context, "UNDO", "", 1)
+                    spoken.contains("inning") || spoken.contains("end half") -> applyStandaloneAction(context, "END_HALF", "", 1)
+                    spoken.contains("home run") || spoken.contains("homer") -> applyStandaloneAction(context, "QUICK_PLAY", "HR", 1)
+                    spoken.contains("single") || spoken.contains("hit") -> applyStandaloneAction(context, "QUICK_PLAY", "1B", 1)
+                    spoken.contains("out") || spoken.contains("6-3") -> applyStandaloneAction(context, "QUICK_PLAY", "GO", 1)
+                    spoken.contains("foul") -> applyStandaloneAction(context, "PITCH", "FOUL", 1)
+                    spoken.contains("swing") -> applyStandaloneAction(context, "PITCH", "SWINGING_STRIKE", 1)
+                    spoken.contains("strike") -> applyStandaloneAction(context, "PITCH", "CALLED_STRIKE", 1)
+                    spoken.contains("ball") -> applyStandaloneAction(context, "PITCH", "BALL", 1)
+                }
+                return
+            }
             "UNDO" -> {
                 p = (p - 1).coerceAtLeast(0)
                 b = 0; s = 0
@@ -344,6 +377,7 @@ object WearStateStore {
         runCatching {
             TileService.getUpdater(context.applicationContext).requestUpdate(DiamondWearTileService::class.java)
         }
+        requestComplicationRefresh(context.applicationContext)
     }
 
     private fun recalcStandalonePitchAlert(context: Context, st: WearLiveState): WearLiveState {
@@ -419,6 +453,46 @@ object WearStateStore {
     fun readSnapshotForTile(context: Context): WearLiveState {
         init(context)
         return _state.value
+    }
+
+    private fun requestComplicationRefresh(context: Context) {
+        runCatching {
+            ComplicationDataSourceUpdateRequester.create(
+                context.applicationContext,
+                ComponentName(context.applicationContext, DiamondComplicationService::class.java),
+            ).requestUpdateAll()
+        }
+    }
+
+    /**
+     * Eyes-Free Umpire & Base-Coach Haptic Feedback:
+     * - Ball = 1 crisp tick
+     * - Strike / Foul = 2 crisp ticks (or bold double-pulse on 3rd strike / Out!)
+     * - Run / Home Run = triple celebration pulse
+     */
+    fun buzzEyesFreeAction(context: Context, cmd: String, argVal: String, st: WearLiveState) {
+        runCatching {
+            val vib = getVibrator(context) ?: return
+            val pattern: LongArray? = when (cmd) {
+                "PITCH" -> when (argVal) {
+                    "BALL" -> null // single crisp 30ms tick below
+                    "FOUL" -> longArrayOf(0, 26, 55, 26)
+                    else -> if (st.strikes >= 2) longArrayOf(0, 85, 65, 130) else longArrayOf(0, 28, 55, 28)
+                }
+                "QUICK_PLAY" -> when {
+                    argVal == "HR" -> longArrayOf(0, 60, 50, 60, 50, 140)
+                    argVal in setOf("GO", "FO", "LO", "K") -> longArrayOf(0, 85, 65, 130)
+                    else -> longArrayOf(0, 45)
+                }
+                "BOOTH" -> if (argVal.contains("RUN") && st.awayRuns >= 0) longArrayOf(0, 55, 45, 95) else null
+                else -> null
+            }
+            if (pattern != null) {
+                vib.vibrate(VibrationEffect.createWaveform(pattern, -1))
+            } else {
+                vib.vibrate(VibrationEffect.createOneShot(28L, VibrationEffect.DEFAULT_AMPLITUDE))
+            }
+        }
     }
 
     fun buzzTick(context: Context) {

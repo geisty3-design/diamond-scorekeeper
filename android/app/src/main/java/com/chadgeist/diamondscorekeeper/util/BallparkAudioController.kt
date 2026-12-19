@@ -7,6 +7,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import com.chadgeist.diamondscorekeeper.domain.LineupSlot
 import java.util.Locale
 
@@ -35,6 +36,20 @@ object BallparkAudioController {
                     tts?.language = Locale.US
                     tts?.setSpeechRate(0.97f)
                     tts?.setPitch(0.95f)
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            BallparkDjController.duckVolume(true)
+                        }
+
+                        override fun onDone(utteranceId: String?) {
+                            BallparkDjController.duckVolume(false)
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            BallparkDjController.duckVolume(false)
+                        }
+                    })
                     ttsReady = true
                     onReady?.invoke()
                 }

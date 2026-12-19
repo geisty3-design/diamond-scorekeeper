@@ -13,6 +13,8 @@ data class PlayerModel(
     val primaryPos: String = "SS",
     val secondaryPos: String = "",
     val isTwoWay: Boolean = false,
+    val walkupTheme: String = "", // "", "charge", "organ_rally", "hype_beat", "walkup_brass", "power_chime", "custom"
+    val walkupUri: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -24,6 +26,8 @@ data class PlayerModel(
         put("primaryPos", primaryPos)
         put("secondaryPos", secondaryPos)
         put("isTwoWay", isTwoWay)
+        if (walkupTheme.isNotEmpty()) put("walkupTheme", walkupTheme)
+        if (walkupUri.isNotEmpty()) put("walkupUri", walkupUri)
     }
 
     companion object {
@@ -37,6 +41,8 @@ data class PlayerModel(
             primaryPos = o.optString("primaryPos", ""),
             secondaryPos = o.optString("secondaryPos", ""),
             isTwoWay = o.optBoolean("isTwoWay", false),
+            walkupTheme = o.optString("walkupTheme", ""),
+            walkupUri = o.optString("walkupUri", ""),
         )
     }
 }
@@ -99,6 +105,10 @@ data class GameRules(
     val replayChallengeLimit: Int = 0,
     val pitchClockEmptySec: Int = 15,
     val pitchClockRunnersSec: Int = 18,
+    // v7.0.0: Season/Tournament Grouping + Official Game Clock Cutoffs
+    val seasonTag: String = "",
+    val noNewInningMin: Int = 0, // e.g., 105 = No new inning after 1h 45m
+    val dropDeadMin: Int = 0,    // e.g., 120 = Drop-dead at 2h 00m
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("innings", innings)
@@ -127,6 +137,9 @@ data class GameRules(
         put("replayChallengeLimit", replayChallengeLimit)
         put("pitchClockEmptySec", pitchClockEmptySec)
         put("pitchClockRunnersSec", pitchClockRunnersSec)
+        if (seasonTag.isNotEmpty()) put("seasonTag", seasonTag)
+        if (noNewInningMin > 0) put("noNewInningMin", noNewInningMin)
+        if (dropDeadMin > 0) put("dropDeadMin", dropDeadMin)
     }
 
     companion object {
@@ -163,6 +176,9 @@ data class GameRules(
                 replayChallengeLimit = o.optInt("replayChallengeLimit", 0),
                 pitchClockEmptySec = o.optInt("pitchClockEmptySec", 15),
                 pitchClockRunnersSec = o.optInt("pitchClockRunnersSec", 18),
+                seasonTag = o.optString("seasonTag", ""),
+                noNewInningMin = o.optInt("noNewInningMin", 0),
+                dropDeadMin = o.optInt("dropDeadMin", 0),
             )
         }
     }
@@ -179,6 +195,8 @@ data class LineupSlot(
     val startPos: String = "",
     val isFlexOnly: Boolean = false,
     val isTwoWay: Boolean = false,
+    val walkupTheme: String = "",
+    val walkupUri: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("playerId", playerId)
@@ -191,6 +209,8 @@ data class LineupSlot(
         put("startPos", startPos)
         put("isFlexOnly", isFlexOnly)
         put("isTwoWay", isTwoWay)
+        if (walkupTheme.isNotEmpty()) put("walkupTheme", walkupTheme)
+        if (walkupUri.isNotEmpty()) put("walkupUri", walkupUri)
     }
 
     companion object {
@@ -205,6 +225,8 @@ data class LineupSlot(
             startPos = o.optString("startPos", ""),
             isFlexOnly = o.optBoolean("isFlexOnly", false),
             isTwoWay = o.optBoolean("isTwoWay", false),
+            walkupTheme = o.optString("walkupTheme", ""),
+            walkupUri = o.optString("walkupUri", ""),
         )
 
         fun fromPlayer(p: PlayerModel, startPos: String = p.primaryPos, isFlexOnly: Boolean = false) = LineupSlot(
@@ -218,6 +240,8 @@ data class LineupSlot(
             startPos = startPos,
             isFlexOnly = isFlexOnly,
             isTwoWay = p.isTwoWay,
+            walkupTheme = p.walkupTheme,
+            walkupUri = p.walkupUri,
         )
     }
 }
@@ -333,6 +357,7 @@ data class GameEvent(
     val pitchZone: Int = 0, // 0=unset, 1..9=strike zone 3x3, 10..13=outer chase quadrants
     val pitchType: String = "", // "4SFB", "SL", "CB", "CH", "RISE", "DROP", etc.
     val velocityMph: Int = 0,
+    val epochMs: Long = 0L, // v7.0.0: Official First Pitch Timestamp (FIRST_PITCH_STAMP)
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("type", type)
@@ -379,6 +404,7 @@ data class GameEvent(
         if (pitchZone != 0) put("pitchZone", pitchZone)
         if (pitchType.isNotEmpty()) put("pitchType", pitchType)
         if (velocityMph > 0) put("velocityMph", velocityMph)
+        if (epochMs > 0L) put("epochMs", epochMs)
     }
 
     companion object {
@@ -439,6 +465,7 @@ data class GameEvent(
                 pitchZone = o.optInt("pitchZone", 0),
                 pitchType = o.optString("pitchType"),
                 velocityMph = o.optInt("velocityMph", 0),
+                epochMs = o.optLong("epochMs", 0L),
             )
         }
     }
@@ -625,6 +652,9 @@ data class DerivedGameState(
     val currentPitcher: LineupSlot?,
     val currentPitcherStats: PitcherStats?,
     val currentPaPitches: List<PaPitchDot> = emptyList(),
+    val firstPitchEpochMs: Long = 0L,
+    val liveCastId: String = "",
+    val pitcherScouting: PitcherScoutingReport? = null,
     val playLog: List<PlayLogEntry>,
 )
 
@@ -753,4 +783,71 @@ data class TournamentPitchBudgetRow(
     val oneDayRestBudget: Int,
     val dailyMaxBudget: Int,
     val lastOutingSummary: String,
+)
+
+data class PitcherScoutingReport(
+    val pitcherId: String,
+    val pitcherName: String,
+    val totalPitches: Int,
+    val overallStrikePct: Int,
+    val firstPitchStrikes: Int,
+    val firstPitchTotal: Int,
+    val firstPitchStrikePct: Int,
+    val last15Count: Int,
+    val last15StrikePct: Int,
+    val isFatiguing: Boolean,
+    val fatigueHeadline: String,
+    val twoStrikeZoneCounts: Map<Int, Int>,
+    val topPutAwayPitch: String,
+    val vsLeftLine: String,
+    val vsRightLine: String,
+)
+
+data class StandingsClubRow(
+    val clubKey: String,
+    val teamName: String,
+    val shortName: String,
+    val colorHex: String,
+    val wins: Int,
+    val losses: Int,
+    val ties: Int,
+    val gp: Int,
+    val winPct: String,
+    val runsFor: Int,
+    val runsAgainst: Int,
+    val runDiff: Int,
+    val raPerGame: String,
+)
+
+data class PlayerCareerCard(
+    val playerId: String,
+    val number: String,
+    val name: String,
+    val teamName: String,
+    val teamShort: String,
+    val colorHex: String,
+    val posSummary: String,
+    val batsThrows: String,
+    val age: Int,
+    val gp: Int,
+    val avg: String,
+    val obp: String,
+    val slg: String,
+    val ops: String,
+    val hits: Int,
+    val hr: Int,
+    val rbi: Int,
+    val runs: Int,
+    val sb: Int,
+    val bb: Int,
+    val qabPct: String,
+    val pitchApp: Int,
+    val ip: String,
+    val era: String,
+    val whip: String,
+    val pitchK: Int,
+    val maxMph: Int,
+    val streakBadge: String,
+    val milestones: List<String>,
+    val spray: SprayTendencySummary,
 )

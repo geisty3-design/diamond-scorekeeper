@@ -7,6 +7,11 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Optional microphone permission for Hands-Free Offline Pixel Voice Scoring -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Optional camera permission for Scorebug Broadcast Highlight Cam -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera.any"
+        android:required="false" />
 
     <!-- Package & service visibility for Geist Command Center, Pixel Voice Recognition, and PA TTS -->
     <queries>

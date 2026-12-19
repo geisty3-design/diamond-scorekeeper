@@ -368,8 +368,167 @@ async function openGitHubUpdaterSheet() {
 window.addEventListener('online', updateConnectivityBadge);
 window.addEventListener('offline', updateConnectivityBadge);
 
+let activeCastSource = null;
+
+function decodeUrlSafeBase64Json(b64) {
+  try {
+    const std = b64.replace(/-/g, '+').replace(/_/g, '/');
+    const pad = std + '='.repeat((4 - (std.length % 4)) % 4);
+    const bytes = Uint8Array.from(atob(pad), c => c.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+}
+
+function escapeCastHtml(str) {
+  return String(str ?? '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+}
+
+function renderParentGamedayCast(castId, initialSnap) {
+  if (activeCastSource) {
+    try { activeCastSource.close(); } catch {}
+    activeCastSource = null;
+  }
+  bottomNav?.classList.add('hidden');
+  liveCapsule?.classList.add('hidden');
+
+  let state = initialSnap || {
+    aS: 'AWAY', aN: 'Visitor', aC: '#1E3A8A', aR: 0, aH: 0, aE: 0,
+    hS: 'HOME', hN: 'Home', hC: '#183829', hR: 0, hH: 0, hE: 0,
+    inn: 1, hlf: 'top', b: 0, s: 0, o: 0, over: false, loc: 'Ballpark'
+  };
+  let streamStatus = 'Connecting to live ballpark stream...';
+
+  function draw() {
+    const statusLabel = state.over
+      ? escapeCastHtml(state.rsn || 'FINAL').toUpperCase()
+      : `${state.hlf === 'top' ? '▲ TOP' : '▼ BOT'} ${Number(state.inn || 1)}`;
+    const dots = (cnt, tot, col) => Array.from({ length: tot }, (_, i) =>
+      `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${i < cnt ? col : 'rgba(255,255,255,0.22)'};margin-left:4px;"></span>`
+    ).join('');
+    const b1On = Boolean(state.b1);
+    const b2On = Boolean(state.b2);
+    const b3On = Boolean(state.b3);
+    const plays = Array.isArray(state.log) ? state.log : [];
+
+    mainEl.innerHTML = `
+      <div style="max-width:640px;margin:0 auto;padding:12px 14px 48px;">
+        <div style="background:linear-gradient(135deg,#071610,#123526,#184632);color:#fff;border-radius:26px;padding:18px;box-shadow:0 10px 28px rgba(0,0,0,0.25);">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:14px;">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span style="background:#F3BE58;color:#071610;font-weight:800;font-size:12px;padding:4px 11px;border-radius:999px;">${statusLabel}</span>
+              <span style="font-size:12px;color:#AED4C1;">${escapeCastHtml(state.loc || '')}${state.tag ? ' • ' + escapeCastHtml(state.tag) : ''}</span>
+            </div>
+            <div style="font-size:12px;font-weight:800;">
+              B${dots(state.b || 0, 3, '#22C55E')} &nbsp; S${dots(state.s || 0, 2, '#F59E0B')} &nbsp; O${dots(state.o || 0, 2, '#EF4444')}
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;margin-bottom:10px;">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <span style="background:${escapeCastHtml(state.aC || '#1E3A8A')};color:#fff;font-weight:900;font-size:12px;padding:7px 10px;border-radius:11px;min-width:48px;text-align:center;">${escapeCastHtml(state.aS)}</span>
+              <div>
+                <div style="font-weight:800;font-size:18px;">${escapeCastHtml(state.aN || state.aS)}</div>
+                <div style="font-size:12px;color:#AED4C1;">${Number(state.aH || 0)} H • ${Number(state.aE || 0)} E</div>
+              </div>
+            </div>
+            <div style="font-size:34px;font-weight:900;color:#F3BE58;">${Number(state.aR || 0)}</div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;margin-bottom:14px;">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <span style="background:${escapeCastHtml(state.hC || '#183829')};color:#fff;font-weight:900;font-size:12px;padding:7px 10px;border-radius:11px;min-width:48px;text-align:center;">${escapeCastHtml(state.hS)}</span>
+              <div>
+                <div style="font-weight:800;font-size:18px;">${escapeCastHtml(state.hN || state.hS)}</div>
+                <div style="font-size:12px;color:#AED4C1;">${Number(state.hH || 0)} H • ${Number(state.hE || 0)} E</div>
+              </div>
+            </div>
+            <div style="font-size:34px;font-weight:900;color:#F3BE58;">${Number(state.hR || 0)}</div>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;background:rgba(0,0,0,0.28);border-radius:18px;padding:12px 14px;gap:12px;flex-wrap:wrap;">
+            <svg width="78" height="62" viewBox="0 0 80 64">
+              <rect x="34" y="8" width="12" height="12" transform="rotate(45 40 14)" fill="${b2On ? '#F3BE58' : 'rgba(255,255,255,0.25)'}"/>
+              <rect x="54" y="28" width="12" height="12" transform="rotate(45 60 34)" fill="${b1On ? '#F3BE58' : 'rgba(255,255,255,0.25)'}"/>
+              <rect x="14" y="28" width="12" height="12" transform="rotate(45 20 34)" fill="${b3On ? '#F3BE58' : 'rgba(255,255,255,0.25)'}"/>
+              <polygon points="35,50 45,50 45,54 40,59 35,54" fill="#fff"/>
+            </svg>
+            <div style="flex:1;min-width:170px;font-size:13px;line-height:1.5;">
+              <div><strong style="color:#F3BE58;">AT BAT:</strong> ${escapeCastHtml(state.bat || 'Waiting on next pitch')}</div>
+              <div><strong style="color:#AED4C1;">PITCHING:</strong> ${escapeCastHtml(state.pit || '—')}</div>
+            </div>
+          </div>
+
+          <div style="margin-top:10px;font-size:11px;color:#AED4C1;display:flex;justify-content:space-between;">
+            <span>📡 Channel ${escapeCastHtml(castId.toUpperCase())}</span>
+            <span>${escapeCastHtml(streamStatus)}</span>
+          </div>
+        </div>
+
+        ${plays.length ? `
+          <div class="card" style="margin-top:14px;border-radius:22px;padding:16px;">
+            <div style="font-weight:800;font-size:15px;margin-bottom:10px;">Live Play-by-Play Feed</div>
+            ${plays.map(p => `<div style="padding:8px 0;border-bottom:1px solid rgba(128,128,128,0.16);font-size:13px;">${escapeCastHtml(p)}</div>`).join('')}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  draw();
+
+  if (castId) {
+    fetch(`https://ntfy.sh/dsk-${encodeURIComponent(castId)}/json?poll=1&since=12h`)
+      .then(r => r.text())
+      .then(txt => {
+        const lines = txt.trim().split('\n').filter(Boolean);
+        for (const ln of lines) {
+          try {
+            const env = JSON.parse(ln);
+            if (env.event === 'message' && env.message) {
+              const parsed = JSON.parse(env.message);
+              if (parsed && parsed.aS) state = parsed;
+            }
+          } catch {}
+        }
+        streamStatus = '🟢 Live Pitch Stream Active';
+        draw();
+      })
+      .catch(() => {});
+
+    try {
+      const es = new EventSource(`https://ntfy.sh/dsk-${encodeURIComponent(castId)}/sse`);
+      activeCastSource = es;
+      es.onopen = () => { streamStatus = '🟢 Live Pitch Stream Active'; draw(); };
+      es.onmessage = (ev) => {
+        try {
+          const env = JSON.parse(ev.data);
+          if (env.message) {
+            const parsed = JSON.parse(env.message);
+            if (parsed && parsed.aS) {
+              state = parsed;
+              streamStatus = '🟢 Live Pitch Stream Active';
+              draw();
+            }
+          }
+        } catch {}
+      };
+    } catch {}
+  }
+}
+
 function routeFromHash() {
   const hash = window.location.hash.replace(/^#/, '');
+  if (hash.startsWith('cast=')) {
+    const params = new URLSearchParams(hash);
+    const castId = params.get('cast') || '';
+    const snap = params.get('s') ? decodeUrlSafeBase64Json(params.get('s')) : null;
+    return renderParentGamedayCast(castId, snap);
+  }
+  bottomNav?.classList.remove('hidden');
   if (hash.startsWith('live/')) {
     const [, gameId, mode] = hash.split('/');
     if (gameId) return ctx.navigate('live-game', { gameId: decodeURIComponent(gameId), mode: mode || 'pitch' });

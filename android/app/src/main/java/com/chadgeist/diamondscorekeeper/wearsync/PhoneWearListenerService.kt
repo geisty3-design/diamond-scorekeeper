@@ -6,7 +6,10 @@ import com.chadgeist.diamondscorekeeper.data.PitchRulesJson
 import com.chadgeist.diamondscorekeeper.domain.GameEvent
 import com.chadgeist.diamondscorekeeper.domain.RunnerMove
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
+import com.chadgeist.diamondscorekeeper.util.BallparkAudioController
+import com.chadgeist.diamondscorekeeper.util.GamedayCastPublisher
 import com.chadgeist.diamondscorekeeper.util.LiveScoreNotifier
+import com.chadgeist.diamondscorekeeper.util.VoiceScoreAction
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
 import kotlinx.coroutines.CoroutineScope
@@ -86,8 +89,47 @@ class PhoneWearListenerService : WearableListenerService() {
         }
 
         val prevDerived = ScoreEngine.deriveGameState(game)
+        val liveCastOn = dao.getSetting("live_cast_enabled") == "true"
+
+        if (cmd == "VOICE") {
+            val phrase = obj.optString("phrase", "")
+            when (val act = BallparkAudioController.parseVoiceCommand(phrase)) {
+                is VoiceScoreAction.Undo -> {
+                    if (game.events.isNotEmpty()) {
+                        val popped = game.events.last()
+                        val updated = game.copy(
+                            status = "live",
+                            events = game.events.dropLast(1),
+                            redoStack = game.redoStack + popped,
+                            updatedAt = System.currentTimeMillis(),
+                        )
+                        dao.upsertGame(GameEntity.fromModel(updated))
+                        val st = ScoreEngine.deriveGameState(updated)
+                        LiveScoreNotifier.update(applicationContext, st)
+                        WearSyncBridge.pushGameStateToWatch(applicationContext, st, pitchRules)
+                        if (liveCastOn) GamedayCastPublisher.publishSnapshotAsync(updated, st)
+                    }
+                    return
+                }
+                is VoiceScoreAction.EndHalf -> {
+                    handleWatchCommand(JSONObject().put("cmd", "END_HALF").toString())
+                    return
+                }
+                is VoiceScoreAction.Pitch -> {
+                    handleWatchCommand(JSONObject().put("cmd", "PITCH").put("call", act.call).toString())
+                    return
+                }
+                is VoiceScoreAction.Play -> {
+                    handleWatchCommand(JSONObject().put("cmd", "QUICK_PLAY").put("code", act.code).toString())
+                    return
+                }
+                is VoiceScoreAction.Unrecognized -> return
+            }
+        }
+
         val newEvent: GameEvent = when (cmd) {
             "PITCH" -> GameEvent(type = "PITCH", call = obj.optString("call", "BALL"))
+            "FIRST_PITCH" -> GameEvent(type = "FIRST_PITCH_STAMP", epochMs = System.currentTimeMillis())
             "QUICK_PLAY" -> {
                 val code = obj.optString("code", "1B")
                 ScoreEngine.buildAutoPlayEvent(code, prevDerived, fromQuickMode = false)
@@ -135,5 +177,8 @@ class PhoneWearListenerService : WearableListenerService() {
         dao.upsertGame(GameEntity.fromModel(finalGame))
         LiveScoreNotifier.update(applicationContext, derived)
         WearSyncBridge.pushGameStateToWatch(applicationContext, derived, pitchRules)
+        if (liveCastOn) {
+            GamedayCastPublisher.publishSnapshotAsync(finalGame, derived)
+        }
     }
 }

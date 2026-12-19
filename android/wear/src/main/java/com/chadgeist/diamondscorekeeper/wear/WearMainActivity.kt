@@ -1,9 +1,14 @@
 package com.chadgeist.diamondscorekeeper.wear
 
+import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -156,6 +161,20 @@ private fun WristLivePitchPage(st: WearLiveState) {
     val context = LocalContext.current
     val listState = rememberScalingLazyListState()
 
+    val voiceLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                .orEmpty()
+            if (spoken.isNotBlank()) {
+                WearStateStore.dispatchAction(context, "VOICE", "phrase", spoken)
+            }
+        }
+    }
+
     ScalingLazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -278,11 +297,11 @@ private fun WristLivePitchPage(st: WearLiveState) {
             }
         }
 
-        // 4. Undo & Sync Row + Matchup Line
+        // 4. Undo, Wrist Voice Mic & Sync Row + Matchup Line
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 WristSmallPill(
                     label = "↶ Undo",
@@ -290,8 +309,22 @@ private fun WristLivePitchPage(st: WearLiveState) {
                     onClick = { WearStateStore.dispatchAction(context, "UNDO") },
                 )
                 WristSmallPill(
-                    label = if (st.standaloneMode) "⌚ Local" else "⟳ Sync",
-                    modifier = Modifier.weight(1f),
+                    label = "🎤 Voice",
+                    bg = GoldAccent.copy(alpha = 0.26f),
+                    fg = GoldAccent,
+                    modifier = Modifier.weight(1.1f),
+                    onClick = {
+                        WearStateStore.buzzTick(context)
+                        val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Say Ball, Strike, Single, 6-3...")
+                        }
+                        runCatching { voiceLauncher.launch(speechIntent) }
+                    },
+                )
+                WristSmallPill(
+                    label = if (st.standaloneMode) "⌚" else "⟳",
+                    modifier = Modifier.weight(0.65f),
                     onClick = {
                         WearStateStore.buzzTick(context)
                         WearStateStore.requestSyncFromPhone(context)
@@ -428,10 +461,20 @@ private fun WristPitchClockPage(
     val targetSec = if (st.base1 || st.base2 || st.base3) 18 else st.pitchClockSec.coerceAtLeast(15)
     var remaining by remember(targetSec, st.pitches) { mutableIntStateOf(targetSec) }
     var running by remember { mutableStateOf(false) }
+    var nowEpochMs by remember { mutableStateOf(System.currentTimeMillis()) }
 
     DisposableEffect(running) {
         onKeepAwake(running)
         onDispose { onKeepAwake(false) }
+    }
+
+    LaunchedEffect(st.firstPitchEpochMs) {
+        if (st.firstPitchEpochMs > 0L) {
+            while (true) {
+                nowEpochMs = System.currentTimeMillis()
+                delay(10000L)
+            }
+        }
     }
 
     LaunchedEffect(running, remaining) {
@@ -473,7 +516,30 @@ private fun WristPitchClockPage(
             fontSize = 10.sp,
             maxLines = 1,
         )
-        Spacer(Modifier.height(8.dp))
+        if (st.firstPitchEpochMs > 0L) {
+            val elapsedMin = ((nowEpochMs - st.firstPitchEpochMs).coerceAtLeast(0L) / 60_000L).toInt()
+            val tourneyTxt = if (st.noNewInningMin > 0) {
+                val left = (st.noNewInningMin - elapsedMin).coerceAtLeast(0)
+                "No-New Clock: ${left / 60}h %02dm left".format(left % 60)
+            } else {
+                "Game Elapsed: ${elapsedMin / 60}h %02dm".format(elapsedMin % 60)
+            }
+            Text(
+                text = tourneyTxt,
+                color = if (st.noNewInningMin > 0 && (st.noNewInningMin - elapsedMin) <= 15) StrikeGold else GoldAccent,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+        } else if (st.noNewInningMin > 0) {
+            WristSmallPill(
+                label = "⏱ Stamp 1st Pitch (${st.noNewInningMin}m)",
+                bg = TurfCard,
+                fg = GoldAccent,
+                onClick = { WearStateStore.dispatchAction(context, "FIRST_PITCH") },
+            )
+        }
+        Spacer(Modifier.height(6.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),

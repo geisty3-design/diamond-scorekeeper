@@ -30,6 +30,8 @@ import com.chadgeist.diamondscorekeeper.network.ScheduledProGame
 import com.chadgeist.diamondscorekeeper.network.ScheduledProLineupEntry
 import com.chadgeist.diamondscorekeeper.util.AutopilotSyncScheduler
 import com.chadgeist.diamondscorekeeper.util.BallparkAudioController
+import com.chadgeist.diamondscorekeeper.util.BallparkDjController
+import com.chadgeist.diamondscorekeeper.util.GamedayCastPublisher
 import com.chadgeist.diamondscorekeeper.util.LiveScoreNotifier
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
 import com.chadgeist.diamondscorekeeper.wearsync.WearSyncBridge
@@ -116,6 +118,8 @@ data class DiamondUiState(
     val isAutoLaunchingProGame: Boolean = false,
     val isSyncingLiveMlbFeed: Boolean = false,
     val paAnnouncerEnabled: Boolean = false,
+    val djAutoWalkupEnabled: Boolean = true,
+    val liveCastEnabled: Boolean = false,
     val connectedWatches: List<String> = emptyList(),
     val postGameReport: PostGameAutopilotReport? = null,
     val updateState: UpdateUiState = UpdateUiState(),
@@ -196,6 +200,8 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         favoriteMlbIds = favIds,
                         lastAutopilotSyncNote = lastSyncNote,
                         paAnnouncerEnabled = (settingsMap["pa_announcer"] ?: "false") == "true",
+                        djAutoWalkupEnabled = (settingsMap["dj_auto_walkup"] ?: "true") != "false",
+                        liveCastEnabled = (settingsMap["live_cast_enabled"] ?: "false") == "true",
                         pitchRules = PitchRulesJson.decode(settingsMap["pitch_rules_json"]),
                     )
                 }
@@ -702,6 +708,23 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    /**
+     * v7.0.0: 1-Tap Sabermetric Smart Lineup Optimizer ordering 1-9+ by season OBP, QAB%, OPS & SLG.
+     */
+    fun buildSmartOptimizedSideSetup(
+        team: TeamModel,
+        rules: GameRules,
+        selectedPitcherId: String? = null,
+    ): GameSideSetup {
+        val optimizedPlayers = ScoreEngine.optimizeLineupFromSeasonStats(team, _state.value.games)
+        return buildDefaultSideSetup(
+            team = team.copy(players = optimizedPlayers),
+            rules = rules,
+            selectedPitcherId = selectedPitcherId,
+            useSeasonFairPlay = false,
+        )
+    }
+
     private fun buildSeasonFairPlayMap(team: TeamModel): Map<String, FairPlayStats> {
         val summary = ScoreEngine.aggregateTeamSeasonStats(team, _state.value.games)
         return summary.fairPlayRows.associate { row ->
@@ -754,6 +777,40 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         showToast(if (next) "Stadium PA Announcer ON" else "Stadium PA Announcer OFF")
+    }
+
+    fun toggleDjAutoWalkup() {
+        val next = !_state.value.djAutoWalkupEnabled
+        _state.update { it.copy(djAutoWalkupEnabled = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("dj_auto_walkup", next.toString()))
+        }
+        if (!next) {
+            BallparkDjController.fadeOutAndStop()
+        }
+        showToast(if (next) "Auto Walk-Up Music ON" else "Auto Walk-Up Music OFF")
+    }
+
+    fun toggleLiveCast() {
+        val next = !_state.value.liveCastEnabled
+        _state.update { it.copy(liveCastEnabled = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("live_cast_enabled", next.toString()))
+        }
+        if (next) {
+            val g = _state.value.activeGame
+            val st = _state.value.activeDerived
+            if (g != null && st != null) {
+                GamedayCastPublisher.publishSnapshotAsync(g, st)
+            }
+        }
+        showToast(if (next) "Live Parent Gameday Cast Streaming ON" else "Live Parent Cast Paused")
+    }
+
+    fun stampFirstPitch(reset: Boolean = false) {
+        val ts = if (reset) 0L else System.currentTimeMillis()
+        pushEvent(GameEvent(type = "FIRST_PITCH_STAMP", epochMs = ts))
+        showToast(if (reset) "Official Game Clock cleared" else "Official First Pitch stamped!")
     }
 
     /**
@@ -912,6 +969,20 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         }
         saveActiveGame(finalGame, derived)
 
+        val batterChanged = !derived.isOver &&
+            (prevDerived.currentBatter?.playerId != derived.currentBatter?.playerId || prevDerived.offenseKey != derived.offenseKey)
+
+        // Ballpark DJ: Auto-fire Home Run Foghorn on HR, or play incoming batter's walk-up song!
+        if (event.type == "PLAY" && event.code == "HR" && _state.value.djAutoWalkupEnabled) {
+            BallparkDjController.playStinger(getApplication(), "hr_horn", "🚨 HOME RUN!")
+        } else if (batterChanged && _state.value.djAutoWalkupEnabled) {
+            derived.currentBatter?.let { nextBatter ->
+                if (nextBatter.walkupTheme.isNotBlank()) {
+                    BallparkDjController.playBatterWalkup(getApplication(), nextBatter)
+                }
+            }
+        }
+
         // Stadium PA Announcer when a new batter steps into the box or a game goes Final
         if (_state.value.paAnnouncerEnabled) {
             if (!wasAlreadyOver && derived.isOver) {
@@ -919,7 +990,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                     getApplication(),
                     "Ballgame! Final score, ${derived.away.name} ${derived.away.runs}, ${derived.home.name} ${derived.home.runs}.",
                 )
-            } else if (!derived.isOver && (prevDerived.currentBatter?.playerId != derived.currentBatter?.playerId || prevDerived.offenseKey != derived.offenseKey)) {
+            } else if (batterChanged) {
                 derived.currentBatter?.let { nextBatter ->
                     BallparkAudioController.announceBatter(getApplication(), derived.offense.name, nextBatter)
                 }
@@ -1053,6 +1124,10 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             dao.upsertGame(GameEntity.fromModel(updated))
         }
         LiveScoreNotifier.update(getApplication(), derived)
+        WearSyncBridge.pushGameStateToWatch(getApplication(), derived, _state.value.pitchRules)
+        if (_state.value.liveCastEnabled) {
+            GamedayCastPublisher.publishSnapshotAsync(updated, derived)
+        }
     }
 
     // ---- Team & Roster Management ----

@@ -13,8 +13,8 @@ android {
         applicationId = "com.chadgeist.diamondscorekeeper"
         minSdk = 30
         targetSdk = 35
-        versionCode = 2015
-        versionName = "6.0.0"
+        versionCode = 2016
+        versionName = "7.0.0"
     }
 
     val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH") ?: ""
@@ -88,10 +88,11 @@ dependencies {
     implementation("androidx.wear.compose:compose-material:1.4.0")
     implementation("androidx.wear.compose:compose-foundation:1.4.0")
 
-    // Native Wear OS Quick-Glance Tile
+    // Native Wear OS Quick-Glance Tile & Watch Face Complications
     implementation("androidx.wear.tiles:tiles:1.4.0")
     implementation("androidx.wear.protolayout:protolayout:1.2.0")
     implementation("androidx.wear.protolayout:protolayout-material:1.2.0")
+    implementation("androidx.wear.watchface:watchface-complications-data-source-ktx:1.2.1")
     implementation("com.google.guava:guava:32.1.3-android")
 
     // Bluetooth Wearable Data Layer Sync with Pixel 10 Pro XL

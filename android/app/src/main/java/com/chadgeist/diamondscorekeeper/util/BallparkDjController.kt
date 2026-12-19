@@ -1,0 +1,355 @@
+package com.chadgeist.diamondscorekeeper.util
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.media.MediaPlayer
+import android.net.Uri
+import com.chadgeist.diamondscorekeeper.domain.LineupSlot
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.min
+import kotlin.math.sin
+
+data class NoteStep(
+    val freqHz: Double,      // 0.0 = rest
+    val durationMs: Int,
+    val chordHz: Double = 0.0,
+    val brassMode: Boolean = false,
+)
+
+/**
+ * Native Ballpark DJ Engine:
+ * - Synthesizes authentic Hammond ballpark organ riffs & stadium brass horns in pure Kotlin PCM (zero APK bloat!)
+ * - Plays custom 10-second player walk-up MP3/audio clips from the Pixel with automatic 1.4s box-entry fade-out
+ * - Automatically ducks music volume to 22% while the Stadium PA Announcer introduces the batter!
+ */
+object BallparkDjController {
+
+    val WALKUP_OPTIONS: List<Pair<String, String>> = listOf(
+        "" to "No Walk-Up",
+        "charge" to "🎺 Stadium Charge!",
+        "organ_rally" to "🎹 Organ Rally Clap",
+        "hype_beat" to "🔥 Hype Walk-Up Riff",
+        "walkup_brass" to "🎷 Heavy Brass Fanfare",
+        "power_chime" to "⚡ Electric Power Chord",
+        "custom" to "🎵 Phone Audio Clip (.MP3)",
+    )
+
+    val STADIUM_SOUNDBOARD: List<Triple<String, String, String>> = listOf(
+        Triple("charge", "🎺 CHARGE!", "Classic 6-note ballpark organ rally"),
+        Triple("organ_rally", "🎹 Rally Clap", "Let's-Go rhythm organ riff"),
+        Triple("hr_horn", "🚨 HR Foghorn", "Deep stadium home-run celebration horn"),
+        Triple("strikeout_whistle", "🔔 Strikeout K", "Corner-paint strikeout stadium chime"),
+        Triple("seventh_stretch", "⚾ 7th Stretch", "Take Me Out to the Ball Game organ intro"),
+        Triple("hype_beat", "🔥 Hype Drop", "High-energy walk-up synth riff"),
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var playbackJob: Job? = null
+    private var activePlayer: MediaPlayer? = null
+    private var activeTrack: AudioTrack? = null
+
+    @Volatile
+    private var isDuckedForPa: Boolean = false
+    @Volatile
+    private var masterGain: Float = 1.0f
+
+    private val _isPlaying = MutableStateFlow(false)
+    val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+
+    private val _nowPlaying = MutableStateFlow("")
+    val nowPlaying: StateFlow<String> = _nowPlaying.asStateFlow()
+
+    fun labelForWalkup(theme: String): String =
+        WALKUP_OPTIONS.find { it.first == theme }?.second ?: "No Walk-Up"
+
+    fun playBatterWalkup(context: Context, batter: LineupSlot) {
+        val theme = batter.walkupTheme
+        if (theme.isBlank()) return
+        if (theme == "custom" && batter.walkupUri.isNotBlank()) {
+            playCustomUriClip(
+                context = context,
+                uriStr = batter.walkupUri,
+                label = "Walk-Up: #${batter.number} ${batter.name}",
+            )
+        } else {
+            val cleanKey = if (theme == "custom") "hype_beat" else theme
+            playStinger(context, cleanKey, customLabel = "Walk-Up: #${batter.number} ${batter.name}")
+        }
+    }
+
+    fun playCustomUriClip(
+        context: Context,
+        uriStr: String,
+        label: String = "Custom Walk-Up Clip",
+        maxSeconds: Int = 10,
+    ) {
+        stopImmediate()
+        playbackJob = scope.launch {
+            runCatching {
+                val uri = Uri.parse(uriStr)
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    setDataSource(context.applicationContext, uri)
+                    prepare()
+                }
+                activePlayer = mp
+                masterGain = 1.0f
+                applyCurrentVolume()
+                _nowPlaying.value = label
+                _isPlaying.value = true
+                mp.start()
+
+                val holdMs = (maxSeconds * 1000L - 1400L).coerceAtLeast(1500L)
+                var elapsed = 0L
+                while (elapsed < holdMs && mp.isPlaying) {
+                    delay(120L)
+                    elapsed += 120L
+                    applyCurrentVolume()
+                }
+                fadeOutAndStopInternal()
+            }.onFailure {
+                // Fallback to built-in hype walkup if URI permission expired
+                playStinger(context, "hype_beat", customLabel = label)
+            }
+        }
+    }
+
+    fun playStinger(context: Context, stingerKey: String, customLabel: String? = null) {
+        stopImmediate()
+        val notes = melodyForKey(stingerKey)
+        val title = customLabel
+            ?: STADIUM_SOUNDBOARD.find { it.first == stingerKey }?.second
+            ?: WALKUP_OPTIONS.find { it.first == stingerKey }?.second
+            ?: "Ballpark Organ"
+
+        playbackJob = scope.launch {
+            runCatching {
+                val sampleRate = 22050
+                val pcm = synthesizeSequence(notes, sampleRate)
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(pcm.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+
+                track.write(pcm, 0, pcm.size)
+                activeTrack = track
+                masterGain = 1.0f
+                applyCurrentVolume()
+                _nowPlaying.value = title
+                _isPlaying.value = true
+                track.play()
+
+                val totalMs = notes.sumOf { it.durationMs }.toLong() + 180L
+                var waited = 0L
+                while (waited < totalMs && activeTrack === track) {
+                    delay(100L)
+                    waited += 100L
+                    applyCurrentVolume()
+                }
+            }
+            if (activeTrack != null) {
+                stopImmediate()
+            }
+        }
+    }
+
+    fun fadeOutAndStop() {
+        scope.launch {
+            fadeOutAndStopInternal()
+        }
+    }
+
+    fun duckVolume(ducked: Boolean) {
+        isDuckedForPa = ducked
+        applyCurrentVolume()
+    }
+
+    private suspend fun fadeOutAndStopInternal() {
+        val steps = 10
+        for (i in steps downTo 1) {
+            masterGain = i / steps.toFloat()
+            applyCurrentVolume()
+            delay(110L)
+        }
+        stopImmediate()
+    }
+
+    fun stopImmediate() {
+        playbackJob?.cancel()
+        playbackJob = null
+        runCatching {
+            activePlayer?.stop()
+            activePlayer?.release()
+        }
+        activePlayer = null
+        runCatching {
+            activeTrack?.pause()
+            activeTrack?.flush()
+            activeTrack?.release()
+        }
+        activeTrack = null
+        masterGain = 1.0f
+        _isPlaying.value = false
+        _nowPlaying.value = ""
+    }
+
+    private fun applyCurrentVolume() {
+        val eff = (masterGain * if (isDuckedForPa) 0.22f else 0.92f).coerceIn(0f, 1f)
+        runCatching { activePlayer?.setVolume(eff, eff) }
+        runCatching { activeTrack?.setVolume(eff) }
+    }
+
+    private fun melodyForKey(key: String): List<NoteStep> = when (key) {
+        // Classic G4 - C5 - E5 - G5 (short) - E5 - G5 (held!)
+        "charge" -> listOf(
+            NoteStep(392.00, 130, 196.00),
+            NoteStep(523.25, 130, 261.63),
+            NoteStep(659.25, 130, 329.63),
+            NoteStep(783.99, 250, 392.00),
+            NoteStep(0.0, 55),
+            NoteStep(659.25, 120, 329.63),
+            NoteStep(783.99, 620, 523.25),
+        )
+        // Classic stadium organ clap-clap-clap-clap-clap riff
+        "organ_rally" -> listOf(
+            NoteStep(523.25, 150, 392.00),
+            NoteStep(0.0, 55),
+            NoteStep(523.25, 150, 392.00),
+            NoteStep(0.0, 55),
+            NoteStep(587.33, 140, 440.00),
+            NoteStep(659.25, 140, 493.88),
+            NoteStep(698.46, 140, 523.25),
+            NoteStep(659.25, 150, 493.88),
+            NoteStep(587.33, 150, 440.00),
+            NoteStep(523.25, 420, 392.00),
+        )
+        // Deep stadium home-run foghorn + major triad celebration blast!
+        "hr_horn" -> listOf(
+            NoteStep(130.81, 850, 196.00, brassMode = true),
+            NoteStep(0.0, 90),
+            NoteStep(130.81, 1150, 261.63, brassMode = true),
+            NoteStep(0.0, 70),
+            NoteStep(523.25, 180, 659.25),
+            NoteStep(659.25, 180, 783.99),
+            NoteStep(783.99, 520, 1046.50),
+        )
+        // Strikeout K stadium whistle chime (high B5 -> E6 -> G#6)
+        "strikeout_whistle" -> listOf(
+            NoteStep(987.77, 150, 493.88),
+            NoteStep(1318.51, 170, 659.25),
+            NoteStep(1661.22, 460, 830.61),
+        )
+        // "Take Me Out to the Ball Game" opening organ phrase (C4 -> C5 -> A4 -> G4 -> E4 -> G4 -> D4)
+        "seventh_stretch" -> listOf(
+            NoteStep(261.63, 340, 196.00),
+            NoteStep(523.25, 190, 329.63),
+            NoteStep(440.00, 190, 261.63),
+            NoteStep(392.00, 190, 261.63),
+            NoteStep(329.63, 190, 261.63),
+            NoteStep(392.00, 520, 246.94),
+            NoteStep(293.66, 520, 196.00),
+        )
+        "walkup_brass" -> listOf(
+            NoteStep(220.00, 220, 440.00, brassMode = true),
+            NoteStep(0.0, 45),
+            NoteStep(220.00, 140, 440.00, brassMode = true),
+            NoteStep(261.63, 220, 523.25, brassMode = true),
+            NoteStep(293.66, 220, 587.33, brassMode = true),
+            NoteStep(329.63, 580, 659.25, brassMode = true),
+        )
+        "power_chime" -> listOf(
+            NoteStep(329.63, 160, 493.88),
+            NoteStep(392.00, 160, 587.33),
+            NoteStep(440.00, 200, 659.25),
+            NoteStep(0.0, 50),
+            NoteStep(440.00, 160, 659.25),
+            NoteStep(523.25, 580, 783.99),
+        )
+        // High-energy walk-up hype riff
+        else -> listOf(
+            NoteStep(293.66, 170, 440.00, brassMode = true),
+            NoteStep(293.66, 150, 440.00, brassMode = true),
+            NoteStep(349.23, 190, 523.25, brassMode = true),
+            NoteStep(392.00, 210, 587.33, brassMode = true),
+            NoteStep(0.0, 45),
+            NoteStep(440.00, 240, 659.25, brassMode = true),
+            NoteStep(587.33, 560, 880.00, brassMode = true),
+        )
+    }
+
+    private fun synthesizeSequence(steps: List<NoteStep>, sampleRate: Int): ShortArray {
+        val totalSamples = steps.sumOf { (it.durationMs * sampleRate) / 1000 }
+        val out = ShortArray(totalSamples.coerceAtLeast(1))
+        var cursor = 0
+
+        for (step in steps) {
+            val count = (step.durationMs * sampleRate) / 1000
+            if (step.freqHz <= 1.0) {
+                cursor += count
+                continue
+            }
+            val attackSamples = min(count / 5, (sampleRate * 0.015).toInt()).coerceAtLeast(1)
+            val releaseSamples = min(count / 3, (sampleRate * 0.035).toInt()).coerceAtLeast(1)
+
+            for (i in 0 until count) {
+                if (cursor + i >= out.size) break
+                val t = i.toDouble() / sampleRate
+                // Smooth envelope so there are zero clicks between organ notes
+                val env = when {
+                    i < attackSamples -> i.toDouble() / attackSamples
+                    i > count - releaseSamples -> (count - i).toDouble() / releaseSamples
+                    else -> 1.0
+                }
+                val w1 = 2.0 * PI * step.freqHz * t
+                var sample = if (step.brassMode) {
+                    // Rich stadium brass horn harmonic stack
+                    0.50 * sin(w1) + 0.34 * sin(2.0 * w1) + 0.22 * sin(3.0 * w1) + 0.14 * sin(4.0 * w1)
+                } else {
+                    // Classic Hammond ballpark drawbar organ harmonic stack + subtle vibrato
+                    val vib = 1.0 + 0.003 * sin(2.0 * PI * 6.0 * t)
+                    val wv = w1 * vib
+                    0.52 * sin(wv) + 0.32 * sin(2.0 * wv) + 0.20 * sin(3.0 * wv) + 0.10 * sin(4.0 * wv)
+                }
+
+                if (step.chordHz > 1.0) {
+                    val wc = 2.0 * PI * step.chordHz * t
+                    sample = 0.65 * sample + 0.35 * (0.55 * sin(wc) + 0.28 * sin(2.0 * wc))
+                }
+
+                val scaled = (sample * env * 19500.0).toInt().coerceIn(-32000, 32000)
+                out[cursor + i] = scaled.toShort()
+            }
+            cursor += count
+        }
+        return out
+    }
+}

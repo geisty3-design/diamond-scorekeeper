@@ -1,0 +1,710 @@
+package com.chadgeist.diamondscorekeeper.ui.components
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.os.Build
+import android.provider.MediaStore
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas as ComposeCanvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cameraswitch
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
+import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
+import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
+import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
+import com.chadgeist.diamondscorekeeper.ui.theme.StrikeAmber
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
+import com.chadgeist.diamondscorekeeper.ui.theme.parseHexColor
+import kotlinx.coroutines.delay
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * Full-Screen CameraX Broadcast Viewfinder ("Scorebug Cam" on Pixel 10 Pro XL):
+ * - Overlays a live ESPN/MLB Network-style TV Scorebug right over the 1080p/4K viewfinder
+ * - Records highlight video clips to Photos/Movies + captures composite Scorebug-burned PNG photos
+ * - Includes inline translucent Ball / Strike / Swing buttons so you never miss scoring a pitch while filming!
+ */
+@SuppressLint("MissingPermission")
+@Composable
+fun ScorebugCameraSheet(
+    st: DerivedGameState,
+    onDismiss: () -> Unit,
+    onQuickPitch: (String) -> Unit,
+    onToast: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val tap = rememberHapticTap()
+
+    var useFrontCamera by remember { mutableStateOf(false) }
+    var zoomRatio by remember { mutableFloatStateOf(1f) }
+    var cameraRef by remember { mutableStateOf<Camera?>(null) }
+    var videoCaptureRef by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
+    var activeRecording by remember { mutableStateOf<Recording?>(null) }
+    var isRecording by remember { mutableStateOf(false) }
+    var recordSec by remember { mutableIntStateOf(0) }
+    var lastSavedVideoUri by remember { mutableStateOf<android.net.Uri?>(null) }
+
+    val previewView = remember {
+        PreviewView(context).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+    }
+
+    LaunchedEffect(isRecording) {
+        if (isRecording) {
+            recordSec = 0
+            while (isRecording) {
+                delay(1000L)
+                recordSec += 1
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, useFrontCamera) {
+        val providerFuture = ProcessCameraProvider.getInstance(context)
+        val executor = ContextCompat.getMainExecutor(context)
+        val listener = Runnable {
+            runCatching {
+                val provider = providerFuture.get()
+                val preview = Preview.Builder().build().also {
+                    it.surfaceProvider = previewView.surfaceProvider
+                }
+                val recorder = Recorder.Builder()
+                    .setQualitySelector(QualitySelector.from(Quality.FHD))
+                    .build()
+                val videoCapture = VideoCapture.withOutput(recorder)
+                val selector = if (useFrontCamera) {
+                    CameraSelector.DEFAULT_FRONT_CAMERA
+                } else {
+                    CameraSelector.DEFAULT_BACK_CAMERA
+                }
+                provider.unbindAll()
+                val cam = provider.bindToLifecycle(lifecycleOwner, selector, preview, videoCapture)
+                cameraRef = cam
+                videoCaptureRef = videoCapture
+                cam.cameraControl.setZoomRatio(zoomRatio)
+            }.onFailure { err ->
+                onToast("Camera init note: ${err.message}")
+            }
+        }
+        providerFuture.addListener(listener, executor)
+
+        onDispose {
+            runCatching { activeRecording?.stop() }
+            runCatching { providerFuture.get().unbindAll() }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = {
+            runCatching { activeRecording?.stop() }
+            onDismiss()
+        },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+        ) {
+            // 1. Live CameraX Viewfinder
+            AndroidView(
+                factory = { previewView },
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            // 2. Top Broadcast Header + Live ESPN/MLB TV Scorebug Overlay
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    // Authentic TV Broadcast Scorebug Box
+                    TvBroadcastScorebugOverlay(st = st)
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (isRecording) {
+                            Surface(
+                                shape = CircleShape,
+                                color = OutCrimson,
+                            ) {
+                                Text(
+                                    text = "● REC %02d:%02d".format(recordSec / 60, recordSec % 60),
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.65f),
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    runCatching { activeRecording?.stop() }
+                                    onDismiss()
+                                },
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Close Camera", tint = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Bottom Broadcast Camera Controls + Inline Pitch Clicker
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Inline Mini Pitch Strip so you can score pitches while filming!
+                if (!st.isOver) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.62f),
+                            modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CamQuickPitchChip("BALL", BallEmerald, Turf950) {
+                                    tap(); onQuickPitch("BALL")
+                                }
+                                CamQuickPitchChip("STRIKE", StrikeAmber, Turf950) {
+                                    tap(); onQuickPitch("CALLED_STRIKE")
+                                }
+                                CamQuickPitchChip("SWING", OutCrimson, Color.White) {
+                                    tap(); onQuickPitch("SWINGING_STRIKE")
+                                }
+                                CamQuickPitchChip("FOUL", Color.White.copy(alpha = 0.88f), Turf950) {
+                                    tap(); onQuickPitch("FOUL")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Shutter Row: Zoom | Snap Scorebug Photo | Record Video | Flip / Share
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // 1x / 2x Telephoto Zoom Toggle
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)
+                            .clip(CircleShape)
+                            .clickable {
+                                tap()
+                                val nextZoom = if (zoomRatio < 1.5f) 2.0f else 1.0f
+                                zoomRatio = nextZoom
+                                cameraRef?.cameraControl?.setZoomRatio(nextZoom)
+                            },
+                    ) {
+                        Text(
+                            text = "${zoomRatio.toInt()}x",
+                            color = Gold400,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
+
+                    // Burned Scorebug Broadcast Photo Capture & Share!
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.7f),
+                        modifier = Modifier
+                            .border(1.5.dp, Gold400, CircleShape)
+                            .clip(CircleShape)
+                            .clickable {
+                                tap()
+                                val frame = previewView.bitmap
+                                if (frame != null) {
+                                    captureAndShareCompositeScorebugPhoto(context, frame, st, onToast)
+                                } else {
+                                    onToast("Camera preview warming up — tap again in a moment")
+                                }
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(Icons.Rounded.PhotoCamera, contentDescription = "Scorebug Photo", tint = Gold400, modifier = Modifier.size(20.dp))
+                            Text("Bug Photo", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+
+                    // Record Highlight Video Clip Button
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isRecording) Color.White else OutCrimson,
+                        modifier = Modifier
+                            .size(64.dp)
+                            .border(3.dp, Color.White, CircleShape)
+                            .clip(CircleShape)
+                            .clickable {
+                                tap()
+                                if (isRecording) {
+                                    activeRecording?.stop()
+                                    activeRecording = null
+                                    isRecording = false
+                                } else {
+                                    val vc = videoCaptureRef ?: return@clickable
+                                    val fileName = "Diamond_${st.away.shortName}_vs_${st.home.shortName}_${System.currentTimeMillis()}.mp4"
+                                    val cv = ContentValues().apply {
+                                        put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                                        put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/DiamondScorekeeper")
+                                        }
+                                    }
+                                    val outOpts = MediaStoreOutputOptions.Builder(
+                                        context.contentResolver,
+                                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                                    ).setContentValues(cv).build()
+
+                                    var pending = vc.output.prepareRecording(context, outOpts)
+                                    val hasMic = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO,
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasMic) {
+                                        pending = pending.withAudioEnabled()
+                                    }
+                                    isRecording = true
+                                    activeRecording = pending.start(ContextCompat.getMainExecutor(context)) { ev ->
+                                        if (ev is VideoRecordEvent.Finalize) {
+                                            isRecording = false
+                                            if (!ev.hasError()) {
+                                                lastSavedVideoUri = ev.outputResults.outputUri
+                                                onToast("Highlight clip saved to Movies/DiamondScorekeeper!")
+                                            } else {
+                                                onToast("Video stop code: ${ev.error}")
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.FiberManualRecord,
+                                contentDescription = "Record Highlight Video",
+                                tint = if (isRecording) OutCrimson else Color.White,
+                                modifier = Modifier.size(32.dp),
+                            )
+                        }
+                    }
+
+                    // Share Last Video or Flip Camera
+                    if (lastSavedVideoUri != null && !isRecording) {
+                        Surface(
+                            shape = CircleShape,
+                            color = BallEmerald,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    val uri = lastSavedVideoUri ?: return@clickable
+                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                        type = "video/mp4"
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(share, "Share Highlight Video"))
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = "Share Clip", tint = Turf950, modifier = Modifier.size(18.dp))
+                                Text("Share Clip", color = Turf950, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                            }
+                        }
+                    } else {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    if (!isRecording) {
+                                        tap()
+                                        useFrontCamera = !useFrontCamera
+                                    }
+                                },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Cameraswitch, contentDescription = "Flip Lens", tint = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvBroadcastScorebugOverlay(st: DerivedGameState) {
+    val awayCol = parseHexColor(st.away.colorHex, Turf950)
+    val homeCol = parseHexColor(st.home.colorHex, Turf950)
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Turf950.copy(alpha = 0.88f),
+        shadowElevation = 8.dp,
+        modifier = Modifier.border(1.dp, Gold400.copy(alpha = 0.55f), RoundedCornerShape(16.dp)),
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                // Team Scores Stack
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ScorebugTeamStrip(
+                        shortName = st.away.shortName,
+                        runs = st.away.runs,
+                        teamColor = awayCol,
+                        isBatting = !st.isOver && st.offenseKey == "away",
+                    )
+                    ScorebugTeamStrip(
+                        shortName = st.home.shortName,
+                        runs = st.home.runs,
+                        teamColor = homeCol,
+                        isBatting = !st.isOver && st.offenseKey == "home",
+                    )
+                }
+
+                // Mini Base Diamond
+                ComposeCanvas(modifier = Modifier.size(38.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val pts = listOf(
+                        1 to Offset(w * 0.78f, h * 0.52f),
+                        2 to Offset(w * 0.50f, h * 0.22f),
+                        3 to Offset(w * 0.22f, h * 0.52f),
+                    )
+                    pts.forEach { (bNum, pt) ->
+                        val occ = st.bases[bNum] != null
+                        rotate(45f, pt) {
+                            drawRect(
+                                color = if (occ) Gold400 else Color.White.copy(alpha = 0.28f),
+                                topLeft = Offset(pt.x - 5.5f, pt.y - 5.5f),
+                                size = Size(11f, 11f),
+                            )
+                        }
+                    }
+                }
+
+                // Inning + Count + Outs
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (st.isOver) "FINAL" else "${if (st.half == "top") "▲" else "▼"} ${st.inning}",
+                        color = Gold400,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp,
+                    )
+                    Text(
+                        text = "${st.balls}-${st.strikes} • ${st.outs} OUT",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                    )
+                    val pCnt = st.currentPitcherStats?.pitches ?: 0
+                    Text(
+                        text = "P: $pCnt",
+                        color = Turf100,
+                        fontSize = 10.sp,
+                    )
+                }
+            }
+
+            // Bottom Ticker: Batter vs Pitcher
+            val batTxt = st.currentBatter?.let { "AB: #${it.number} ${it.name.substringAfterLast(' ')}" } ?: ""
+            val pitTxt = st.currentPitcher?.let { "P: #${it.number} ${it.name.substringAfterLast(' ')}" } ?: ""
+            if (batTxt.isNotBlank() || pitTxt.isNotBlank()) {
+                Text(
+                    text = listOf(batTxt, pitTxt).filter { it.isNotBlank() }.joinToString("  •  "),
+                    color = Turf100,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScorebugTeamStrip(
+    shortName: String,
+    runs: Int,
+    teamColor: Color,
+    isBatting: Boolean,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(44.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(teamColor)
+                .padding(horizontal = 5.dp, vertical = 2.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Text(
+                text = shortName.take(4),
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+            )
+        }
+        Text(
+            text = runs.toString(),
+            color = if (isBatting) Gold400 else Color.White,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.width(22.dp),
+        )
+    }
+}
+
+@Composable
+private fun CamQuickPitchChip(
+    label: String,
+    bg: Color,
+    fg: Color,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = bg,
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        )
+    }
+}
+
+/**
+ * Burns the live TV Scorebug directly onto the captured CameraX Bitmap frame and launches Android Share!
+ */
+private fun captureAndShareCompositeScorebugPhoto(
+    context: Context,
+    cameraFrame: Bitmap,
+    st: DerivedGameState,
+    onToast: (String) -> Unit,
+) {
+    runCatching {
+        val outBmp = cameraFrame.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(outBmp)
+        val scale = (outBmp.width / 1080f).coerceAtLeast(0.65f)
+
+        val pad = 34f * scale
+        val bugW = 470f * scale
+        val bugH = 165f * scale
+        val rect = RectF(pad, pad, pad + bugW, pad + bugH)
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.argb(232, 7, 22, 16)
+        }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Gold400.toArgb()
+            style = Paint.Style.STROKE
+            strokeWidth = 3f * scale
+        }
+        canvas.drawRoundRect(rect, 26f * scale, 26f * scale, bgPaint)
+        canvas.drawRoundRect(rect, 26f * scale, 26f * scale, borderPaint)
+
+        val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 30f * scale
+        }
+        val goldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Gold400.toArgb()
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 28f * scale
+        }
+
+        canvas.drawText("${st.away.shortName}  ${st.away.runs}", pad + 24f * scale, pad + 54f * scale, txtPaint)
+        canvas.drawText("${st.home.shortName}  ${st.home.runs}", pad + 24f * scale, pad + 102f * scale, txtPaint)
+
+        val innStr = if (st.isOver) "FINAL" else "${if (st.half == "top") "TOP" else "BOT"} ${st.inning}"
+        canvas.drawText(innStr, pad + 235f * scale, pad + 54f * scale, goldPaint)
+        txtPaint.textSize = 24f * scale
+        canvas.drawText("${st.balls}-${st.strikes} • ${st.outs} OUT", pad + 235f * scale, pad + 98f * scale, txtPaint)
+
+        // Base cushions mini graphic
+        val cx = pad + 185f * scale
+        val cy = pad + 72f * scale
+        val d = 14f * scale
+        listOf(
+            1 to (cx + d to cy),
+            2 to (cx to cy - d),
+            3 to (cx - d to cy),
+        ).forEach { (bNum, pt) ->
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (st.bases[bNum] != null) Gold400.toArgb() else android.graphics.Color.argb(90, 255, 255, 255)
+            }
+            val diamond = Path().apply {
+                moveTo(pt.first, pt.second - 8f * scale)
+                lineTo(pt.first + 8f * scale, pt.second)
+                lineTo(pt.first, pt.second + 8f * scale)
+                lineTo(pt.first - 8f * scale, pt.second)
+                close()
+            }
+            canvas.drawPath(diamond, p)
+        }
+
+        // Batter / Pitcher ticker
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Turf100.toArgb()
+            textSize = 20f * scale
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        }
+        val ticker = buildString {
+            st.currentBatter?.let { append("AB: #${it.number} ${it.name.substringAfterLast(' ')}   ") }
+            st.currentPitcher?.let { append("P: #${it.number} ${it.name.substringAfterLast(' ')} (${st.currentPitcherStats?.pitches ?: 0}P)") }
+        }
+        canvas.drawText(ticker, pad + 24f * scale, pad + 144f * scale, subPaint)
+
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val file = File(dir, "Diamond_BroadcastCam_${System.currentTimeMillis()}.png")
+        FileOutputStream(file).use { out -> outBmp.compress(Bitmap.CompressFormat.PNG, 96, out) }
+
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(share, "Share Broadcast Scorebug Photo"))
+    }.onFailure { err ->
+        onToast("Snapshot error: ${err.message}")
+    }
+}

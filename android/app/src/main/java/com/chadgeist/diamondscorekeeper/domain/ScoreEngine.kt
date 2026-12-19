@@ -154,6 +154,14 @@ object ScoreEngine {
         var disengagements = 0
         var paPitches = 0
         val currentPaPitchDots = mutableListOf<PaPitchDot>()
+        var firstPitchEpochMs = 0L
+        val pitcherCallHistory = mutableMapOf<String, MutableList<Boolean>>()
+        val pitcherFirstPitchTotals = mutableMapOf<String, Int>()
+        val pitcherTwoStrikeZones = mutableMapOf<String, MutableMap<Int, Int>>()
+        val pitcherTwoStrikeTypes = mutableMapOf<String, MutableMap<String, Int>>()
+        // IntArray(4): [ab, h, k, bb]
+        val pitcherVsLeft = mutableMapOf<String, IntArray>()
+        val pitcherVsRight = mutableMapOf<String, IntArray>()
         var isOver = game.status == "final"
         var endReason = if (isOver) "Final" else ""
 
@@ -320,6 +328,10 @@ object ScoreEngine {
             val pid = def.defense["P"]
             if (!pid.isNullOrBlank()) {
                 def.ensureCurrentPitcherRegistered()
+                pitcherCallHistory.getOrPut(pid) { mutableListOf() }.add(isStrike)
+                if (paPitches == 0) {
+                    pitcherFirstPitchTotals[pid] = (pitcherFirstPitchTotals[pid] ?: 0) + 1
+                }
                 def.pitcherStats[pid]?.let { ps ->
                     if (paPitches == 0 && isStrike) {
                         ps.firstPitchStrikes += 1
@@ -460,9 +472,26 @@ object ScoreEngine {
             val pStats = if (!pitcherId.isNullOrBlank()) def.pitcherStats[pitcherId] else null
 
             when (ev.type) {
+                "FIRST_PITCH_STAMP" -> {
+                    firstPitchEpochMs = ev.epochMs
+                    if (ev.epochMs > 0L) {
+                        playLog.add(PlayLogEntry(evIndex, inning, half, "Official First Pitch clock stamped"))
+                    }
+                }
+
                 "PITCH" -> {
                     creditFairPlay()
                     val isStrikeCall = ev.call != "BALL"
+                    if (!pitcherId.isNullOrBlank() && strikes == 2) {
+                        if (ev.pitchZone in 1..13) {
+                            val zMap = pitcherTwoStrikeZones.getOrPut(pitcherId) { mutableMapOf() }
+                            zMap[ev.pitchZone] = (zMap[ev.pitchZone] ?: 0) + 1
+                        }
+                        if (ev.pitchType.isNotBlank()) {
+                            val tMap = pitcherTwoStrikeTypes.getOrPut(pitcherId) { mutableMapOf() }
+                            tMap[ev.pitchType] = (tMap[ev.pitchType] ?: 0) + 1
+                        }
+                    }
                     currentPaPitchDots.add(
                         PaPitchDot(
                             seqNum = currentPaPitchDots.size + 1,
@@ -485,6 +514,12 @@ object ScoreEngine {
                         "BALL" -> {
                             balls += 1
                             if (balls >= 4 && rules.allowWalks && !rules.coachPitch) {
+                                if (!pitcherId.isNullOrBlank()) {
+                                    val pHand = def.findPlayer(pitcherId)?.throwsHand ?: "R"
+                                    val batLeft = batter.bats == "L" || (batter.bats == "S" && pHand == "R")
+                                    val splitArr = if (batLeft) pitcherVsLeft.getOrPut(pitcherId) { IntArray(4) } else pitcherVsRight.getOrPut(pitcherId) { IntArray(4) }
+                                    splitArr[3] += 1
+                                }
                                 applyForceWalkOrHbp("BB", "Walk (4 Balls)", evIndex, off, def, batter, slotIdx, bStats, pStats, pitcherId)
                             } else {
                                 playLog.add(PlayLogEntry(evIndex, inning, half, "Ball $balls$pitchMeta to #${batter.number} ${batter.name} ($balls-$strikes)"))
@@ -497,6 +532,13 @@ object ScoreEngine {
                         else -> {
                             strikes += 1
                             if (strikes >= 3) {
+                                if (!pitcherId.isNullOrBlank()) {
+                                    val pHand = def.findPlayer(pitcherId)?.throwsHand ?: "R"
+                                    val batLeft = batter.bats == "L" || (batter.bats == "S" && pHand == "R")
+                                    val splitArr = if (batLeft) pitcherVsLeft.getOrPut(pitcherId) { IntArray(4) } else pitcherVsRight.getOrPut(pitcherId) { IntArray(4) }
+                                    splitArr[0] += 1
+                                    splitArr[2] += 1
+                                }
                                 val kCode = if (ev.call == "CALLED_STRIKE") "KC" else "K"
                                 applySimpleStrikeout(kCode, evIndex, off, def, batter, slotIdx, bStats, pStats)
                             } else {
@@ -610,7 +652,17 @@ object ScoreEngine {
                     var runsOnPlay = 0
 
                     bStats.pa += 1
-                    if (code !in setOf("BB", "IBB", "HBP", "CI", "SAC", "SF")) bStats.ab += 1
+                    val isAbPlay = code !in setOf("BB", "IBB", "HBP", "CI", "SAC", "SF")
+                    if (isAbPlay) bStats.ab += 1
+                    if (!pitcherId.isNullOrBlank()) {
+                        val pHand = def.findPlayer(pitcherId)?.throwsHand ?: "R"
+                        val batLeft = batter.bats == "L" || (batter.bats == "S" && pHand == "R")
+                        val splitArr = if (batLeft) pitcherVsLeft.getOrPut(pitcherId) { IntArray(4) } else pitcherVsRight.getOrPut(pitcherId) { IntArray(4) }
+                        if (isAbPlay) splitArr[0] += 1
+                        if (code in setOf("1B", "BUNT1B", "2B", "3B", "HR")) splitArr[1] += 1
+                        if (code in setOf("K", "KC", "D3K")) splitArr[2] += 1
+                        if (code in setOf("BB", "IBB")) splitArr[3] += 1
+                    }
                     when (code) {
                         "1B", "BUNT1B" -> { bStats.h++; bStats.singles++; off.hits++; pStats?.let { it.h++ } }
                         "2B" -> { bStats.h++; bStats.doubles++; off.hits++; pStats?.let { it.h++ } }
@@ -936,6 +988,50 @@ object ScoreEngine {
             isOver = isOver,
         )
 
+        val scoutingReport = if (!curPid.isNullOrBlank() && curPitcherStats != null) {
+            val hist = pitcherCallHistory[curPid].orEmpty()
+            val totP = curPitcherStats.pitches
+            val overallStr = if (totP > 0) ((curPitcherStats.strikes * 100.0) / totP).roundToInt() else 0
+            val recentWindow = hist.takeLast(15)
+            val recentStr = if (recentWindow.isNotEmpty()) {
+                ((recentWindow.count { it } * 100.0) / recentWindow.size).roundToInt()
+            } else overallStr
+            val fpTot = max(pitcherFirstPitchTotals[curPid] ?: 0, curPitcherStats.firstPitchStrikes)
+            val fpPct = if (fpTot > 0) ((curPitcherStats.firstPitchStrikes * 100.0) / fpTot).roundToInt() else 0
+            val dropPts = overallStr - recentStr
+            val fatiguing = totP >= 24 && recentWindow.size >= 10 && (dropPts >= 14 || recentStr <= 43)
+            val headline = when {
+                fatiguing -> "Command Dropping: $recentStr% strikes over last ${recentWindow.size}P (down from $overallStr%)"
+                totP >= 15 && recentStr >= 66 -> "Locked In: $recentStr% strikes over last ${recentWindow.size}P"
+                totP > 0 -> "Overall Command: $overallStr% strikes • First-Pitch Strike $fpPct%"
+                else -> "Warming up — 0 pitches charted yet"
+            }
+            val topOutPitch = pitcherTwoStrikeTypes[curPid]?.maxByOrNull { it.value }?.key
+                ?: curPitcherStats.pitchTypeCounts.maxByOrNull { it.value }?.key
+                ?: "—"
+            val lArr = pitcherVsLeft[curPid] ?: IntArray(4)
+            val rArr = pitcherVsRight[curPid] ?: IntArray(4)
+            PitcherScoutingReport(
+                pitcherId = curPid,
+                pitcherName = curPitcher?.name ?: curPitcherStats.name,
+                totalPitches = totP,
+                overallStrikePct = overallStr,
+                firstPitchStrikes = curPitcherStats.firstPitchStrikes,
+                firstPitchTotal = fpTot,
+                firstPitchStrikePct = fpPct,
+                last15Count = recentWindow.size,
+                last15StrikePct = recentStr,
+                isFatiguing = fatiguing,
+                fatigueHeadline = headline,
+                twoStrikeZoneCounts = pitcherTwoStrikeZones[curPid]?.toMap().orEmpty(),
+                topPutAwayPitch = topOutPitch,
+                vsLeftLine = "${lArr[1]}-for-${lArr[0]} (${lArr[2]} K, ${lArr[3]} BB)",
+                vsRightLine = "${rArr[1]}-for-${rArr[0]} (${rArr[2]} K, ${rArr[3]} BB)",
+            )
+        } else null
+
+        val cleanCastCode = game.id.filter { it.isLetterOrDigit() }.takeLast(8).lowercase(Locale.US).ifBlank { "diamond1" }
+
         return DerivedGameState(
             sport = game.sport,
             rules = rules,
@@ -968,6 +1064,9 @@ object ScoreEngine {
             currentPitcher = curPitcher,
             currentPitcherStats = curPitcherStats,
             currentPaPitches = currentPaPitchDots.toList(),
+            firstPitchEpochMs = firstPitchEpochMs,
+            liveCastId = cleanCastCode,
+            pitcherScouting = scoutingReport,
             playLog = playLog,
         )
     }
@@ -1773,5 +1872,254 @@ object ScoreEngine {
                 lastOutingSummary = lastNote,
             )
         }
+    }
+
+    // =========================================================================
+    // v7.0.0: SMART LINEUP OPTIMIZER, TOURNAMENT STANDINGS & PLAYER CAREER CARDS
+    // =========================================================================
+
+    /**
+     * Sabermetric 1-9+ Batting Order Optimizer:
+     * Orders [team]'s roster using real season OBP, QAB%, OPS, SLG, and SB (with smart positional
+     * fallback when a team is starting Game 1 of a new season).
+     */
+    fun optimizeLineupFromSeasonStats(
+        team: TeamModel,
+        allGames: List<GameModel>,
+    ): List<PlayerModel> {
+        if (team.players.size <= 2) return team.players
+        val summary = aggregateTeamSeasonStats(team, allGames)
+        val rowById = summary.battingRows.associateBy { it.playerId }
+        val hasRealPas = summary.battingRows.any { it.pa >= 2 }
+
+        if (!hasRealPas) {
+            val archetypeOrder = mapOf(
+                "CF" to 1, "SS" to 2, "2B" to 3, "3B" to 4, "1B" to 5,
+                "RF" to 6, "DH" to 7, "DP" to 7, "LF" to 8, "C" to 9, "P" to 10,
+            )
+            return team.players.sortedBy { archetypeOrder[it.primaryPos] ?: 6 }
+        }
+
+        fun parseRate(s: String): Double = s.toDoubleOrNull()
+            ?: ("0$s").toDoubleOrNull()
+            ?: 0.0
+
+        val pool = team.players.toMutableList()
+        val ordered = mutableListOf<PlayerModel>()
+
+        fun pickBest(scoreFn: (PlayerModel) -> Double): PlayerModel? {
+            if (pool.isEmpty()) return null
+            val best = pool.maxByOrNull(scoreFn) ?: return null
+            pool.remove(best)
+            return best
+        }
+
+        // #1 Leadoff: OBP + Stolen Base speed
+        pickBest { p ->
+            val r = rowById[p.id]
+            val obp = if (r != null) parseRate(r.obp) else 0.0
+            obp * 2.2 + (r?.sb ?: 0) * 0.035 + (if (p.primaryPos in setOf("CF", "SS", "2B")) 0.02 else 0.0)
+        }?.let { ordered.add(it) }
+
+        // #2 Contact / Quality At-Bat Table-Setter
+        pickBest { p ->
+            val r = rowById[p.id]
+            val obp = if (r != null) parseRate(r.obp) else 0.0
+            val qabRate = if (r != null && r.pa > 0) r.qab.toDouble() / r.pa else 0.0
+            obp * 1.4 + qabRate * 0.9 + (if (r != null) parseRate(r.avg) * 0.5 else 0.0)
+        }?.let { ordered.add(it) }
+
+        // #3 Best Complete Hitter (OPS + AVG)
+        pickBest { p ->
+            val r = rowById[p.id]
+            if (r != null) parseRate(r.ops) * 1.4 + parseRate(r.avg) * 0.8 else 0.0
+        }?.let { ordered.add(it) }
+
+        // #4 Cleanup Power (SLG + HR/XBH + RBI)
+        pickBest { p ->
+            val r = rowById[p.id]
+            if (r != null) {
+                parseRate(r.slg) * 1.8 + r.hr * 0.08 + r.doubles * 0.03 + r.rbi * 0.02
+            } else 0.0
+        }?.let { ordered.add(it) }
+
+        // #5 Run Producer (OPS + RBI)
+        pickBest { p ->
+            val r = rowById[p.id]
+            if (r != null) parseRate(r.ops) * 1.3 + r.rbi * 0.025 else 0.0
+        }?.let { ordered.add(it) }
+
+        // Remaining slots sorted by OPS descending
+        val rest = pool.sortedByDescending { p ->
+            val r = rowById[p.id]
+            if (r != null) parseRate(r.ops) else 0.0
+        }
+        ordered.addAll(rest)
+        return ordered
+    }
+
+    /**
+     * Pool-Play & Season Standings Builder with Travel Tournament Tiebreakers
+     * (Win% -> Runs Allowed -> Run Differential).
+     */
+    fun buildTournamentStandings(
+        games: List<GameModel>,
+        seasonFilter: String = "",
+    ): List<StandingsClubRow> {
+        val scoped = if (seasonFilter.isBlank()) {
+            games
+        } else {
+            games.filter { it.rules.seasonTag.equals(seasonFilter, ignoreCase = true) }
+        }
+        if (scoped.isEmpty()) return emptyList()
+
+        class ClubAcc(
+            val key: String,
+            var name: String,
+            var shortName: String,
+            var colorHex: String,
+            var w: Int = 0,
+            var l: Int = 0,
+            var t: Int = 0,
+            var gp: Int = 0,
+            var rf: Int = 0,
+            var ra: Int = 0,
+        )
+
+        val map = linkedMapOf<String, ClubAcc>()
+
+        scoped.forEach { g ->
+            val st = deriveGameState(g)
+            val aKey = g.away.teamId?.takeIf { it.isNotBlank() } ?: g.away.name
+            val hKey = g.home.teamId?.takeIf { it.isNotBlank() } ?: g.home.name
+            val aAcc = map.getOrPut(aKey) { ClubAcc(aKey, st.away.name, st.away.shortName, st.away.colorHex) }
+            val hAcc = map.getOrPut(hKey) { ClubAcc(hKey, st.home.name, st.home.shortName, st.home.colorHex) }
+
+            aAcc.gp += 1
+            hAcc.gp += 1
+            aAcc.rf += st.away.runs
+            aAcc.ra += st.home.runs
+            hAcc.rf += st.home.runs
+            hAcc.ra += st.away.runs
+
+            if (st.isOver || g.status == "final") {
+                when {
+                    st.away.runs > st.home.runs -> { aAcc.w++; hAcc.l++ }
+                    st.home.runs > st.away.runs -> { hAcc.w++; aAcc.l++ }
+                    else -> { aAcc.t++; hAcc.t++ }
+                }
+            }
+        }
+
+        return map.values.map { c ->
+            val decisions = c.w + c.l + c.t
+            val pctNum = if (decisions > 0) (c.w + 0.5 * c.t) / decisions else 0.0
+            val raPerG = if (c.gp > 0) String.format(Locale.US, "%.1f", c.ra.toDouble() / c.gp) else "0.0"
+            StandingsClubRow(
+                clubKey = c.key,
+                teamName = c.name,
+                shortName = c.shortName,
+                colorHex = c.colorHex,
+                wins = c.w,
+                losses = c.l,
+                ties = c.t,
+                gp = c.gp,
+                winPct = fmtRate(c.w + 0.5 * c.t, decisions.toDouble()),
+                runsFor = c.rf,
+                runsAgainst = c.ra,
+                runDiff = c.rf - c.ra,
+                raPerGame = raPerG,
+            ) to pctNum
+        }.sortedWith(
+            compareByDescending<Pair<StandingsClubRow, Double>> { it.second }
+                .thenBy { it.first.runsAgainst }
+                .thenByDescending { it.first.runDiff }
+        ).map { it.first }
+    }
+
+    /**
+     * Builds a Baseball-Card style Player Career Profile with hit streaks, milestone badges, and spray tendency.
+     */
+    fun buildPlayerCareerCard(
+        player: PlayerModel,
+        team: TeamModel,
+        allGames: List<GameModel>,
+    ): PlayerCareerCard {
+        val summary = aggregateTeamSeasonStats(team, allGames)
+        val bRow = summary.battingRows.find { it.playerId == player.id }
+        val pRow = summary.pitchingRows.find { it.playerId == player.id }
+        val spray = collectBatterSprayTendency(player.id, allGames)
+
+        // Compute active hitting streak & multi-hit count across chronological team games
+        var hitStreak = 0
+        var onBaseStreak = 0
+        var multiHitGames = 0
+        allGames.filter { it.away.teamId == team.id || it.home.teamId == team.id }
+            .sortedBy { it.date }
+            .forEach { g ->
+                val st = deriveGameState(g)
+                val side = if (g.away.teamId == team.id) st.away else st.home
+                val bs = side.batterStats[player.id]
+                if (bs != null && bs.pa > 0) {
+                    if (bs.h >= 2) multiHitGames++
+                    if (bs.h > 0) hitStreak++ else if (bs.ab > 0) hitStreak = 0
+                    if (bs.h + bs.bb + bs.hbp > 0) onBaseStreak++ else onBaseStreak = 0
+                }
+            }
+
+        val streakBadge = when {
+            hitStreak >= 2 -> "🔥 $hitStreak-Game Hit Streak"
+            onBaseStreak >= 3 -> "⚡ $onBaseStreak-Game On-Base Streak"
+            (pRow?.k ?: 0) >= 5 -> "🎯 Strikeout Artist (${pRow?.k} K)"
+            else -> "⚾ Ready for First Pitch"
+        }
+
+        val milestones = buildList {
+            if ((bRow?.hr ?: 0) > 0) add("💣 ${bRow?.hr} Career HR")
+            if (multiHitGames > 0) add("🔥 $multiHitGames Multi-Hit ${if (multiHitGames == 1) "Game" else "Games"}")
+            if ((bRow?.sb ?: 0) >= 2) add("⚡ ${bRow?.sb} Stolen Bases")
+            if ((bRow?.rbi ?: 0) >= 3) add("🏆 ${bRow?.rbi} Runs Batted In")
+            if ((pRow?.k ?: 0) >= 3) add("🎯 ${pRow?.k} Pitching Strikeouts")
+            if ((pRow?.maxMph ?: 0) > 0) add("🚀 Peak ${pRow?.maxMph} MPH")
+            if (player.isTwoWay) add("⭐ Two-Way Player")
+        }
+
+        val posSummary = buildString {
+            append(player.primaryPos.ifBlank { "UTIL" })
+            if (player.secondaryPos.isNotBlank()) append(" / ${player.secondaryPos}")
+        }
+
+        return PlayerCareerCard(
+            playerId = player.id,
+            number = player.number,
+            name = player.name,
+            teamName = team.name,
+            teamShort = team.shortName,
+            colorHex = team.colorHex,
+            posSummary = posSummary,
+            batsThrows = "Bats ${player.bats} • Throws ${player.throwsHand}",
+            age = player.age,
+            gp = bRow?.gp ?: pRow?.app ?: 0,
+            avg = bRow?.avg ?: ".000",
+            obp = bRow?.obp ?: ".000",
+            slg = bRow?.slg ?: ".000",
+            ops = bRow?.ops ?: ".000",
+            hits = bRow?.h ?: 0,
+            hr = bRow?.hr ?: 0,
+            rbi = bRow?.rbi ?: 0,
+            runs = bRow?.r ?: 0,
+            sb = bRow?.sb ?: 0,
+            bb = bRow?.bb ?: 0,
+            qabPct = bRow?.qabPct ?: "0%",
+            pitchApp = pRow?.app ?: 0,
+            ip = pRow?.ip ?: "0.0",
+            era = pRow?.era ?: "0.00",
+            whip = pRow?.whip ?: "0.00",
+            pitchK = pRow?.k ?: 0,
+            maxMph = pRow?.maxMph ?: 0,
+            streakBadge = streakBadge,
+            milestones = milestones,
+            spray = spray,
+        )
     }
 }

@@ -320,10 +320,57 @@ fun NewGameScreen(
                 )
             }
 
+            // Season / Tournament Grouping & Travel Tournament Time-Limit Presets
+            ModernTextField(
+                value = rules.seasonTag,
+                onValueChange = { rules = rules.copy(seasonTag = it) },
+                label = "Season or Tournament Name (Optional, e.g. Memorial Day Classic)",
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf("Spring Rec", "Weekend Tourney", "District Playoffs", "MLB 2026").forEach { presetTag ->
+                    FilterChip(
+                        selected = rules.seasonTag == presetTag,
+                        onClick = {
+                            rules = rules.copy(seasonTag = if (rules.seasonTag == presetTag) "" else presetTag)
+                        },
+                        label = { Text(presetTag) },
+                    )
+                }
+            }
+
+            Text(
+                text = "Tournament Game-Clock Cutoff",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(
+                    Triple("Untimed", 0, 0),
+                    Triple("1:30 No-New", 90, 0),
+                    Triple("1:45 No-New", 105, 0),
+                    Triple("1:45 + 2:00 Drop", 105, 120),
+                    Triple("2:00 No-New", 120, 0),
+                ).forEach { (lbl, noNew, drop) ->
+                    FilterChip(
+                        selected = rules.noNewInningMin == noNew && rules.dropDeadMin == drop,
+                        onClick = { rules = rules.copy(noNewInningMin = noNew, dropDeadMin = drop) },
+                        label = { Text(lbl) },
+                    )
+                }
+            }
+
             // Collapsible Rule Overrides Summary & Accordion
             val ruleSummary = remember(rules) {
                 buildString {
                     append("${rules.innings} Inn • ${rules.lineupMode.uppercase()}")
+                    if (rules.noNewInningMin > 0) append(" • ${rules.noNewInningMin}m Clock")
                     if (rules.runCapPerInning > 0) append(" • ${rules.runCapPerInning}R Cap")
                     if (rules.proRules) append(" • Pro Clock/ABS")
                     if (rules.trackPitchLimits) append(" • Pitch Smart")
@@ -508,9 +555,20 @@ fun NewGameScreen(
             ) {
                 Text("Starting Lineup & Defense", style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SmallActionPill(
+                        text = "⚡ Smart Order",
+                        icon = Icons.Rounded.Bolt,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        onClick = {
+                            if (awayTeam != null) awaySetup = vm.buildSmartOptimizedSideSetup(awayTeam, rules, awaySpId)
+                            if (homeTeam != null) homeSetup = vm.buildSmartOptimizedSideSetup(homeTeam, rules, homeSpId)
+                            vm.showToast("Ordered 1-9 lineups by season OBP, QAB%, OPS & SLG!")
+                        },
+                    )
                     if (rules.lineupMode == "continuous") {
                         SmallActionPill(
-                            text = "⚡ Fair-Play",
+                            text = "Fair-Play",
                             icon = Icons.Rounded.AutoAwesome,
                             onClick = {
                                 if (awayTeam != null) awaySetup = vm.buildDefaultSideSetup(awayTeam, rules, awaySpId, useSeasonFairPlay = true)
@@ -519,7 +577,6 @@ fun NewGameScreen(
                             },
                         )
                     }
-                    StatusCapsule(text = rules.lineupMode.uppercase())
                 }
             }
 
