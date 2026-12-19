@@ -1,5 +1,7 @@
 package com.chadgeist.diamondscorekeeper.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,18 +15,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,24 +42,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.chadgeist.diamondscorekeeper.domain.GameRules
 import com.chadgeist.diamondscorekeeper.domain.GameSideSetup
-import com.chadgeist.diamondscorekeeper.domain.LineupSlot
 import com.chadgeist.diamondscorekeeper.domain.Presets
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.domain.TeamModel
 import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
 import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
+import com.chadgeist.diamondscorekeeper.ui.components.DatePickerPillField
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveScreenHeader
+import com.chadgeist.diamondscorekeeper.ui.components.JerseyAvatarBadge
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
 import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
 import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
 import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
+import com.chadgeist.diamondscorekeeper.ui.components.TeamCrestBadge
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
@@ -70,6 +79,7 @@ fun NewGameScreen(
     var rules by remember {
         mutableStateOf(Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules)
     }
+    var showRuleOverrides by remember { mutableStateOf(false) }
 
     var dateStr by remember { mutableStateOf(ScoreEngine.todayIso()) }
     var location by remember { mutableStateOf("Field 1") }
@@ -136,7 +146,7 @@ fun NewGameScreen(
         ExpressiveScreenHeader(
             eyebrow = "GAME SETUP & AUTOPILOT",
             title = "Start New Game",
-            subtitle = "1-tap a live MLB/MiLB game from today's slate, or customize any Baseball / Fastpitch matchup below.",
+            subtitle = "1-tap a live MLB/MiLB game from the calendar slate, or build a custom Baseball / Fastpitch matchup.",
         )
 
         // Pre-Game Autopilot: Live MLB & MiLB Daily Slate (1-Tap Probable Pitchers + Posted Lineups)
@@ -163,21 +173,24 @@ fun NewGameScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                ModernTextField(
-                    value = slateDateInput,
-                    onValueChange = { slateDateInput = it },
-                    label = "Slate Date (YYYY-MM-DD)",
+                DatePickerPillField(
+                    label = "Slate Date",
+                    dateIso = slateDateInput,
+                    onDateSelected = { picked ->
+                        slateDateInput = picked
+                        vm.loadProSchedule(picked)
+                    },
                     modifier = Modifier.weight(1f),
                 )
                 SmallActionPill(
-                    text = "Load Slate",
+                    text = "Load",
                     icon = Icons.Rounded.Bolt,
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     onClick = { vm.loadProSchedule(slateDateInput) },
                 )
                 SmallActionPill(
-                    text = "Jul 4 Slate",
+                    text = "Jul 4",
                     onClick = {
                         slateDateInput = "2026-07-04"
                         vm.loadProSchedule("2026-07-04")
@@ -236,7 +249,7 @@ fun NewGameScreen(
                             )
                         }
                         SmallActionPill(
-                            text = "⚡ Auto-Score",
+                            text = "⚡ Score",
                             containerColor = BallEmerald.copy(alpha = 0.25f),
                             contentColor = MaterialTheme.colorScheme.onSurface,
                             enabled = !state.isAutoLaunchingProGame,
@@ -289,11 +302,14 @@ fun NewGameScreen(
                 fontWeight = FontWeight.SemiBold,
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ModernTextField(
-                    value = dateStr,
-                    onValueChange = { dateStr = it },
-                    label = "Date (YYYY-MM-DD)",
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DatePickerPillField(
+                    label = "Game Date",
+                    dateIso = dateStr,
+                    onDateSelected = { dateStr = it },
                     modifier = Modifier.weight(1f),
                 )
                 ModernTextField(
@@ -303,11 +319,164 @@ fun NewGameScreen(
                     modifier = Modifier.weight(1f),
                 )
             }
+
+            // Collapsible Rule Overrides Summary & Accordion
+            val ruleSummary = remember(rules) {
+                buildString {
+                    append("${rules.innings} Inn • ${rules.lineupMode.uppercase()}")
+                    if (rules.runCapPerInning > 0) append(" • ${rules.runCapPerInning}R Cap")
+                    if (rules.proRules) append(" • Pro Clock/ABS")
+                    if (rules.trackPitchLimits) append(" • Pitch Smart")
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { showRuleOverrides = !showRuleOverrides },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "Active Rules",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = ruleSummary,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = if (showRuleOverrides) "Hide" else "Customize",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Icon(
+                            imageVector = if (showRuleOverrides) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = "Toggle Rule Overrides",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = showRuleOverrides) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SegmentedPillRow(
+                        options = listOf(
+                            "continuous" to "Continuous",
+                            "dh" to "Pro DH",
+                            "standard9" to "Bat 9",
+                            "dpflex" to "DP/FLEX",
+                        ),
+                        selected = rules.lineupMode,
+                        onSelect = { rules = rules.copy(lineupMode = it) },
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ModernTextField(
+                            value = rules.innings.toString(),
+                            onValueChange = { v ->
+                                v.filter(Char::isDigit).toIntOrNull()?.let { inn ->
+                                    rules = rules.copy(innings = inn.coerceIn(1, 15))
+                                }
+                            },
+                            label = "Regulation Innings",
+                            modifier = Modifier.weight(1f),
+                        )
+                        ModernTextField(
+                            value = rules.runCapPerInning.toString(),
+                            onValueChange = { v ->
+                                val cap = v.filter(Char::isDigit).toIntOrNull() ?: 0
+                                rules = rules.copy(runCapPerInning = cap.coerceIn(0, 20))
+                            },
+                            label = "Run Cap / Inn (0=Off)",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    RuleSwitchRow(
+                        title = "Pro MLB / MiLB Rules Bar (Pitch Clock, Disengage, Mound Visits, ABS)",
+                        checked = rules.proRules,
+                        onCheckedChange = { on ->
+                            rules = rules.copy(
+                                proRules = on,
+                                threeBatterMinimum = on,
+                                disengagementLimit = if (on) 2 else 0,
+                                moundVisitLimit = if (on) 4 else 0,
+                                absChallengeLimit = if (on) 2 else 0,
+                                replayChallengeLimit = if (on) 1 else 0,
+                            )
+                        },
+                    )
+                    RuleSwitchRow(
+                        title = "Pitch Smart / Little League Pitch-Limit Alerts",
+                        checked = rules.trackPitchLimits,
+                        onCheckedChange = { rules = rules.copy(trackPitchLimits = it) },
+                    )
+                    RuleSwitchRow(
+                        title = "Extra-Inning Tiebreaker Runner on 2nd Base",
+                        checked = rules.tiebreakerRunnerOn2nd,
+                        onCheckedChange = { rules = rules.copy(tiebreakerRunnerOn2nd = it) },
+                    )
+                    RuleSwitchRow(
+                        title = "Dropped 3rd Strike Active",
+                        checked = rules.droppedThirdStrike,
+                        onCheckedChange = { rules = rules.copy(droppedThirdStrike = it) },
+                    )
+                    RuleSwitchRow(
+                        title = "4 Outfielders (10 Defenders)",
+                        checked = rules.fourOutfielders,
+                        onCheckedChange = { rules = rules.copy(fourOutfielders = it) },
+                    )
+                }
+            }
         }
 
         // Matchup & Starting Pitchers Card
         BentoCard {
-            Text("Matchup & Starting Pitchers", style = MaterialTheme.typography.titleMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Matchup & Starting Pitchers", style = MaterialTheme.typography.titleMedium)
+                if (awayTeam != null && homeTeam != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        TeamCrestBadge(shortName = awayTeam.shortName, colorHex = awayTeam.colorHex, size = 28.dp)
+                        Text("@", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        TeamCrestBadge(shortName = homeTeam.shortName, colorHex = homeTeam.colorHex, size = 28.dp)
+                    }
+                }
+            }
 
             TeamAndPitcherSelector(
                 label = "Visitor (Bats Top)",
@@ -341,7 +510,7 @@ fun NewGameScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (rules.lineupMode == "continuous") {
                         SmallActionPill(
-                            text = "⚡ Fair-Play Balance",
+                            text = "⚡ Fair-Play",
                             icon = Icons.Rounded.AutoAwesome,
                             onClick = {
                                 if (awayTeam != null) awaySetup = vm.buildDefaultSideSetup(awayTeam, rules, awaySpId, useSeasonFairPlay = true)
@@ -350,11 +519,7 @@ fun NewGameScreen(
                             },
                         )
                     }
-                    Text(
-                        text = "Mode: ${rules.lineupMode.uppercase()}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    StatusCapsule(text = rules.lineupMode.uppercase())
                 }
             }
 
@@ -368,6 +533,12 @@ fun NewGameScreen(
             )
 
             val activeSetup = if (editingLineupSide == "away") awaySetup else homeSetup
+            val activeTeamColor = if (editingLineupSide == "away") {
+                awayTeam?.colorHex ?: "#183829"
+            } else {
+                homeTeam?.colorHex ?: "#183829"
+            }
+
             if (activeSetup != null) {
                 val posChoices = remember(rules.fourOutfielders, rules.lineupMode) {
                     buildList {
@@ -386,19 +557,30 @@ fun NewGameScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (slot.isFlexOnly) "FLEX • #${slot.number} ${slot.name}"
-                                    else "${idx + 1}. #${slot.number} ${slot.name} (${slot.bats}/${slot.throwsHand})",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                JerseyAvatarBadge(
+                                    number = slot.number,
+                                    teamColorHex = activeTeamColor,
+                                    size = 36.dp,
                                 )
-                                Text(
-                                    text = "Pos: ${slot.startPos.ifBlank { "BN" }} • Age ${slot.age}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (slot.isFlexOnly) "FLEX • ${slot.name}"
+                                        else "${idx + 1}. ${slot.name} (${slot.bats}/${slot.throwsHand})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "Defense: ${slot.startPos.ifBlank { "BN" }} • Age ${slot.age}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 SmallActionPill(
@@ -435,79 +617,6 @@ fun NewGameScreen(
                     }
                 }
             }
-        }
-
-        // Fine-Tune Rule Toggles Card
-        BentoCard {
-            Text("Rule Overrides", style = MaterialTheme.typography.titleMedium)
-
-            SegmentedPillRow(
-                options = listOf(
-                    "continuous" to "Continuous",
-                    "dh" to "Pro DH",
-                    "standard9" to "Bat 9",
-                    "dpflex" to "DP/FLEX",
-                ),
-                selected = rules.lineupMode,
-                onSelect = { rules = rules.copy(lineupMode = it) },
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ModernTextField(
-                    value = rules.innings.toString(),
-                    onValueChange = { v ->
-                        v.filter(Char::isDigit).toIntOrNull()?.let { inn ->
-                            rules = rules.copy(innings = inn.coerceIn(1, 15))
-                        }
-                    },
-                    label = "Regulation Innings",
-                    modifier = Modifier.weight(1f),
-                )
-                ModernTextField(
-                    value = rules.runCapPerInning.toString(),
-                    onValueChange = { v ->
-                        val cap = v.filter(Char::isDigit).toIntOrNull() ?: 0
-                        rules = rules.copy(runCapPerInning = cap.coerceIn(0, 20))
-                    },
-                    label = "Run Cap / Inn (0=Off)",
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            RuleSwitchRow(
-                title = "Pro MLB / MiLB Rules Bar (Pitch Clock, Disengage, Mound Visits, ABS)",
-                checked = rules.proRules,
-                onCheckedChange = { on ->
-                    rules = rules.copy(
-                        proRules = on,
-                        threeBatterMinimum = on,
-                        disengagementLimit = if (on) 2 else 0,
-                        moundVisitLimit = if (on) 4 else 0,
-                        absChallengeLimit = if (on) 2 else 0,
-                        replayChallengeLimit = if (on) 1 else 0,
-                    )
-                },
-            )
-            RuleSwitchRow(
-                title = "Pitch Smart / Little League Pitch-Limit Alerts",
-                checked = rules.trackPitchLimits,
-                onCheckedChange = { rules = rules.copy(trackPitchLimits = it) },
-            )
-            RuleSwitchRow(
-                title = "Extra-Inning Tiebreaker Runner on 2nd Base",
-                checked = rules.tiebreakerRunnerOn2nd,
-                onCheckedChange = { rules = rules.copy(tiebreakerRunnerOn2nd = it) },
-            )
-            RuleSwitchRow(
-                title = "Dropped 3rd Strike Active",
-                checked = rules.droppedThirdStrike,
-                onCheckedChange = { rules = rules.copy(droppedThirdStrike = it) },
-            )
-            RuleSwitchRow(
-                title = "4 Outfielders (10 Defenders)",
-                checked = rules.fourOutfielders,
-                onCheckedChange = { rules = rules.copy(fourOutfielders = it) },
-            )
         }
 
         ExpressivePrimaryButton(
@@ -553,7 +662,10 @@ private fun TeamAndPitcherSelector(
                 FilterChip(
                     selected = tm.id == selectedTeam?.id,
                     onClick = { onSelectTeam(tm) },
-                    label = { Text("${tm.shortName} • ${tm.name}") },
+                    leadingIcon = {
+                        TeamCrestBadge(shortName = tm.shortName, colorHex = tm.colorHex, size = 22.dp)
+                    },
+                    label = { Text(tm.name) },
                 )
             }
         }
@@ -574,7 +686,14 @@ private fun TeamAndPitcherSelector(
                     FilterChip(
                         selected = pl.id == selectedPitcherId,
                         onClick = { onSelectPitcher(pl.id) },
-                        label = { Text("#${pl.number} ${pl.name} (${pl.primaryPos})") },
+                        leadingIcon = {
+                            JerseyAvatarBadge(
+                                number = pl.number,
+                                teamColorHex = selectedTeam.colorHex,
+                                size = 22.dp,
+                            )
+                        },
+                        label = { Text("${pl.name} (${pl.primaryPos})") },
                     )
                 }
             }

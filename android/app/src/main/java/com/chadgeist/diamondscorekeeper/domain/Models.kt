@@ -548,6 +548,14 @@ data class PlayLogEntry(
     val summary: String,
 )
 
+data class PaPitchDot(
+    val seqNum: Int,
+    val call: String, // "BALL" | "CALLED_STRIKE" | "SWINGING_STRIKE" | "FOUL"
+    val zone: Int, // 0=auto, 1..9=strike box, 10..13=chase
+    val pitchType: String,
+    val velocityMph: Int,
+)
+
 data class ThreeBatterStatus(
     val bf: Int,
     val completedHalf: Boolean,
@@ -616,6 +624,7 @@ data class DerivedGameState(
     val onDeckBatter: LineupSlot?,
     val currentPitcher: LineupSlot?,
     val currentPitcherStats: PitcherStats?,
+    val currentPaPitches: List<PaPitchDot> = emptyList(),
     val playLog: List<PlayLogEntry>,
 )
 

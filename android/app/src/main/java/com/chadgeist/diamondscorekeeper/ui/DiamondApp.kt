@@ -57,7 +57,6 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SportsBaseball
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Watch
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,7 +67,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -94,7 +92,9 @@ import com.chadgeist.diamondscorekeeper.BuildConfig
 import com.chadgeist.diamondscorekeeper.domain.PitcherRestRow
 import com.chadgeist.diamondscorekeeper.network.AppUpdater
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
+import com.chadgeist.diamondscorekeeper.ui.components.JerseyAvatarBadge
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
+import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
 import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
 import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
@@ -494,390 +494,363 @@ fun DiamondApp(
     }
 
     // =========================================================================
-    // AUTOPILOT CONTROL HUB DIALOG (ALL 4 AUTOMATION PILLARS)
+    // AUTOPILOT CONTROL HUB BOTTOM SHEET (ALL 4 AUTOMATION PILLARS)
     // =========================================================================
     if (showAutopilotDialog) {
         val ap = state.autopilot
-        AlertDialog(
-            onDismissRequest = { showAutopilotDialog = false },
-            shape = RoundedCornerShape(30.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text("Ballpark Autopilot Hub", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        StatusCapsule(
-                            text = "${ap.activeCount}/6 AUTOMATIONS ACTIVE",
-                            containerColor = if (ap.activeCount > 0) BallEmerald else MaterialTheme.colorScheme.surfaceContainerHighest,
-                            contentColor = if (ap.activeCount > 0) Turf950 else MaterialTheme.colorScheme.onSurface,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            SmallActionPill(text = "All ON", onClick = { vm.setAllAutopilot(true) })
-                            SmallActionPill(text = "Manual", onClick = { vm.setAllAutopilot(false) })
-                        }
-                    }
-
-                    AutopilotSwitchTile(
-                        title = "1-Tap Unambiguous Plays",
-                        desc = "Records routine bases-empty hits/outs, HRs, walks, Ks, and 2-out grounders/flyouts in 1 tap—only asks about runners on real judgment calls.",
-                        checked = ap.oneTapRoutinePlays,
-                        onToggle = { vm.updateAutopilotToggle("oneTap", it) },
-                    )
-                    AutopilotSwitchTile(
-                        title = "Auto-Start 15s / 18s Pitch Clock",
-                        desc = "Automatically resets and starts ticking the MLB/MiLB pitch clock after every pitch and plate appearance.",
-                        checked = ap.autoStartPitchClock,
-                        onToggle = { vm.updateAutopilotToggle("pitchClock", it) },
-                    )
-                    AutopilotSwitchTile(
-                        title = "Auto Pitch-Smart Threshold Lock",
-                        desc = "Automatically locks a youth pitcher's rest-day tier when they cross a threshold while finishing the current batter (Reg VI(c)).",
-                        checked = ap.autoLockPitchThresholds,
-                        onToggle = { vm.updateAutopilotToggle("pitchLock", it) },
-                    )
-                    AutopilotSwitchTile(
-                        title = "Auto Youth Fair-Play Lineup & Rotation",
-                        desc = "Balances starting lineups from season Fair-Play stats and rotates continuous-order defense between innings so nobody sits twice.",
-                        checked = ap.autoFairPlayDefense,
-                        onToggle = { vm.updateAutopilotToggle("fairPlay", it) },
-                    )
-                    AutopilotSwitchTile(
-                        title = "Background Wi-Fi Starred Club Sync",
-                        desc = "Silently keeps your ${state.favoriteMlbIds.size} starred MLB/MiLB rosters fresh in local SQLite over Wi-Fi.${if (state.lastAutopilotSyncNote.isNotBlank()) " (${state.lastAutopilotSyncNote})" else ""}",
-                        checked = ap.backgroundWifiSync,
-                        onToggle = { vm.updateAutopilotToggle("bgSync", it) },
-                    )
-                    AutopilotSwitchTile(
-                        title = "End-of-Game Autopilot Package",
-                        desc = "On Final, automatically saves the PDF Paper Scorebook, writes a rolling Season JSON backup, and opens your BAND Recap & Pitcher Rest alerts.",
-                        checked = ap.postGamePackage,
-                        onToggle = { vm.updateAutopilotToggle("postGame", it) },
-                    )
-                }
-            },
-            confirmButton = {
-                ExpressivePrimaryButton(
-                    text = "Done",
-                    onClick = { showAutopilotDialog = false },
+        ProBottomSheet(
+            title = "Ballpark Autopilot Hub",
+            subtitle = "Zero-friction automations from pre-game lineups to post-game exports.",
+            onDismiss = { showAutopilotDialog = false },
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusCapsule(
+                    text = "${ap.activeCount}/6 AUTOMATIONS ACTIVE",
+                    containerColor = if (ap.activeCount > 0) BallEmerald else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = if (ap.activeCount > 0) Turf950 else MaterialTheme.colorScheme.onSurface,
                 )
-            },
-        )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallActionPill(text = "All ON", onClick = { vm.setAllAutopilot(true) })
+                    SmallActionPill(text = "Manual", onClick = { vm.setAllAutopilot(false) })
+                }
+            }
+
+            AutopilotSwitchTile(
+                title = "1-Tap Unambiguous Plays",
+                desc = "Records routine bases-empty hits/outs, HRs, walks, Ks, and 2-out grounders/flyouts in 1 tap—only asks about runners on real judgment calls.",
+                checked = ap.oneTapRoutinePlays,
+                onToggle = { vm.updateAutopilotToggle("oneTap", it) },
+            )
+            AutopilotSwitchTile(
+                title = "Auto-Start 15s / 18s Pitch Clock",
+                desc = "Automatically resets and starts ticking the MLB/MiLB pitch clock after every pitch and plate appearance.",
+                checked = ap.autoStartPitchClock,
+                onToggle = { vm.updateAutopilotToggle("pitchClock", it) },
+            )
+            AutopilotSwitchTile(
+                title = "Auto Pitch-Smart Threshold Lock",
+                desc = "Automatically locks a youth pitcher's rest-day tier when they cross a threshold while finishing the current batter (Reg VI(c)).",
+                checked = ap.autoLockPitchThresholds,
+                onToggle = { vm.updateAutopilotToggle("pitchLock", it) },
+            )
+            AutopilotSwitchTile(
+                title = "Auto Youth Fair-Play Lineup & Rotation",
+                desc = "Balances starting lineups from season Fair-Play stats and rotates continuous-order defense between innings so nobody sits twice.",
+                checked = ap.autoFairPlayDefense,
+                onToggle = { vm.updateAutopilotToggle("fairPlay", it) },
+            )
+            AutopilotSwitchTile(
+                title = "Background Wi-Fi Starred Club Sync",
+                desc = "Silently keeps your ${state.favoriteMlbIds.size} starred MLB/MiLB rosters fresh in local SQLite over Wi-Fi.${if (state.lastAutopilotSyncNote.isNotBlank()) " (${state.lastAutopilotSyncNote})" else ""}",
+                checked = ap.backgroundWifiSync,
+                onToggle = { vm.updateAutopilotToggle("bgSync", it) },
+            )
+            AutopilotSwitchTile(
+                title = "End-of-Game Autopilot Package",
+                desc = "On Final, automatically saves the PDF Paper Scorebook, writes a rolling Season JSON backup, and opens your BAND Recap & Pitcher Rest alerts.",
+                checked = ap.postGamePackage,
+                onToggle = { vm.updateAutopilotToggle("postGame", it) },
+            )
+
+            ExpressivePrimaryButton(
+                text = "Done",
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { showAutopilotDialog = false },
+            )
+        }
     }
 
     // =========================================================================
     // END-OF-GAME AUTOPILOT SUMMARY SHEET (AUTO PDF + BACKUP + BAND + CALENDAR)
     // =========================================================================
     state.postGameReport?.let { report ->
-        AlertDialog(
-            onDismissRequest = { vm.dismissPostGameReport() },
-            shape = RoundedCornerShape(30.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text("Post-Game Autopilot Complete", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = report.headline,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+        ProBottomSheet(
+            title = "Post-Game Autopilot Complete",
+            subtitle = report.headline,
+            onDismiss = { vm.dismissPostGameReport() },
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (report.savedPdfPath != null) {
+                    StatusCapsule(
+                        text = "✓ PDF Scorebook Saved",
+                        containerColor = BallEmerald,
+                        contentColor = Turf950,
                     )
+                }
+                if (report.savedBackupPath != null) {
+                    StatusCapsule(
+                        text = "✓ JSON Auto-Backup",
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                    )
+                }
+            }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (report.savedPdfPath != null) {
-                            StatusCapsule(
-                                text = "✓ PDF Scorebook Saved",
-                                containerColor = BallEmerald,
-                                contentColor = Turf950,
-                            )
+            // BAND Recap Preview + 1-Tap Share/Copy
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                Text(
+                    text = report.bandRecap,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ExpressivePrimaryButton(
+                    text = "Share BAND Recap",
+                    icon = Icons.Rounded.Share,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, report.bandRecap)
                         }
-                        if (report.savedBackupPath != null) {
-                            StatusCapsule(
-                                text = "✓ JSON Auto-Backup",
-                                containerColor = Gold400,
-                                contentColor = Turf950,
-                            )
+                        context.startActivity(Intent.createChooser(send, "Share Game Recap"))
+                    },
+                )
+                SmallActionPill(
+                    text = "Copy",
+                    icon = Icons.Rounded.ContentCopy,
+                    onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("Game Recap", report.bandRecap))
+                        vm.showToast("BAND Recap copied!")
+                    },
+                )
+            }
+
+            if (report.savedPdfPath != null) {
+                OutlinedButton(
+                    onClick = {
+                        val f = File(report.savedPdfPath)
+                        if (f.exists()) {
+                            PdfScorebookExporter.sharePdfFile(context, report.game, f)
+                        } else {
+                            PdfScorebookExporter.generateAndSharePdf(context, report.game)
                         }
-                    }
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Share / Print Auto-Saved PDF Scorebook")
+                }
+            }
 
-                    // BAND Recap Preview + 1-Tap Share/Copy
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                    ) {
-                        Text(
-                            text = report.bandRecap,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(12.dp),
-                        )
-                    }
+            OutlinedButton(
+                onClick = {
+                    HighlightCardExporter.generateAndShareHighlightPng(context, report.game)
+                        .onFailure { vm.showToast("Highlight card error: ${it.message}") }
+                },
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Share Stadium MVP Highlight Card (.PNG)")
+            }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ExpressivePrimaryButton(
-                            text = "Share BAND Recap",
-                            icon = Icons.Rounded.Share,
-                            onClick = {
-                                val send = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, report.bandRecap)
-                                }
-                                context.startActivity(Intent.createChooser(send, "Share Game Recap"))
-                            },
-                        )
-                        SmallActionPill(
-                            text = "Copy",
-                            icon = Icons.Rounded.ContentCopy,
-                            onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("Game Recap", report.bandRecap))
-                                vm.showToast("BAND Recap copied!")
-                            },
-                        )
-                    }
-
-                    if (report.savedPdfPath != null) {
-                        OutlinedButton(
-                            onClick = {
-                                val f = File(report.savedPdfPath)
-                                if (f.exists()) {
-                                    PdfScorebookExporter.sharePdfFile(context, report.game, f)
-                                } else {
-                                    PdfScorebookExporter.generateAndSharePdf(context, report.game)
-                                }
-                            },
-                            shape = CircleShape,
+            if (report.pitcherRestAlerts.isNotEmpty()) {
+                Text("Pitcher Rest-Day Eligibility", style = MaterialTheme.typography.labelMedium)
+                report.pitcherRestAlerts.forEach { row ->
+                    TonalListTile {
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Share / Print Auto-Saved PDF Scorebook")
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            HighlightCardExporter.generateAndShareHighlightPng(context, report.game)
-                                .onFailure { vm.showToast("Highlight card error: ${it.message}") }
-                        },
-                        shape = CircleShape,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Share Stadium MVP Highlight Card (.PNG)")
-                    }
-
-                    if (report.pitcherRestAlerts.isNotEmpty()) {
-                        Text("Pitcher Rest-Day Eligibility", style = MaterialTheme.typography.labelMedium)
-                        report.pitcherRestAlerts.forEach { row ->
-                            TonalListTile {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "#${row.number} ${row.name} (${row.actualPitches} P • ${row.restDays}d rest)",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                        Text(
-                                            text = "Eligible: ${row.eligibleDate}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    SmallActionPill(
-                                        text = "Add to Calendar",
-                                        icon = Icons.Rounded.CalendarMonth,
-                                        onClick = { openPitcherEligibilityCalendarEvent(context, row) },
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                JerseyAvatarBadge(number = row.number, size = 36.dp)
+                                Column {
+                                    Text(
+                                        text = "${row.name} (${row.actualPitches} P • ${row.restDays}d rest)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = "Eligible: ${row.eligibleDate}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
+                            SmallActionPill(
+                                text = "Calendar",
+                                icon = Icons.Rounded.CalendarMonth,
+                                onClick = { openPitcherEligibilityCalendarEvent(context, row) },
+                            )
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { vm.dismissPostGameReport() }) {
-                    Text("Done", fontWeight = FontWeight.Bold)
-                }
-            },
-        )
+            }
+
+            ExpressivePrimaryButton(
+                text = "Done",
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { vm.dismissPostGameReport() },
+            )
+        }
     }
 
     // =========================================================================
-    // GEIST COMMAND CENTER STYLE OTA AUTO-UPDATE & SYNC DIALOG
+    // GEIST COMMAND CENTER STYLE OTA AUTO-UPDATE & SYNC BOTTOM SHEET
     // =========================================================================
     if (showUpdateDialog) {
         var repoInput by remember(state.githubRepo) {
             mutableStateOf(state.githubRepo.ifBlank { AppUpdater.DEFAULT_REPO })
         }
 
-        AlertDialog(
-            onDismissRequest = { showUpdateDialog = false },
-            shape = RoundedCornerShape(30.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text("OTA Auto-Update & Sync", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+        ProBottomSheet(
+            title = "OTA Auto-Update & Sync",
+            subtitle = "Signed Pixel 10 Pro XL updates & Pixel Watch 4 Bluetooth sync.",
+            onDismiss = {
+                vm.saveGithubRepo(repoInput)
+                showUpdateDialog = false
+            },
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+            ) {
+                Text(
+                    text = "Installed: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+
+            Text(
+                text = "Checks GitHub Releases automatically on launch & resume and installs signed Pixel updates while preserving all Room SQLite rosters & scored games.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Auto-check on launch & resume",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Switch(
+                    checked = state.autoCheckUpdates,
+                    onCheckedChange = { vm.setAutoCheckUpdates(it) },
+                )
+            }
+
+            ModernTextField(
+                value = repoInput,
+                onValueChange = { repoInput = it },
+                label = "GitHub Repo (owner/repo)",
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (updateState.statusMessage.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = "Installed: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
-
-                    Text(
-                        text = "Checks GitHub Releases automatically on launch & resume and installs signed Pixel updates while preserving all Room SQLite rosters & scored games.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Auto-check on launch & resume",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = updateState.statusMessage,
+                            style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        Switch(
-                            checked = state.autoCheckUpdates,
-                            onCheckedChange = { vm.setAutoCheckUpdates(it) },
-                        )
-                    }
-
-                    ModernTextField(
-                        value = repoInput,
-                        onValueChange = { repoInput = it },
-                        label = "GitHub Repo (owner/repo)",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    if (updateState.statusMessage.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    text = updateState.statusMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                if (latestRelease != null && latestRelease.releaseNotes.isNotBlank()) {
-                                    Text(
-                                        text = latestRelease.releaseNotes,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
+                        if (latestRelease != null && latestRelease.releaseNotes.isNotBlank()) {
+                            Text(
+                                text = latestRelease.releaseNotes,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                    }
-
-                    if (updateState.downloading) {
-                        LinearProgressIndicator(
-                            progress = { updateState.downloadProgress / 100f },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(10.dp),
-                            strokeCap = StrokeCap.Round,
-                        )
-                        Text(
-                            text = "${updateState.downloadProgress}% downloaded",
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-
-                    if (latestRelease != null && latestRelease.isNewer && latestRelease.apkDownloadUrl.isNotBlank()) {
-                        Button(
-                            onClick = { vm.downloadAndInstallUpdate(latestRelease.apkDownloadUrl) },
-                            enabled = !updateState.downloading,
-                            shape = CircleShape,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Gold500,
-                                contentColor = Turf950,
-                            ),
-                        ) {
-                            Text("Download & Install ${latestRelease.tagName}", fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = { vm.refreshWatchConnectionAndSync(silent = false) },
-                        shape = CircleShape,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Rounded.Watch, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        val watchTxt = if (state.connectedWatches.isNotEmpty()) {
-                            "Sync to ${state.connectedWatches.first()} (Connected ✓)"
-                        } else {
-                            "Sync Live Score to Pixel Watch 4"
-                        }
-                        Text(watchTxt)
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            vm.loadMlbDirectory()
-                            vm.showToast("Syncing 150-club MLB & MiLB directory...")
-                        },
-                        shape = CircleShape,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Refresh Live 150-Club MLB & MiLB Directory")
                     }
                 }
-            },
-            confirmButton = {
+            }
+
+            if (updateState.downloading) {
+                LinearProgressIndicator(
+                    progress = { updateState.downloadProgress / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp),
+                    strokeCap = StrokeCap.Round,
+                )
+                Text(
+                    text = "${updateState.downloadProgress}% downloaded",
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+
+            if (latestRelease != null && latestRelease.isNewer && latestRelease.apkDownloadUrl.isNotBlank()) {
                 Button(
-                    onClick = { vm.checkForUpdates(repoSlug = repoInput, silentIfUpToDate = false) },
-                    enabled = !updateState.checking && !updateState.downloading,
+                    onClick = { vm.downloadAndInstallUpdate(latestRelease.apkDownloadUrl) },
+                    enabled = !updateState.downloading,
                     shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Gold500,
+                        contentColor = Turf950,
+                    ),
                 ) {
-                    Text(if (updateState.checking) "Checking..." else "Check Updates")
+                    Text("Download & Install ${latestRelease.tagName}", fontWeight = FontWeight.Bold)
                 }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        vm.saveGithubRepo(repoInput)
-                        showUpdateDialog = false
-                    },
-                ) {
-                    Text("Close")
+            }
+
+            OutlinedButton(
+                onClick = { vm.refreshWatchConnectionAndSync(silent = false) },
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Rounded.Watch, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                val watchTxt = if (state.connectedWatches.isNotEmpty()) {
+                    "Sync to ${state.connectedWatches.first()} (Connected ✓)"
+                } else {
+                    "Sync Live Score to Pixel Watch 4"
                 }
-            },
-        )
+                Text(watchTxt)
+            }
+
+            OutlinedButton(
+                onClick = {
+                    vm.loadMlbDirectory()
+                    vm.showToast("Syncing 150-club MLB & MiLB directory...")
+                },
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Refresh Live 150-Club MLB & MiLB Directory")
+            }
+
+            ExpressivePrimaryButton(
+                text = if (updateState.checking) "Checking GitHub Releases..." else "Check for Updates Now",
+                enabled = !updateState.checking && !updateState.downloading,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { vm.checkForUpdates(repoSlug = repoInput, silentIfUpToDate = false) },
+            )
+        }
     }
 }
 

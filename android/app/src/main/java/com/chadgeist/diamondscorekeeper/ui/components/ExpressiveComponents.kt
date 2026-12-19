@@ -1,51 +1,88 @@
 package com.chadgeist.diamondscorekeeper.ui.components
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold500
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf700
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf800
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
+import com.chadgeist.diamondscorekeeper.ui.theme.parseHexColor
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @Composable
 fun rememberHapticTap(): () -> Unit {
@@ -103,6 +140,324 @@ fun ExpressiveHeroCard(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 content = content,
             )
+        }
+    }
+}
+
+/**
+ * Broadcast-grade beveled two-tone Team Crest Shield replacing tiny plain dots!
+ */
+@Composable
+fun TeamCrestBadge(
+    shortName: String,
+    colorHex: String,
+    modifier: Modifier = Modifier,
+    size: Dp = 38.dp,
+) {
+    val base = parseHexColor(colorHex, Turf800)
+    val lighter = lerp(base, Color.White, 0.16f)
+    val darker = lerp(base, Color.Black, 0.28f)
+    val code = shortName.trim().uppercase().take(4).ifBlank { "TM" }
+    val shape = RoundedCornerShape(size * 0.32f)
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(Brush.linearGradient(listOf(lighter, base, darker)))
+            .border(1.dp, Color.White.copy(alpha = 0.22f), shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = code,
+            color = Color.White,
+            fontSize = when {
+                code.length >= 4 -> (size.value * 0.26f).sp
+                code.length == 3 -> (size.value * 0.30f).sp
+                else -> (size.value * 0.34f).sp
+            },
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-0.3).sp,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Broadcast Player Jersey Number Avatar Shield for Matchups & Lineups.
+ */
+@Composable
+fun JerseyAvatarBadge(
+    number: String,
+    teamColorHex: String = "#183829",
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+) {
+    val base = parseHexColor(teamColorHex, Turf800)
+    val darker = lerp(base, Color.Black, 0.32f)
+    val numClean = number.trim().ifBlank { "0" }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(Brush.radialGradient(listOf(base, darker)))
+            .border(1.5.dp, Gold400.copy(alpha = 0.65f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "#$numClean",
+            color = Color.White,
+            fontSize = (size.value * 0.32f).sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Apple Sports-style vertical flip animated score digit.
+ */
+@Composable
+fun AnimatedScoreNumber(
+    score: Int,
+    style: TextStyle = MaterialTheme.typography.headlineMedium,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    AnimatedContent(
+        targetState = score,
+        transitionSpec = {
+            if (targetState >= initialState) {
+                (slideInVertically { h -> h / 2 } + fadeIn()) togetherWith
+                    (slideOutVertically { h -> -h / 2 } + fadeOut())
+            } else {
+                (slideInVertically { h -> -h / 2 } + fadeIn()) togetherWith
+                    (slideOutVertically { h -> h / 2 } + fadeOut())
+            }
+        },
+        label = "scoreFlip",
+    ) { value ->
+        Text(
+            text = value.toString(),
+            style = style,
+            color = color,
+            fontWeight = FontWeight.ExtraBold,
+        )
+    }
+}
+
+/**
+ * Smooth thumb-zone Material 3 ModalBottomSheet replacing legacy center-screen AlertDialogs.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProBottomSheet(
+    title: String,
+    onDismiss: () -> Unit,
+    subtitle: String? = null,
+    trailingHeader: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (trailingHeader != null) {
+                    trailingHeader()
+                    Spacer(Modifier.width(4.dp))
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close")
+                }
+            }
+            content()
+        }
+    }
+}
+
+/**
+ * Native 1-Tap Material 3 Calendar Date Picker replacing raw YYYY-MM-DD text fields!
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DatePickerPillField(
+    label: String,
+    dateIso: String,
+    onDateSelected: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showPicker by remember { mutableStateOf(false) }
+    val tap = rememberHapticTap()
+
+    val parsedDate = remember(dateIso) {
+        runCatching { LocalDate.parse(dateIso) }.getOrElse { LocalDate.now() }
+    }
+    val friendlyText = remember(parsedDate) {
+        parsedDate.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.US))
+    }
+
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable {
+                tap()
+                showPicker = true
+            },
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CalendarMonth,
+                contentDescription = label,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = friendlyText,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+
+    if (showPicker) {
+        val initialMillis = remember(parsedDate) {
+            parsedDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        }
+        val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { showPicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pickerState.selectedDateMillis?.let { millis ->
+                            val picked = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                            onDateSelected(picked.toString())
+                        }
+                        showPicker = false
+                    },
+                ) {
+                    Text("Select", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPicker = false }) { Text("Cancel") }
+            },
+        ) {
+            DatePicker(state = pickerState)
+        }
+    }
+}
+
+val PRO_TEAM_COLOR_SWATCHES = listOf(
+    "#E81828" to "Crimson",
+    "#183829" to "Ballpark Turf",
+    "#005A9C" to "Dodger Royal",
+    "#27251F" to "Pirate Black",
+    "#002D72" to "Stadium Navy",
+    "#EB6E1F" to "Sunset Orange",
+    "#6D28D9" to "Fastpitch Violet",
+    "#B45309" to "Gold Amber",
+    "#0D746D" to "Teal",
+    "#8B1D24" to "Maroon",
+    "#1E3A8A" to "Cobalt",
+    "#334155" to "Slate",
+)
+
+/**
+ * Visual Team Color Swatch Picker replacing raw #HEX developer text boxes!
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TeamColorSwatchPicker(
+    selectedHex: String,
+    onSelectHex: (String) -> Unit,
+) {
+    val tap = rememberHapticTap()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Team Crest Color",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            PRO_TEAM_COLOR_SWATCHES.forEach { (hex, _) ->
+                val isSelected = selectedHex.equals(hex, ignoreCase = true)
+                val col = parseHexColor(hex)
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(col)
+                        .border(
+                            width = if (isSelected) 2.5.dp else 1.dp,
+                            color = if (isSelected) Gold400 else Color.White.copy(alpha = 0.25f),
+                            shape = CircleShape,
+                        )
+                        .clickable {
+                            tap()
+                            onSelectHex(hex)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Selected",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }

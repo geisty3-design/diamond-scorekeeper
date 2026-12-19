@@ -153,6 +153,7 @@ object ScoreEngine {
         var halfRuns = 0
         var disengagements = 0
         var paPitches = 0
+        val currentPaPitchDots = mutableListOf<PaPitchDot>()
         var isOver = game.status == "final"
         var endReason = if (isOver) "Final" else ""
 
@@ -226,6 +227,8 @@ object ScoreEngine {
             strikes = 0
             halfRuns = 0
             disengagements = 0
+            paPitches = 0
+            currentPaPitchDots.clear()
             bases = mutableMapOf(1 to null, 2 to null, 3 to null)
 
             val completedInningForHome = if (half == "top") inning - 1 else inning
@@ -300,6 +303,7 @@ object ScoreEngine {
         fun advanceBatterPointer(off: MutableSideRuntime, def: MutableSideRuntime) {
             disengagements = 0
             paPitches = 0
+            currentPaPitchDots.clear()
             def.stintBF += 1
             if (off.lineup.isEmpty()) return
             off.batterIdx = (off.batterIdx + 1) % off.lineup.size
@@ -459,6 +463,15 @@ object ScoreEngine {
                 "PITCH" -> {
                     creditFairPlay()
                     val isStrikeCall = ev.call != "BALL"
+                    currentPaPitchDots.add(
+                        PaPitchDot(
+                            seqNum = currentPaPitchDots.size + 1,
+                            call = ev.call,
+                            zone = ev.pitchZone,
+                            pitchType = ev.pitchType,
+                            velocityMph = ev.velocityMph,
+                        )
+                    )
                     recordPitchOnPitcher(def, isStrikeCall, bStats, ev.pitchType, ev.velocityMph)
                     val pitchMeta = buildString {
                         if (ev.pitchType.isNotBlank()) append(" [${ev.pitchType}")
@@ -954,6 +967,7 @@ object ScoreEngine {
             onDeckBatter = onDeck,
             currentPitcher = curPitcher,
             currentPitcherStats = curPitcherStats,
+            currentPaPitches = currentPaPitchDots.toList(),
             playLog = playLog,
         )
     }

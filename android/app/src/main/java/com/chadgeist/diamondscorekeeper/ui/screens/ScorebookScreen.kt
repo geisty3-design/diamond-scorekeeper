@@ -11,8 +11,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,11 +27,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Assignment
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -65,17 +65,18 @@ import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveScreenHeader
+import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
 import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
 import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
+import com.chadgeist.diamondscorekeeper.ui.components.TeamCrestBadge
+import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
-import com.chadgeist.diamondscorekeeper.ui.theme.Turf800
 import com.chadgeist.diamondscorekeeper.util.CsvStatsExporter
 import com.chadgeist.diamondscorekeeper.util.HighlightCardExporter
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
 import kotlin.math.max
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ScorebookScreen(
     state: DiamondUiState,
@@ -84,6 +85,7 @@ fun ScorebookScreen(
     val game = state.activeGame
     val st = state.activeDerived
     val context = LocalContext.current
+    var showExportsSheet by remember { mutableStateOf(false) }
 
     if (game == null || st == null) {
         Column(
@@ -125,46 +127,30 @@ fun ScorebookScreen(
             subtitle = "${st.away.name} at ${st.home.name}${if (game.location.isNotBlank()) " • ${game.location}" else ""}",
         )
 
-        FlowRow(
+        // Clean 3-Control Action Row (No 5-Button Wrap Soup!)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             ExpressivePrimaryButton(
                 text = "Paper Book PDF",
                 icon = Icons.Rounded.PictureAsPdf,
+                modifier = Modifier.weight(1f),
                 onClick = {
                     PdfScorebookExporter.generateAndSharePdf(context, game)
                         .onFailure { vm.showToast("PDF export error: ${it.message}") }
                 },
             )
             SmallActionPill(
-                text = "MVP Card (.PNG)",
-                icon = Icons.Rounded.PhotoCamera,
+                text = "Share & Exports",
+                icon = Icons.Rounded.IosShare,
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                onClick = {
-                    HighlightCardExporter.generateAndShareHighlightPng(context, game)
-                        .onFailure { vm.showToast("Card export error: ${it.message}") }
-                },
+                onClick = { showExportsSheet = true },
             )
             SmallActionPill(
-                text = "4-Copy Umpire Card",
-                icon = Icons.Rounded.Assignment,
-                onClick = {
-                    PdfScorebookExporter.generateAndShareLineupCardPdf(context, game, sideTab)
-                        .onFailure { vm.showToast("Lineup card error: ${it.message}") }
-                },
-            )
-            SmallActionPill(
-                text = "Box CSV",
-                icon = Icons.Rounded.TableChart,
-                onClick = {
-                    CsvStatsExporter.exportAndShareGameBoxCsv(context, game)
-                        .onFailure { vm.showToast("CSV export error: ${it.message}") }
-                },
-            )
-            SmallActionPill(
-                text = "Live Pad",
+                text = "Pad",
                 icon = Icons.Rounded.PlayArrow,
                 onClick = { vm.selectTab(DiamondTab.LIVE) },
             )
@@ -242,6 +228,76 @@ fun ScorebookScreen(
 
         Spacer(Modifier.height(86.dp))
     }
+
+    // Unified Exports & Share Bottom Sheet
+    if (showExportsSheet) {
+        ProBottomSheet(
+            title = "Share & Official Exports",
+            subtitle = "${st.away.name} at ${st.home.name} • ${game.date}",
+            onDismiss = { showExportsSheet = false },
+        ) {
+            TonalListTile(
+                onClick = {
+                    showExportsSheet = false
+                    HighlightCardExporter.generateAndShareHighlightPng(context, game)
+                        .onFailure { vm.showToast("Card export error: ${it.message}") }
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.PhotoCamera, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column {
+                        Text("Stadium Scoreboard & MVP Card (.PNG)", style = MaterialTheme.typography.titleSmall)
+                        Text("1080×1350 emerald-and-gold highlight graphic for BAND & texts", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            TonalListTile(
+                onClick = {
+                    showExportsSheet = false
+                    PdfScorebookExporter.generateAndSharePdf(context, game)
+                        .onFailure { vm.showToast("PDF export error: ${it.message}") }
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column {
+                        Text("Traditional Paper Scorebook (.PDF)", style = MaterialTheme.typography.titleSmall)
+                        Text("2-page landscape Visitor & Home diamond scorebook sheets", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            TonalListTile(
+                onClick = {
+                    showExportsSheet = false
+                    PdfScorebookExporter.generateAndShareLineupCardPdf(context, game, sideTab)
+                        .onFailure { vm.showToast("Lineup card error: ${it.message}") }
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.Assignment, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column {
+                        Text("Official 4-Copy Umpire Lineup Card (.PDF)", style = MaterialTheme.typography.titleSmall)
+                        Text("Plate Umpire, Opposing Coach, Scorekeeper & Dugout copies", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            TonalListTile(
+                onClick = {
+                    showExportsSheet = false
+                    CsvStatsExporter.exportAndShareGameBoxCsv(context, game)
+                        .onFailure { vm.showToast("CSV export error: ${it.message}") }
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.TableChart, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column {
+                        Text("Spreadsheet Box Score (.CSV)", style = MaterialTheme.typography.titleSmall)
+                        Text("Full batting & pitching lines for Google Sheets or Excel", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -254,10 +310,23 @@ private fun PaperScorebookGridCard(
     val primaryStroke = MaterialTheme.colorScheme.primary
 
     BentoCard(contentPadding = PaddingValues(12.dp)) {
-        Text(
-            text = "${side.name} — Traditional Diamond Scorebook",
-            style = MaterialTheme.typography.titleMedium,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            TeamCrestBadge(shortName = side.shortName, colorHex = side.colorHex, size = 34.dp)
+            Column {
+                Text(
+                    text = side.name,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = "Traditional Diamond Paper Scorebook",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
 
         Row(
             modifier = Modifier
@@ -265,7 +334,6 @@ private fun PaperScorebookGridCard(
                 .horizontalScroll(rememberScrollState()),
         ) {
             Column {
-                // Header Row
                 Row(
                     modifier = Modifier
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
@@ -298,7 +366,6 @@ private fun PaperScorebookGridCard(
                     )
                 }
 
-                // Batter Rows
                 side.lineup.forEachIndexed { slotIdx, slot ->
                     val bs = side.batterStats[slot.playerId]
                     Row(
@@ -344,7 +411,6 @@ private fun PaperScorebookGridCard(
                     }
                 }
 
-                // Inning Totals Row
                 Row(
                     modifier = Modifier
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
@@ -474,7 +540,16 @@ private fun SideBoxScoreCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("$role • ${side.name}", style = MaterialTheme.typography.titleMedium)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TeamCrestBadge(shortName = side.shortName, colorHex = side.colorHex, size = 34.dp)
+                Column {
+                    Text(role, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(side.name, style = MaterialTheme.typography.titleMedium)
+                }
+            }
             Text(
                 text = "${side.runs} R • ${side.hits} H • ${side.errors} E",
                 style = MaterialTheme.typography.labelLarge,
@@ -483,7 +558,6 @@ private fun SideBoxScoreCard(
             )
         }
 
-        // Batting Box Table
         Text("Batting", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Column(
             modifier = Modifier
@@ -517,7 +591,6 @@ private fun SideBoxScoreCard(
             }
         }
 
-        // Pitching Box Table
         val pitchers = side.pitcherOrder.mapNotNull { side.pitcherStats[it] }
         if (pitchers.isNotEmpty()) {
             Spacer(Modifier.height(4.dp))
