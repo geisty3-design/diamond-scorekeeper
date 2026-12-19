@@ -306,4 +306,42 @@ class ScoreEngineTest {
         assertEquals(2, proj.size)
         assertTrue(proj[1].conflictWarning.contains("Ineligible"))
     }
+
+    @Test
+    fun v100_proBaseballHubModels_andClubColors_workCleanly() {
+        val dir = com.chadgeist.diamondscorekeeper.network.MlbStatsClient.offlineMlbDirectory()
+        assertEquals(30, dir.size)
+        assertTrue(com.chadgeist.diamondscorekeeper.network.MlbStatsClient.colorForTeamId(143).startsWith("#"))
+
+        val liveMlb = com.chadgeist.diamondscorekeeper.network.ScheduledProGame(
+            gamePk = 777001L,
+            dateIso = "2026-07-04",
+            sportId = 1,
+            levelCode = "MLB",
+            gameType = "W",
+            scheduledInnings = 9,
+            statusText = "In Progress",
+            venueName = "Citizens Bank Park",
+            awayMlbId = 134,
+            awayName = "Pittsburgh Pirates",
+            awayAbbr = "PIT",
+            awayProbablePitcherMlbId = 694973,
+            awayProbablePitcherName = "Paul Skenes",
+            awayPostedLineup = emptyList(),
+            homeMlbId = 143,
+            homeName = "Philadelphia Phillies",
+            homeAbbr = "PHI",
+            homeProbablePitcherMlbId = 554430,
+            homeProbablePitcherName = "Zack Wheeler",
+            homePostedLineup = emptyList(),
+            abstractState = "Live",
+            awayScore = 2,
+            homeScore = 4,
+            currentInning = 7,
+            inningHalf = "Bot",
+        )
+        assertTrue(liveMlb.isLive)
+        assertFalse(liveMlb.isFinal)
+        assertEquals("mlb-postseason", liveMlb.recommendedPresetId())
+    }
 }

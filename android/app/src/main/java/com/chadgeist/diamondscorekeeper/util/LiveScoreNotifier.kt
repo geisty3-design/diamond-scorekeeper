@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import com.chadgeist.diamondscorekeeper.MainActivity
 import com.chadgeist.diamondscorekeeper.R
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
+import com.chadgeist.diamondscorekeeper.network.ScheduledProGame
 import com.chadgeist.diamondscorekeeper.wearsync.WearSyncBridge
 import com.chadgeist.diamondscorekeeper.widget.DiamondScoreWidgetProvider
 
@@ -20,6 +21,7 @@ object LiveScoreNotifier {
 
     private const val CHANNEL_ID = "diamond_live_score"
     private const val NOTIF_ID = 4105
+    private const val PRO_NOTIF_ID = 4106
 
     private fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -92,5 +94,61 @@ object LiveScoreNotifier {
     fun cancel(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.cancel(NOTIF_ID)
+    }
+
+    /**
+     * Ad-Free ESPN Replacement: Pins any live/final MLB or MiLB game score directly to the
+     * Pixel 10 Pro XL Lock Screen & Status Bar!
+     */
+    fun updatePinnedProGame(context: Context, g: ScheduledProGame) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                return
+            }
+        }
+        ensureChannel(context)
+
+        val status = when {
+            g.isLive && g.currentInning > 0 -> "${g.inningHalf} ${g.currentInning} • ${g.outs} Out • ${g.balls}-${g.strikes}"
+            g.isFinal -> "FINAL"
+            g.startTimeLocal.isNotBlank() -> g.startTimeLocal
+            else -> g.statusText
+        }
+        val title = "${g.awayAbbr} ${g.awayScore} — ${g.homeAbbr} ${g.homeScore}  ($status)"
+        val sub = buildList {
+            if (g.decisionSummary.isNotBlank()) add(g.decisionSummary)
+            if (g.tvBroadcast.isNotBlank()) add("TV: ${g.tvBroadcast}")
+            if (g.venueName.isNotBlank()) add(g.venueName)
+        }.joinToString(" • ").ifBlank { "${g.awayName} at ${g.homeName}" }
+
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            1,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val notif = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle(title)
+            .setContentText(sub)
+            .setOngoing(g.isLive)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setContentIntent(pi)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .build()
+
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(PRO_NOTIF_ID, notif)
+    }
+
+    fun cancelPinnedProGame(context: Context) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel(PRO_NOTIF_ID)
     }
 }

@@ -1,5 +1,6 @@
 package com.chadgeist.diamondscorekeeper.network
 
+import com.chadgeist.diamondscorekeeper.domain.PaPitchDot
 import com.chadgeist.diamondscorekeeper.domain.PlayerModel
 import com.chadgeist.diamondscorekeeper.domain.Presets
 import com.chadgeist.diamondscorekeeper.domain.TeamModel
@@ -9,6 +10,11 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
 
 data class MlbDirectoryClub(
     val mlbId: Int,
@@ -50,7 +56,39 @@ data class ScheduledProGame(
     val homeProbablePitcherMlbId: Int,
     val homeProbablePitcherName: String,
     val homePostedLineup: List<ScheduledProLineupEntry>,
+    // v10.0.0 ESPN-Killer Live Scoreboard & Broadcast Telemetry
+    val abstractState: String = "Preview", // "Live" | "Final" | "Preview"
+    val startTimeLocal: String = "",
+    val awayScore: Int = 0,
+    val homeScore: Int = 0,
+    val awayHits: Int = 0,
+    val homeHits: Int = 0,
+    val awayErrors: Int = 0,
+    val homeErrors: Int = 0,
+    val awayRecord: String = "",
+    val homeRecord: String = "",
+    val awayColorHex: String = "#1E3A8A",
+    val homeColorHex: String = "#183829",
+    val currentInning: Int = 0,
+    val inningHalf: String = "", // "Top" | "Bot" | "Mid" | "End"
+    val balls: Int = 0,
+    val strikes: Int = 0,
+    val outs: Int = 0,
+    val onFirst: Boolean = false,
+    val onSecond: Boolean = false,
+    val onThird: Boolean = false,
+    val tvBroadcast: String = "",
+    val decisionSummary: String = "",
 ) {
+    val isLive: Boolean
+        get() = abstractState.equals("Live", ignoreCase = true) ||
+            statusText.contains("In Progress", ignoreCase = true)
+
+    val isFinal: Boolean
+        get() = abstractState.equals("Final", ignoreCase = true) ||
+            statusText.contains("Final", ignoreCase = true) ||
+            statusText.contains("Game Over", ignoreCase = true)
+
     fun recommendedPresetId(): String = when {
         sportId == 1 && gameType in setOf("F", "D", "L", "W") -> "mlb-postseason"
         sportId == 1 -> "mlb-regular"
@@ -58,6 +96,167 @@ data class ScheduledProGame(
         else -> "milb-9inn"
     }
 }
+
+data class ProInningScore(
+    val num: Int,
+    val awayRuns: String,
+    val homeRuns: String,
+)
+
+data class ProBoxBatterRow(
+    val mlbPersonId: Int,
+    val name: String,
+    val jerseyNumber: String,
+    val pos: String,
+    val ab: Int,
+    val r: Int,
+    val h: Int,
+    val rbi: Int,
+    val bb: Int,
+    val so: Int,
+    val avg: String,
+    val ops: String,
+)
+
+data class ProBoxPitcherRow(
+    val mlbPersonId: Int,
+    val name: String,
+    val jerseyNumber: String,
+    val note: String,
+    val ip: String,
+    val h: Int,
+    val r: Int,
+    val er: Int,
+    val bb: Int,
+    val so: Int,
+    val pitches: Int,
+    val strikes: Int,
+    val era: String,
+)
+
+data class ProScoringPlayRow(
+    val inningLabel: String,
+    val scoreAfter: String,
+    val batterMlbId: Int,
+    val batterName: String,
+    val description: String,
+    val statcastTag: String, // e.g. "108.4 mph EV • 29° LA • 422 ft"
+    val isHomeRun: Boolean,
+)
+
+data class ProLiveMatchup(
+    val batterMlbId: Int,
+    val batterName: String,
+    val batterNumber: String,
+    val pitcherMlbId: Int,
+    val pitcherName: String,
+    val pitcherNumber: String,
+    val balls: Int,
+    val strikes: Int,
+    val outs: Int,
+    val onFirst: Boolean,
+    val onSecond: Boolean,
+    val onThird: Boolean,
+    val lastPitchSummary: String,
+    val lastHitStatcast: String,
+    val pitchDots: List<PaPitchDot>,
+)
+
+data class ProGameCenterDetail(
+    val gamePk: Long,
+    val statusLabel: String,
+    val isLive: Boolean,
+    val isFinal: Boolean,
+    val venue: String,
+    val weatherLine: String,
+    val awayMlbId: Int,
+    val awayName: String,
+    val awayAbbr: String,
+    val awayColorHex: String,
+    val awayRuns: Int,
+    val awayHits: Int,
+    val awayErrors: Int,
+    val homeMlbId: Int,
+    val homeName: String,
+    val homeAbbr: String,
+    val homeColorHex: String,
+    val homeRuns: Int,
+    val homeHits: Int,
+    val homeErrors: Int,
+    val innings: List<ProInningScore>,
+    val liveMatchup: ProLiveMatchup?,
+    val scoringPlays: List<ProScoringPlayRow>,
+    val awayBatters: List<ProBoxBatterRow>,
+    val homeBatters: List<ProBoxBatterRow>,
+    val awayPitchers: List<ProBoxPitcherRow>,
+    val homePitchers: List<ProBoxPitcherRow>,
+)
+
+data class ProStandingTeamRow(
+    val mlbId: Int,
+    val teamName: String,
+    val abbr: String,
+    val colorHex: String,
+    val wins: Int,
+    val losses: Int,
+    val pct: String,
+    val gb: String,
+    val wcGb: String,
+    val streak: String,
+    val last10: String,
+    val runDiff: Int,
+)
+
+data class ProDivisionStandings(
+    val divisionName: String,
+    val leagueCode: String, // "NL" | "AL"
+    val teams: List<ProStandingTeamRow>,
+)
+
+data class ProStatLeaderEntry(
+    val rank: Int,
+    val mlbPersonId: Int,
+    val playerName: String,
+    val teamMlbId: Int,
+    val teamAbbr: String,
+    val colorHex: String,
+    val value: String,
+)
+
+data class ProStatLeaderCategory(
+    val code: String,
+    val title: String,
+    val leaders: List<ProStatLeaderEntry>,
+)
+
+data class ProTransactionItem(
+    val id: String,
+    val date: String,
+    val teamMlbId: Int,
+    val teamName: String,
+    val colorHex: String,
+    val personMlbId: Int,
+    val personName: String,
+    val typeDesc: String,
+    val description: String,
+)
+
+data class ProPlayerProfileDetail(
+    val mlbPersonId: Int,
+    val fullName: String,
+    val jerseyNumber: String,
+    val pos: String,
+    val batsThrows: String,
+    val age: Int,
+    val heightWeight: String,
+    val teamName: String,
+    val colorHex: String,
+    val draftOrDebut: String,
+    val seasonHittingSummary: String,
+    val careerHittingSummary: String,
+    val seasonPitchingSummary: String,
+    val careerPitchingSummary: String,
+)
 
 object MlbStatsClient {
 
@@ -248,10 +447,11 @@ object MlbStatsClient {
         dateIso: String,
         favoriteIds: Set<Int> = DEFAULT_FAVORITE_CLUB_IDS,
     ): Result<List<ScheduledProGame>> = runCatching {
-        val url = "$BASE_URL/schedule?sportIds=1,11,12,13,14&date=$dateIso&hydrate=team,probablePitcher,lineups,venue"
+        val url = "$BASE_URL/schedule?sportIds=1,11,12,13,14&date=$dateIso&hydrate=team,probablePitcher,lineups,venue,linescore,broadcasts,decisions"
         val json = getJson(url)
         val datesArr = json.optJSONArray("dates") ?: JSONArray()
         val gamesList = mutableListOf<ScheduledProGame>()
+        val timeFmt = DateTimeFormatter.ofPattern("h:mm a").withZone(ZoneId.systemDefault())
 
         for (d in 0 until datesArr.length()) {
             val dateObj = datesArr.optJSONObject(d) ?: continue
@@ -261,8 +461,14 @@ object MlbStatsClient {
                 val gamePk = g.optLong("gamePk", 0L)
                 val gameType = g.optString("gameType", "R")
                 val schedInn = g.optInt("scheduledInnings", 9).coerceAtLeast(7)
-                val statusTxt = g.optJSONObject("status")?.optString("detailedState", "Scheduled") ?: "Scheduled"
+                val statusObj = g.optJSONObject("status")
+                val statusTxt = statusObj?.optString("detailedState", "Scheduled") ?: "Scheduled"
+                val abstractSt = statusObj?.optString("abstractGameState", "Preview") ?: "Preview"
                 val venue = g.optJSONObject("venue")?.optString("name", "") ?: ""
+                val startLocal = runCatching {
+                    val rawIso = g.optString("gameDate", "")
+                    if (rawIso.isNotBlank()) timeFmt.format(Instant.parse(rawIso)) else ""
+                }.getOrDefault("")
 
                 val teamsObj = g.optJSONObject("teams") ?: continue
                 val awaySide = teamsObj.optJSONObject("away") ?: continue
@@ -278,6 +484,62 @@ object MlbStatsClient {
                 val awayId = awayTeam.optInt("id", 0)
                 val homeId = homeTeam.optInt("id", 0)
                 if (awayId <= 0 || homeId <= 0) continue
+
+                val awayParent = if (sportId == 1) awayId else awayTeam.optInt("parentOrgId", awayId)
+                val homeParent = if (sportId == 1) homeId else homeTeam.optInt("parentOrgId", homeId)
+                val awayCol = COLOR_BY_MLB_ID[awayParent] ?: "#1E3A8A"
+                val homeCol = COLOR_BY_MLB_ID[homeParent] ?: "#183829"
+
+                val awayRecObj = awaySide.optJSONObject("leagueRecord")
+                val homeRecObj = homeSide.optJSONObject("leagueRecord")
+                val awayRec = awayRecObj?.let { "${it.optInt("wins", 0)}-${it.optInt("losses", 0)}" }.orEmpty()
+                val homeRec = homeRecObj?.let { "${it.optInt("wins", 0)}-${it.optInt("losses", 0)}" }.orEmpty()
+
+                val linescore = g.optJSONObject("linescore")
+                val lsTeams = linescore?.optJSONObject("teams")
+                val lsAway = lsTeams?.optJSONObject("away")
+                val lsHome = lsTeams?.optJSONObject("home")
+                val awayScore = lsAway?.optInt("runs", awaySide.optInt("score", 0)) ?: awaySide.optInt("score", 0)
+                val homeScore = lsHome?.optInt("runs", homeSide.optInt("score", 0)) ?: homeSide.optInt("score", 0)
+                val awayHits = lsAway?.optInt("hits", 0) ?: 0
+                val homeHits = lsHome?.optInt("hits", 0) ?: 0
+                val awayErr = lsAway?.optInt("errors", 0) ?: 0
+                val homeErr = lsHome?.optInt("errors", 0) ?: 0
+                val curInn = linescore?.optInt("currentInning", 0) ?: 0
+                val rawState = linescore?.optString("inningState", "").orEmpty() // "Top", "Middle", "Bottom", "End"
+                val halfShort = when (rawState) {
+                    "Top" -> "Top"
+                    "Bottom" -> "Bot"
+                    "Middle" -> "Mid"
+                    "End" -> "End"
+                    else -> if (linescore?.optBoolean("isTopInning", true) == true) "Top" else "Bot"
+                }
+                val offenseLs = linescore?.optJSONObject("offense")
+
+                val bArr = g.optJSONArray("broadcasts")
+                var tvName = ""
+                if (bArr != null) {
+                    for (bIdx in 0 until bArr.length()) {
+                        val b = bArr.optJSONObject(bIdx) ?: continue
+                        if (b.optString("type").equals("TV", ignoreCase = true)) {
+                            tvName = b.optString("callSign").ifBlank { b.optString("name") }
+                            if (tvName.isNotBlank()) break
+                        }
+                    }
+                }
+
+                val decObj = g.optJSONObject("decisions")
+                val decLine = buildList {
+                    decObj?.optJSONObject("winner")?.optString("fullName")?.takeIf { it.isNotBlank() }?.let {
+                        add("W: ${it.substringAfterLast(' ')}")
+                    }
+                    decObj?.optJSONObject("loser")?.optString("fullName")?.takeIf { it.isNotBlank() }?.let {
+                        add("L: ${it.substringAfterLast(' ')}")
+                    }
+                    decObj?.optJSONObject("save")?.optString("fullName")?.takeIf { it.isNotBlank() }?.let {
+                        add("SV: ${it.substringAfterLast(' ')}")
+                    }
+                }.joinToString(" • ")
 
                 val awayProb = awaySide.optJSONObject("probablePitcher")
                 val homeProb = homeSide.optJSONObject("probablePitcher")
@@ -308,6 +570,28 @@ object MlbStatsClient {
                         homeProbablePitcherMlbId = homeProb?.optInt("id", 0) ?: 0,
                         homeProbablePitcherName = homeProb?.optString("fullName", "") ?: "",
                         homePostedLineup = homePosted,
+                        abstractState = abstractSt,
+                        startTimeLocal = startLocal,
+                        awayScore = awayScore,
+                        homeScore = homeScore,
+                        awayHits = awayHits,
+                        homeHits = homeHits,
+                        awayErrors = awayErr,
+                        homeErrors = homeErr,
+                        awayRecord = awayRec,
+                        homeRecord = homeRec,
+                        awayColorHex = awayCol,
+                        homeColorHex = homeCol,
+                        currentInning = curInn,
+                        inningHalf = halfShort,
+                        balls = linescore?.optInt("balls", 0) ?: 0,
+                        strikes = linescore?.optInt("strikes", 0) ?: 0,
+                        outs = linescore?.optInt("outs", 0) ?: 0,
+                        onFirst = offenseLs?.has("first") == true,
+                        onSecond = offenseLs?.has("second") == true,
+                        onThird = offenseLs?.has("third") == true,
+                        tvBroadcast = tvName,
+                        decisionSummary = decLine,
                     )
                 )
             }
@@ -510,5 +794,508 @@ object MlbStatsClient {
         }
 
         builtEvents
+    }
+
+    // =========================================================================
+    // v10.0.0 ESPN-KILLER PRO BASEBALL HUB ENDPOINTS
+    // =========================================================================
+
+    fun colorForTeamId(mlbId: Int, parentOrgId: Int = mlbId): String =
+        COLOR_BY_MLB_ID[mlbId] ?: COLOR_BY_MLB_ID[parentOrgId] ?: "#183829"
+
+    /**
+     * Full ESPN/MLB Gameday Live Game Center Detail (Line Score + Live Statcast At-Bat + Box Score + Scoring Plays).
+     */
+    fun fetchProGameCenter(gamePk: Long): Result<ProGameCenterDetail> = runCatching {
+        val json = getJson("https://statsapi.mlb.com/api/v1.1/game/$gamePk/feed/live")
+        val gameData = json.optJSONObject("gameData") ?: JSONObject()
+        val liveData = json.optJSONObject("liveData") ?: JSONObject()
+
+        val statusObj = gameData.optJSONObject("status")
+        val abstractSt = statusObj?.optString("abstractGameState", "Preview") ?: "Preview"
+        val detailedSt = statusObj?.optString("detailedState", "Scheduled") ?: "Scheduled"
+        val isLive = abstractSt.equals("Live", ignoreCase = true)
+        val isFinal = abstractSt.equals("Final", ignoreCase = true)
+
+        val teamsGd = gameData.optJSONObject("teams")
+        val awayGd = teamsGd?.optJSONObject("away")
+        val homeGd = teamsGd?.optJSONObject("home")
+        val awayId = awayGd?.optInt("id", 0) ?: 0
+        val homeId = homeGd?.optInt("id", 0) ?: 0
+        val awayParent = awayGd?.optInt("parentOrgId", awayId)?.takeIf { it > 0 } ?: awayId
+        val homeParent = homeGd?.optInt("parentOrgId", homeId)?.takeIf { it > 0 } ?: homeId
+        val awayCol = colorForTeamId(awayId, awayParent)
+        val homeCol = colorForTeamId(homeId, homeParent)
+
+        val venue = gameData.optJSONObject("venue")?.optString("name", "").orEmpty()
+        val wxObj = gameData.optJSONObject("weather")
+        val weatherLine = buildList {
+            wxObj?.optString("temp")?.takeIf { it.isNotBlank() }?.let { add("${it}°F") }
+            wxObj?.optString("condition")?.takeIf { it.isNotBlank() }?.let { add(it) }
+            wxObj?.optString("wind")?.takeIf { it.isNotBlank() }?.let { add("Wind $it") }
+        }.joinToString(" • ")
+
+        val linescore = liveData.optJSONObject("linescore")
+        val lsTeams = linescore?.optJSONObject("teams")
+        val lsAway = lsTeams?.optJSONObject("away")
+        val lsHome = lsTeams?.optJSONObject("home")
+        val innArr = linescore?.optJSONArray("innings") ?: JSONArray()
+        val innings = (0 until innArr.length()).mapNotNull { idx ->
+            val io = innArr.optJSONObject(idx) ?: return@mapNotNull null
+            val num = io.optInt("num", idx + 1)
+            val aR = if (io.optJSONObject("away")?.has("runs") == true) io.optJSONObject("away")!!.optInt("runs").toString() else "·"
+            val hR = if (io.optJSONObject("home")?.has("runs") == true) io.optJSONObject("home")!!.optInt("runs").toString() else "·"
+            ProInningScore(num, aR, hR)
+        }
+
+        val curInn = linescore?.optInt("currentInning", 0) ?: 0
+        val innState = linescore?.optString("inningState", "").orEmpty()
+        val statusLabel = when {
+            isLive && curInn > 0 -> "$innState $curInn"
+            else -> detailedSt
+        }
+
+        // Current Live At-Bat + Statcast pitch/hit telemetry
+        val playsObj = liveData.optJSONObject("plays")
+        val curPlay = playsObj?.optJSONObject("currentPlay")
+        val liveMatchup = curPlay?.let { cp ->
+            val m = cp.optJSONObject("matchup")
+            val bat = m?.optJSONObject("batter")
+            val pit = m?.optJSONObject("pitcher")
+            val cnt = cp.optJSONObject("count")
+            val offLs = linescore?.optJSONObject("offense")
+            val peArr = cp.optJSONArray("playEvents") ?: JSONArray()
+
+            val dots = mutableListOf<PaPitchDot>()
+            var lastPitchTxt = ""
+            var lastHitTxt = ""
+            for (i in 0 until peArr.length()) {
+                val pe = peArr.optJSONObject(i) ?: continue
+                if (pe.optBoolean("isPitch", false)) {
+                    val det = pe.optJSONObject("details")
+                    val pData = pe.optJSONObject("pitchData")
+                    val isBall = det?.optBoolean("isBall", false) ?: false
+                    val desc = det?.optString("description", "").orEmpty()
+                    val call = when {
+                        isBall -> "BALL"
+                        desc.contains("Foul", ignoreCase = true) -> "FOUL"
+                        desc.contains("Swinging", ignoreCase = true) -> "SWINGING_STRIKE"
+                        else -> "CALLED_STRIKE"
+                    }
+                    val typeDesc = det?.optJSONObject("type")?.optString("description", "").orEmpty()
+                    val typeCode = det?.optJSONObject("type")?.optString("code", "").orEmpty()
+                    val mph = pData?.optDouble("startSpeed", 0.0) ?: 0.0
+                    val spin = pData?.optJSONObject("breaks")?.optInt("spinRate", 0) ?: 0
+                    val zone = pData?.optInt("zone", 0) ?: 0
+                    val mappedZone = when (zone) {
+                        in 1..9 -> zone
+                        11, 12 -> 10
+                        13, 14 -> 11
+                        else -> 0
+                    }
+                    dots.add(
+                        PaPitchDot(
+                            seqNum = dots.size + 1,
+                            call = call,
+                            zone = mappedZone,
+                            pitchType = typeCode,
+                            velocityMph = mph.roundToInt(),
+                        )
+                    )
+                    if (mph > 0.0) {
+                        lastPitchTxt = buildString {
+                            append(String.format("%.1f mph %s", mph, typeDesc.ifBlank { typeCode }))
+                            if (spin > 0) append(" • $spin RPM")
+                            if (desc.isNotBlank()) append(" ($desc)")
+                        }
+                    }
+                }
+                val hData = pe.optJSONObject("hitData")
+                if (hData != null && hData.has("launchSpeed")) {
+                    val ev = hData.optDouble("launchSpeed", 0.0)
+                    val la = hData.optDouble("launchAngle", 0.0)
+                    val dist = hData.optDouble("totalDistance", 0.0)
+                    if (ev > 0.0) {
+                        lastHitTxt = buildString {
+                            append(String.format("Statcast: %.1f mph EV • %.0f° LA", ev, la))
+                            if (dist > 0.0) append(String.format(" • %.0f ft", dist))
+                        }
+                    }
+                }
+            }
+
+            if (bat != null && pit != null) {
+                ProLiveMatchup(
+                    batterMlbId = bat.optInt("id", 0),
+                    batterName = bat.optString("fullName", "Batter"),
+                    batterNumber = "",
+                    pitcherMlbId = pit.optInt("id", 0),
+                    pitcherName = pit.optString("fullName", "Pitcher"),
+                    pitcherNumber = "",
+                    balls = cnt?.optInt("balls", linescore?.optInt("balls", 0) ?: 0) ?: 0,
+                    strikes = cnt?.optInt("strikes", linescore?.optInt("strikes", 0) ?: 0) ?: 0,
+                    outs = cnt?.optInt("outs", linescore?.optInt("outs", 0) ?: 0) ?: 0,
+                    onFirst = offLs?.has("first") == true,
+                    onSecond = offLs?.has("second") == true,
+                    onThird = offLs?.has("third") == true,
+                    lastPitchSummary = lastPitchTxt,
+                    lastHitStatcast = lastHitTxt,
+                    pitchDots = dots,
+                )
+            } else null
+        }
+
+        // Scoring Plays + Statcast EV/Distance
+        val allPlays = playsObj?.optJSONArray("allPlays") ?: JSONArray()
+        val scoringIdxArr = playsObj?.optJSONArray("scoringPlays") ?: JSONArray()
+        val awayAbbr = awayGd?.optString("abbreviation", "AWY").orEmpty()
+        val homeAbbr = homeGd?.optString("abbreviation", "HOM").orEmpty()
+        val scoringPlays = mutableListOf<ProScoringPlayRow>()
+        for (s in 0 until scoringIdxArr.length()) {
+            val pIdx = scoringIdxArr.optInt(s, -1)
+            val pl = allPlays.optJSONObject(pIdx) ?: continue
+            val ab = pl.optJSONObject("about")
+            val res = pl.optJSONObject("result")
+            val bat = pl.optJSONObject("matchup")?.optJSONObject("batter")
+            val halfArrow = if (ab?.optBoolean("isTopInning", true) == true) "▲ Top" else "▼ Bot"
+            val innNum = ab?.optInt("inning", 1) ?: 1
+            val aSc = res?.optInt("awayScore", 0) ?: 0
+            val hSc = res?.optInt("homeScore", 0) ?: 0
+            val evType = res?.optString("eventType", "").orEmpty()
+            var statcastTag = ""
+            val peArr = pl.optJSONArray("playEvents") ?: JSONArray()
+            for (k in 0 until peArr.length()) {
+                val hd = peArr.optJSONObject(k)?.optJSONObject("hitData") ?: continue
+                val ev = hd.optDouble("launchSpeed", 0.0)
+                val dist = hd.optDouble("totalDistance", 0.0)
+                val la = hd.optDouble("launchAngle", 0.0)
+                if (ev > 0.0) {
+                    statcastTag = buildString {
+                        append(String.format("%.1f mph EV", ev))
+                        if (la != 0.0) append(String.format(" • %.0f° LA", la))
+                        if (dist > 0.0) append(String.format(" • %.0f ft", dist))
+                    }
+                }
+            }
+            scoringPlays.add(
+                ProScoringPlayRow(
+                    inningLabel = "$halfArrow $innNum",
+                    scoreAfter = "$awayAbbr $aSc, $homeAbbr $hSc",
+                    batterMlbId = bat?.optInt("id", 0) ?: 0,
+                    batterName = bat?.optString("fullName", "").orEmpty(),
+                    description = res?.optString("description", "").orEmpty(),
+                    statcastTag = statcastTag,
+                    isHomeRun = evType == "home_run",
+                )
+            )
+        }
+
+        // Boxscore Batters & Pitchers
+        val boxTeams = liveData.optJSONObject("boxscore")?.optJSONObject("teams")
+        val (awayBatters, awayPitchers) = parseBoxSide(boxTeams?.optJSONObject("away"))
+        val (homeBatters, homePitchers) = parseBoxSide(boxTeams?.optJSONObject("home"))
+
+        ProGameCenterDetail(
+            gamePk = gamePk,
+            statusLabel = statusLabel,
+            isLive = isLive,
+            isFinal = isFinal,
+            venue = venue,
+            weatherLine = weatherLine,
+            awayMlbId = awayId,
+            awayName = awayGd?.optString("name", "Visitor").orEmpty(),
+            awayAbbr = awayAbbr,
+            awayColorHex = awayCol,
+            awayRuns = lsAway?.optInt("runs", 0) ?: 0,
+            awayHits = lsAway?.optInt("hits", 0) ?: 0,
+            awayErrors = lsAway?.optInt("errors", 0) ?: 0,
+            homeMlbId = homeId,
+            homeName = homeGd?.optString("name", "Home").orEmpty(),
+            homeAbbr = homeAbbr,
+            homeColorHex = homeCol,
+            homeRuns = lsHome?.optInt("runs", 0) ?: 0,
+            homeHits = lsHome?.optInt("hits", 0) ?: 0,
+            homeErrors = lsHome?.optInt("errors", 0) ?: 0,
+            innings = innings,
+            liveMatchup = liveMatchup,
+            scoringPlays = scoringPlays.asReversed(),
+            awayBatters = awayBatters,
+            homeBatters = homeBatters,
+            awayPitchers = awayPitchers,
+            homePitchers = homePitchers,
+        )
+    }
+
+    private fun parseBoxSide(sideObj: JSONObject?): Pair<List<ProBoxBatterRow>, List<ProBoxPitcherRow>> {
+        if (sideObj == null) return emptyList<ProBoxBatterRow>() to emptyList()
+        val playersObj = sideObj.optJSONObject("players") ?: JSONObject()
+
+        val batters = mutableListOf<ProBoxBatterRow>()
+        val batIds = sideObj.optJSONArray("batters") ?: JSONArray()
+        for (i in 0 until batIds.length()) {
+            val pid = batIds.optInt(i, 0)
+            val pObj = playersObj.optJSONObject("ID$pid") ?: continue
+            val batStats = pObj.optJSONObject("stats")?.optJSONObject("batting") ?: continue
+            val seasonBat = pObj.optJSONObject("seasonStats")?.optJSONObject("batting")
+            val hasPa = batStats.optInt("plateAppearances", 0) > 0 || batStats.optInt("atBats", 0) > 0 || pObj.optInt("battingOrder", 0) > 0
+            if (!hasPa) continue
+            batters.add(
+                ProBoxBatterRow(
+                    mlbPersonId = pid,
+                    name = pObj.optJSONObject("person")?.optString("fullName", "Batter").orEmpty(),
+                    jerseyNumber = pObj.optString("jerseyNumber", ""),
+                    pos = pObj.optJSONObject("position")?.optString("abbreviation", "").orEmpty(),
+                    ab = batStats.optInt("atBats", 0),
+                    r = batStats.optInt("runs", 0),
+                    h = batStats.optInt("hits", 0),
+                    rbi = batStats.optInt("rbi", 0),
+                    bb = batStats.optInt("baseOnBalls", 0),
+                    so = batStats.optInt("strikeOuts", 0),
+                    avg = seasonBat?.optString("avg", ".000") ?: ".000",
+                    ops = seasonBat?.optString("ops", ".000") ?: ".000",
+                )
+            )
+        }
+
+        val pitchers = mutableListOf<ProBoxPitcherRow>()
+        val pitIds = sideObj.optJSONArray("pitchers") ?: JSONArray()
+        for (i in 0 until pitIds.length()) {
+            val pid = pitIds.optInt(i, 0)
+            val pObj = playersObj.optJSONObject("ID$pid") ?: continue
+            val pitStats = pObj.optJSONObject("stats")?.optJSONObject("pitching") ?: continue
+            val seasonPit = pObj.optJSONObject("seasonStats")?.optJSONObject("pitching")
+            pitchers.add(
+                ProBoxPitcherRow(
+                    mlbPersonId = pid,
+                    name = pObj.optJSONObject("person")?.optString("fullName", "Pitcher").orEmpty(),
+                    jerseyNumber = pObj.optString("jerseyNumber", ""),
+                    note = pitStats.optString("note", ""),
+                    ip = pitStats.optString("inningsPitched", "0.0"),
+                    h = pitStats.optInt("hits", 0),
+                    r = pitStats.optInt("runs", 0),
+                    er = pitStats.optInt("earnedRuns", 0),
+                    bb = pitStats.optInt("baseOnBalls", 0),
+                    so = pitStats.optInt("strikeOuts", 0),
+                    pitches = pitStats.optInt("numberOfPitches", 0),
+                    strikes = pitStats.optInt("strikes", 0),
+                    era = seasonPit?.optString("era", "0.00") ?: "0.00",
+                )
+            )
+        }
+        return batters to pitchers
+    }
+
+    /**
+     * Live MLB Division & Wild Card Standings (auto-falls back to prior completed season in winter/pre-Opening Day).
+     */
+    fun fetchMlbStandings(requestedYear: Int = LocalDate.now().year): Result<List<ProDivisionStandings>> = runCatching {
+        var json = getJson("$BASE_URL/standings?leagueId=103,104&season=$requestedYear&standingsTypes=regularSeason&hydrate=team,division")
+        var records = json.optJSONArray("records") ?: JSONArray()
+        if (records.length() == 0) {
+            val prevYear = requestedYear - 1
+            json = getJson("$BASE_URL/standings?leagueId=103,104&season=$prevYear&standingsTypes=regularSeason&hydrate=team,division")
+            records = json.optJSONArray("records") ?: JSONArray()
+        }
+
+        val divisions = mutableListOf<ProDivisionStandings>()
+        for (i in 0 until records.length()) {
+            val rec = records.optJSONObject(i) ?: continue
+            val divObj = rec.optJSONObject("division")
+            val divName = divObj?.optString("nameShort")
+                ?: divObj?.optString("name", "Division")
+                ?: "Division"
+            val lgId = rec.optJSONObject("league")?.optInt("id", 104) ?: 104
+            val lgCode = if (lgId == 103) "AL" else "NL"
+            val trArr = rec.optJSONArray("teamRecords") ?: JSONArray()
+            val rows = mutableListOf<ProStandingTeamRow>()
+
+            for (tIdx in 0 until trArr.length()) {
+                val tr = trArr.optJSONObject(tIdx) ?: continue
+                val tm = tr.optJSONObject("team") ?: continue
+                val mlbId = tm.optInt("id", 0)
+                val splitArr = tr.optJSONObject("records")?.optJSONArray("splitRecords") ?: JSONArray()
+                var l10 = "—"
+                for (s in 0 until splitArr.length()) {
+                    val sp = splitArr.optJSONObject(s) ?: continue
+                    if (sp.optString("type") == "lastTen") {
+                        l10 = "${sp.optInt("wins", 0)}-${sp.optInt("losses", 0)}"
+                        break
+                    }
+                }
+                rows.add(
+                    ProStandingTeamRow(
+                        mlbId = mlbId,
+                        teamName = tm.optString("name", "Club"),
+                        abbr = tm.optString("abbreviation", tm.optString("name", "CLB").take(3).uppercase()),
+                        colorHex = colorForTeamId(mlbId),
+                        wins = tr.optInt("wins", 0),
+                        losses = tr.optInt("losses", 0),
+                        pct = tr.optString("winningPercentage", ".000"),
+                        gb = tr.optString("gamesBack", "-"),
+                        wcGb = tr.optString("wildCardGamesBack", "-"),
+                        streak = tr.optJSONObject("streak")?.optString("streakCode", "—") ?: "—",
+                        last10 = l10,
+                        runDiff = tr.optInt("runDifferential", 0),
+                    )
+                )
+            }
+            if (rows.isNotEmpty()) {
+                divisions.add(ProDivisionStandings(divName, lgCode, rows))
+            }
+        }
+        divisions.sortedWith(compareBy<ProDivisionStandings> { if (it.leagueCode == "NL") 0 else 1 }.thenBy { it.divisionName })
+    }
+
+    /**
+     * Photographic MLB League Stat Leaders (HR, AVG, OPS, RBI, SB, ERA, SO, SV).
+     */
+    fun fetchMlbStatLeaders(requestedYear: Int = LocalDate.now().year): Result<List<ProStatLeaderCategory>> = runCatching {
+        val cats = "homeRuns,battingAverage,onBasePlusSlugging,runsBattedIn,stolenBases,earnedRunAverage,strikeouts,saves"
+        var json = getJson("$BASE_URL/stats/leaders?leaderCategories=$cats&season=$requestedYear&sportId=1&limit=8&hydrate=person,team")
+        var lArr = json.optJSONArray("leagueLeaders") ?: JSONArray()
+        val hasAnyLeaders = (0 until lArr.length()).any {
+            (lArr.optJSONObject(it)?.optJSONArray("leaders")?.length() ?: 0) > 0
+        }
+        if (!hasAnyLeaders) {
+            val prevYear = requestedYear - 1
+            json = getJson("$BASE_URL/stats/leaders?leaderCategories=$cats&season=$prevYear&sportId=1&limit=8&hydrate=person,team")
+            lArr = json.optJSONArray("leagueLeaders") ?: JSONArray()
+        }
+
+        val titleMap = mapOf(
+            "homeRuns" to "Home Runs (HR)",
+            "battingAverage" to "Batting Avg (AVG)",
+            "onBasePlusSlugging" to "OPS",
+            "runsBattedIn" to "Runs Batted In (RBI)",
+            "stolenBases" to "Stolen Bases (SB)",
+            "earnedRunAverage" to "ERA",
+            "strikeouts" to "Pitching Strikeouts (K)",
+            "saves" to "Saves (SV)",
+        )
+
+        val out = mutableListOf<ProStatLeaderCategory>()
+        val seenCodes = mutableSetOf<String>()
+        for (i in 0 until lArr.length()) {
+            val catObj = lArr.optJSONObject(i) ?: continue
+            val code = catObj.optString("leaderCategory", "")
+            val statGroup = catObj.optString("statGroup", "")
+            if (code == "strikeouts" && statGroup.equals("hitting", ignoreCase = true)) continue
+            if (!seenCodes.add("$code-$statGroup")) continue
+
+            val itemsArr = catObj.optJSONArray("leaders") ?: continue
+            val entries = mutableListOf<ProStatLeaderEntry>()
+            for (k in 0 until itemsArr.length()) {
+                val row = itemsArr.optJSONObject(k) ?: continue
+                val person = row.optJSONObject("person") ?: continue
+                val tm = row.optJSONObject("team")
+                val tmId = tm?.optInt("id", 0) ?: 0
+                entries.add(
+                    ProStatLeaderEntry(
+                        rank = row.optInt("rank", k + 1),
+                        mlbPersonId = person.optInt("id", 0),
+                        playerName = person.optString("fullName", "Player"),
+                        teamMlbId = tmId,
+                        teamAbbr = tm?.optString("abbreviation", "").orEmpty(),
+                        colorHex = colorForTeamId(tmId),
+                        value = row.optString("value", "—"),
+                    )
+                )
+            }
+            if (entries.isNotEmpty()) {
+                out.add(ProStatLeaderCategory(code, titleMap[code] ?: code.uppercase(), entries))
+            }
+        }
+        out
+    }
+
+    /**
+     * Live MLB & MiLB Roster Transactions Wire (Trades, Call-Ups, IL Placements, Signings).
+     */
+    fun fetchRecentTransactions(): Result<List<ProTransactionItem>> = runCatching {
+        val end = LocalDate.now()
+        val start = end.minusDays(14)
+        val json = getJson("$BASE_URL/transactions?startDate=$start&endDate=$end")
+        val arr = json.optJSONArray("transactions") ?: JSONArray()
+        val items = mutableListOf<ProTransactionItem>()
+
+        for (i in arr.length() - 1 downTo 0) {
+            val tr = arr.optJSONObject(i) ?: continue
+            val desc = tr.optString("description", "").trim()
+            if (desc.isBlank()) continue
+            val toTeam = tr.optJSONObject("toTeam") ?: tr.optJSONObject("fromTeam")
+            val tmId = toTeam?.optInt("id", 0) ?: 0
+            val tmName = toTeam?.optString("name", "MLB").orEmpty()
+            val person = tr.optJSONObject("person")
+            items.add(
+                ProTransactionItem(
+                    id = tr.optInt("id", i).toString(),
+                    date = tr.optString("date", end.toString()).take(10),
+                    teamMlbId = tmId,
+                    teamName = tmName,
+                    colorHex = colorForTeamId(tmId),
+                    personMlbId = person?.optInt("id", 0) ?: 0,
+                    personName = person?.optString("fullName", "").orEmpty(),
+                    typeDesc = tr.optString("typeDesc", "Roster Move"),
+                    description = desc,
+                )
+            )
+            if (items.size >= 120) break
+        }
+        items
+    }
+
+    /**
+     * Deep Live MLB/MiLB Player Season & Career Split Profile.
+     */
+    fun fetchProPlayerProfile(mlbPersonId: Int): Result<ProPlayerProfileDetail> = runCatching {
+        val url = "$BASE_URL/people/$mlbPersonId?hydrate=currentTeam,stats(group=%5Bhitting,pitching%5D,type=%5ByearByYear,career%5D)"
+        val json = getJson(url)
+        val p = json.optJSONArray("people")?.optJSONObject(0)
+            ?: throw IllegalStateException("Player not found")
+        val tm = p.optJSONObject("currentTeam")
+        val tmId = tm?.optInt("id", 0) ?: 0
+        val parentId = tm?.optInt("parentOrgId", tmId)?.takeIf { it > 0 } ?: tmId
+
+        var seasonHit = ""
+        var careerHit = ""
+        var seasonPit = ""
+        var careerPit = ""
+
+        val statsArr = p.optJSONArray("stats") ?: JSONArray()
+        for (i in 0 until statsArr.length()) {
+            val st = statsArr.optJSONObject(i) ?: continue
+            val grp = st.optJSONObject("group")?.optString("displayName", "").orEmpty()
+            val typ = st.optJSONObject("type")?.optString("displayName", "").orEmpty()
+            val splits = st.optJSONArray("splits") ?: continue
+            if (splits.length() == 0) continue
+            val lastSplit = splits.optJSONObject(splits.length() - 1) ?: continue
+            val sObj = lastSplit.optJSONObject("stat") ?: continue
+            val seasonLbl = lastSplit.optString("season", "")
+
+            if (grp.equals("hitting", ignoreCase = true)) {
+                val line = "${sObj.optString("avg", ".000")} AVG • ${sObj.optString("ops", ".000")} OPS • ${sObj.optInt("homeRuns", 0)} HR • ${sObj.optInt("rbi", 0)} RBI • ${sObj.optInt("stolenBases", 0)} SB"
+                if (typ.equals("yearByYear", ignoreCase = true)) seasonHit = "$seasonLbl: $line" else careerHit = "Career: $line"
+            } else if (grp.equals("pitching", ignoreCase = true)) {
+                val line = "${sObj.optInt("wins", 0)}-${sObj.optInt("losses", 0)} • ${sObj.optString("era", "0.00")} ERA • ${sObj.optString("inningsPitched", "0.0")} IP • ${sObj.optInt("strikeOuts", 0)} K • ${sObj.optString("whip", "0.00")} WHIP"
+                if (typ.equals("yearByYear", ignoreCase = true)) seasonPit = "$seasonLbl: $line" else careerPit = "Career: $line"
+            }
+        }
+
+        ProPlayerProfileDetail(
+            mlbPersonId = mlbPersonId,
+            fullName = p.optString("fullName", "Player"),
+            jerseyNumber = p.optString("primaryNumber", ""),
+            pos = p.optJSONObject("primaryPosition")?.optString("abbreviation", "").orEmpty(),
+            batsThrows = "B/T: ${p.optJSONObject("batSide")?.optString("code", "R")}/${p.optJSONObject("pitchHand")?.optString("code", "R")}",
+            age = p.optInt("currentAge", 0),
+            heightWeight = "${p.optString("height", "")} • ${p.optInt("weight", 0)} lbs",
+            teamName = tm?.optString("name", "MLB Organization").orEmpty(),
+            colorHex = colorForTeamId(tmId, parentId),
+            draftOrDebut = p.optString("mlbDebutDate", "").takeIf { it.isNotBlank() }?.let { "MLB Debut: $it" } ?: "Prospect / MiLB",
+            seasonHittingSummary = seasonHit,
+            careerHittingSummary = careerHit,
+            seasonPitchingSummary = seasonPit,
+            careerPitchingSummary = careerPit,
+        )
     }
 }

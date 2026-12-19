@@ -31,6 +31,11 @@ import com.chadgeist.diamondscorekeeper.network.BallparkWeatherClient
 import com.chadgeist.diamondscorekeeper.network.BallparkWeatherSnapshot
 import com.chadgeist.diamondscorekeeper.network.MlbDirectoryClub
 import com.chadgeist.diamondscorekeeper.network.MlbStatsClient
+import com.chadgeist.diamondscorekeeper.network.ProDivisionStandings
+import com.chadgeist.diamondscorekeeper.network.ProGameCenterDetail
+import com.chadgeist.diamondscorekeeper.network.ProPlayerProfileDetail
+import com.chadgeist.diamondscorekeeper.network.ProStatLeaderCategory
+import com.chadgeist.diamondscorekeeper.network.ProTransactionItem
 import com.chadgeist.diamondscorekeeper.network.ReleaseUpdateInfo
 import com.chadgeist.diamondscorekeeper.network.ScheduledProGame
 import com.chadgeist.diamondscorekeeper.network.ScheduledProLineupEntry
@@ -55,6 +60,7 @@ import java.io.File
 
 enum class DiamondTab {
     GAMES,
+    PRO_HUB,
     NEW_GAME,
     LIVE,
     SCOREBOOK,
@@ -123,6 +129,16 @@ data class DiamondUiState(
     val scheduleStatusNote: String = "",
     val isAutoLaunchingProGame: Boolean = false,
     val isSyncingLiveMlbFeed: Boolean = false,
+    // v10.0.0 ESPN-Killer Pro Baseball Broadcast Hub State
+    val proStandings: List<ProDivisionStandings> = emptyList(),
+    val proStatLeaders: List<ProStatLeaderCategory> = emptyList(),
+    val proTransactions: List<ProTransactionItem> = emptyList(),
+    val isLoadingProHubExtras: Boolean = false,
+    val activeProGameCenter: ProGameCenterDetail? = null,
+    val isLoadingProGameCenter: Boolean = false,
+    val activeProPlayerProfile: ProPlayerProfileDetail? = null,
+    val isLoadingProPlayerProfile: Boolean = false,
+    val pinnedProGamePk: Long = 0L,
     val paAnnouncerEnabled: Boolean = false,
     val djAutoWalkupEnabled: Boolean = true,
     val liveCastEnabled: Boolean = false,
@@ -396,10 +412,16 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                 MlbStatsClient.fetchScheduleForDate(cleanDate, _state.value.favoriteMlbIds)
             }
             res.onSuccess { list ->
+                val pinnedPk = _state.value.pinnedProGamePk
+                if (pinnedPk > 0L) {
+                    list.find { it.gamePk == pinnedPk }?.let { pinnedGame ->
+                        LiveScoreNotifier.updatePinnedProGame(getApplication(), pinnedGame)
+                    }
+                }
                 val note = if (list.isEmpty()) {
-                    "No MLB/MiLB games scheduled on $cleanDate (offseason/off-day) — pick an in-season date or 1-tap a Starred Matchup below!"
+                    "No games on $cleanDate — tap a Gameday Date pill or check Standings, Leaders & Wire!"
                 } else {
-                    "Found ${list.size} MLB & MiLB games on $cleanDate — tap any game for 1-tap auto-setup!"
+                    "${list.size} MLB & MiLB games on $cleanDate"
                 }
                 _state.update {
                     it.copy(
@@ -412,10 +434,88 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(
                         isLoadingSchedule = false,
-                        scheduleStatusNote = "Offline — use 1-Tap Starred Matchups below (${err.message})",
+                        scheduleStatusNote = "Offline (${err.message})",
                     )
                 }
             }
+        }
+    }
+
+    fun stepProScheduleDate(daysDelta: Int) {
+        val cur = runCatching { java.time.LocalDate.parse(_state.value.scheduleDate) }
+            .getOrElse { java.time.LocalDate.now() }
+        loadProSchedule(cur.plusDays(daysDelta.toLong()).toString())
+    }
+
+    fun loadProHubStandingsLeadersAndWire(force: Boolean = false) {
+        val st = _state.value
+        if (st.isLoadingProHubExtras) return
+        if (!force && st.proStandings.isNotEmpty() && st.proStatLeaders.isNotEmpty()) return
+        _state.update { it.copy(isLoadingProHubExtras = true) }
+        viewModelScope.launch {
+            val (standings, leaders, tx) = withContext(Dispatchers.IO) {
+                val s = MlbStatsClient.fetchMlbStandings().getOrDefault(emptyList())
+                val l = MlbStatsClient.fetchMlbStatLeaders().getOrDefault(emptyList())
+                val t = MlbStatsClient.fetchRecentTransactions().getOrDefault(emptyList())
+                Triple(s, l, t)
+            }
+            _state.update {
+                it.copy(
+                    proStandings = standings,
+                    proStatLeaders = leaders,
+                    proTransactions = tx,
+                    isLoadingProHubExtras = false,
+                )
+            }
+        }
+    }
+
+    fun openProGameCenter(gamePk: Long) {
+        if (gamePk <= 0L) return
+        _state.update { it.copy(isLoadingProGameCenter = true) }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { MlbStatsClient.fetchProGameCenter(gamePk) }
+            res.onSuccess { detail ->
+                _state.update { it.copy(activeProGameCenter = detail, isLoadingProGameCenter = false) }
+            }.onFailure { err ->
+                _state.update { it.copy(isLoadingProGameCenter = false) }
+                showToast("Game Center: ${err.message}")
+            }
+        }
+    }
+
+    fun closeProGameCenter() {
+        _state.update { it.copy(activeProGameCenter = null, isLoadingProGameCenter = false) }
+    }
+
+    fun openProPlayerProfile(mlbPersonId: Int) {
+        if (mlbPersonId <= 0) return
+        _state.update { it.copy(isLoadingProPlayerProfile = true) }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { MlbStatsClient.fetchProPlayerProfile(mlbPersonId) }
+            res.onSuccess { prof ->
+                _state.update { it.copy(activeProPlayerProfile = prof, isLoadingProPlayerProfile = false) }
+            }.onFailure { err ->
+                _state.update { it.copy(isLoadingProPlayerProfile = false) }
+                showToast("Player profile: ${err.message}")
+            }
+        }
+    }
+
+    fun closeProPlayerProfile() {
+        _state.update { it.copy(activeProPlayerProfile = null, isLoadingProPlayerProfile = false) }
+    }
+
+    fun togglePinProGameToLockScreen(game: ScheduledProGame) {
+        val curPinned = _state.value.pinnedProGamePk
+        if (curPinned == game.gamePk) {
+            _state.update { it.copy(pinnedProGamePk = 0L) }
+            LiveScoreNotifier.cancelPinnedProGame(getApplication())
+            showToast("Unpinned ${game.awayAbbr} @ ${game.homeAbbr} from lock screen")
+        } else {
+            _state.update { it.copy(pinnedProGamePk = game.gamePk) }
+            LiveScoreNotifier.updatePinnedProGame(getApplication(), game)
+            showToast("Pinned ${game.awayAbbr} @ ${game.homeAbbr} live score to Pixel lock screen!")
         }
     }
 

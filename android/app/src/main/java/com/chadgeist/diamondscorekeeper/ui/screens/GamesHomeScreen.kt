@@ -282,13 +282,13 @@ fun GamesHomeScreen(
                     fontWeight = FontWeight.ExtraBold,
                 )
                 SmallActionPill(
-                    text = "Live Pro Slate",
+                    text = "MLB & MiLB Live",
                     icon = Icons.Rounded.Bolt,
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    containerColor = Gold400,
+                    contentColor = Turf950,
                     onClick = {
                         vm.loadProSchedule()
-                        vm.selectTab(DiamondTab.NEW_GAME)
+                        vm.selectTab(DiamondTab.PRO_HUB)
                     },
                 )
             }

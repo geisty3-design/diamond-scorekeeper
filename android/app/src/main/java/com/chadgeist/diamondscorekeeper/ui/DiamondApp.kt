@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoCamera
@@ -102,6 +103,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.rememberHapticTap
 import com.chadgeist.diamondscorekeeper.ui.screens.GamesHomeScreen
 import com.chadgeist.diamondscorekeeper.ui.screens.LiveScoringScreen
 import com.chadgeist.diamondscorekeeper.ui.screens.NewGameScreen
+import com.chadgeist.diamondscorekeeper.ui.screens.ProBaseballHubScreen
 import com.chadgeist.diamondscorekeeper.ui.screens.ScorebookScreen
 import com.chadgeist.diamondscorekeeper.ui.screens.TeamsScreen
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
@@ -125,6 +127,7 @@ private data class NavTabMeta(
 
 private val NAV_TABS = listOf(
     NavTabMeta(DiamondTab.GAMES, "Games", Icons.Rounded.Scoreboard),
+    NavTabMeta(DiamondTab.PRO_HUB, "Pro", Icons.Rounded.LiveTv),
     NavTabMeta(DiamondTab.NEW_GAME, "New", Icons.Rounded.AddCircle),
     NavTabMeta(DiamondTab.LIVE, "Live", Icons.Rounded.SportsBaseball),
     NavTabMeta(DiamondTab.SCOREBOOK, "Book", Icons.Rounded.MenuBook),
@@ -401,6 +404,7 @@ fun DiamondApp(
                                 onOpenUpdater = { showUpdateDialog = true },
                                 onOpenAutopilot = { showAutopilotDialog = true },
                             )
+                            DiamondTab.PRO_HUB -> ProBaseballHubScreen(state = state, vm = vm)
                             DiamondTab.NEW_GAME -> NewGameScreen(state = state, vm = vm)
                             DiamondTab.LIVE -> LiveScoringScreen(state = state, vm = vm)
                             DiamondTab.SCOREBOOK -> ScorebookScreen(state = state, vm = vm)
@@ -429,8 +433,8 @@ fun DiamondApp(
                 tonalElevation = 6.dp,
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     NAV_TABS.forEach { meta ->
@@ -455,7 +459,7 @@ fun DiamondApp(
                                     tap()
                                     vm.selectTab(meta.tab)
                                 }
-                                .padding(horizontal = if (isSelected) 15.dp else 12.dp),
+                                .padding(horizontal = if (isSelected) 13.dp else 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
                         ) {
