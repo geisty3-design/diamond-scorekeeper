@@ -674,7 +674,6 @@ fun DiamondApp(
                             ) {
                                 PlayerPortraitAvatar(
                                     playerId = row.pitcherId,
-                                    playerName = row.name,
                                     number = row.number,
                                     size = 40.dp,
                                 )

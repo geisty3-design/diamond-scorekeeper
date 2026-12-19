@@ -449,8 +449,8 @@ fun LiveScoringScreen(
         if (st.lightningDelayEpochMs > 0L && !st.isOver) {
             LightningDelayBanner(
                 delayStartEpochMs = st.lightningDelayEpochMs,
-                onNewFlashReset = { vm.triggerLightningDelay(resume = false) },
-                onResumePlay = { vm.triggerLightningDelay(resume = true) },
+                onNewFlashReset = { vm.triggerLightningDelay(clear = false) },
+                onResumePlay = { vm.triggerLightningDelay(clear = true) },
             )
         }
 
@@ -721,7 +721,7 @@ fun LiveScoringScreen(
             },
             onToggleLightningDelay = {
                 showToolsDrawer = false
-                vm.triggerLightningDelay(resume = st.lightningDelayEpochMs > 0L)
+                vm.triggerLightningDelay(clear = st.lightningDelayEpochMs > 0L)
             },
             onSyncMlbFeed = {
                 showToolsDrawer = false
@@ -961,12 +961,10 @@ private fun LightningDelayBanner(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RadialStatGauge(
-                progress = (elapsedSec.toFloat() / totalSec.toFloat()).coerceIn(0f, 1f),
-                valueText = "%02d:%02d".format(mm, ss),
+                valuePct = ((elapsedSec * 100) / totalSec).coerceIn(0, 100),
                 label = if (cleared) "CLEAR" else "DELAY",
+                centerText = "%02d:%02d".format(mm, ss),
                 accentColor = if (cleared) BallEmerald else OutCrimson,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                textColor = MaterialTheme.colorScheme.onSurface,
                 size = 64.dp,
             )
             Column(
@@ -1433,7 +1431,6 @@ private fun MatchupCard(
                     ) {
                         PlayerPortraitAvatar(
                             playerId = batter?.playerId ?: "",
-                            playerName = batter?.name ?: "",
                             number = batter?.number ?: "0",
                             photoUri = batter?.photoUri ?: "",
                             teamColorHex = st.offense.colorHex,
@@ -1521,7 +1518,6 @@ private fun MatchupCard(
                         }
                         PlayerPortraitAvatar(
                             playerId = pitcher?.playerId ?: "",
-                            playerName = pitcher?.name ?: "",
                             number = pitcher?.number ?: "P",
                             photoUri = pitcher?.photoUri ?: "",
                             teamColorHex = st.defense.colorHex,
@@ -2651,7 +2647,7 @@ private fun LiveGameToolsSheet(
         // Quick Ballpark Weather & Lightning Delay Action Strip
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             SmallActionPill(
-                text = if (state.isFetchingWeather) "Stamping..." else if (st.rules.weatherSummary.isNotBlank()) "Weather ✓" else "Stamp Weather",
+                text = if (st.rules.weatherSummary.isNotBlank()) "Weather ✓" else "Stamp Weather",
                 icon = Icons.Rounded.CloudSync,
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,

@@ -881,7 +881,7 @@ fun GamesHomeScreen(
             initial = state.pitchRules,
             onDismiss = { showPitchRulesSheet = false },
             onResetDefaults = {
-                vm.resetDefaultPitchRules()
+                vm.resetPitchRules()
                 showPitchRulesSheet = false
             },
             onSave = { updated ->
