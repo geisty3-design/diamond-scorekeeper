@@ -166,7 +166,7 @@ class ScoreEngineTest {
 
         val insights = ScoreEngine.buildPostGameInsights(g, stResumed)
         assertTrue(insights.awards.isNotEmpty())
-        assertTrue(insights.practiceFocus.isNotEmpty())
+        assertTrue(insights.drills.isNotEmpty())
 
         val ocrPlayers = com.chadgeist.diamondscorekeeper.util.LineupCardOcrScanner.parseLineupLines(
             listOf(
