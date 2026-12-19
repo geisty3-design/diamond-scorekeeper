@@ -36,7 +36,9 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Stop
@@ -59,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,7 +110,10 @@ import com.chadgeist.diamondscorekeeper.ui.theme.parseHexColor
 import com.chadgeist.diamondscorekeeper.util.BallparkDjController
 import com.chadgeist.diamondscorekeeper.util.CsvStatsExporter
 import com.chadgeist.diamondscorekeeper.util.PlayerPhotoManager
+import com.chadgeist.diamondscorekeeper.util.ShowcaseProfileExporter
+import com.chadgeist.diamondscorekeeper.util.VideoHighlightReelExtractor
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -609,7 +615,7 @@ private fun PlayerCareerCardSheet(
             }
         }
 
-        // 2. Counting Stats + Milestones
+        // 2. Counting Stats + Pro Sabermetrics (wOBA / BABIP / RISP / FIP / Catcher CS%)
         TonalListTile {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -625,6 +631,31 @@ private fun PlayerCareerCardSheet(
                 ).forEach { (lbl, v) ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(lbl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(v, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+            }
+        }
+
+        TonalListTile {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                val cs = card.catcherStats
+                val advCols = buildList {
+                    add("wOBA" to card.woba)
+                    add("BABIP" to card.babip)
+                    add("RISP" to card.rispAvg)
+                    add("FIP" to card.fip)
+                    if (cs != null) {
+                        add("CS%" to cs.csPct)
+                        add("FRAME%" to cs.framingPct)
+                    }
+                }
+                advCols.forEach { (lbl, v) ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(lbl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                         Text(v, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
                     }
                 }
@@ -690,6 +721,87 @@ private fun PlayerCareerCardSheet(
                 }
             }
         }
+
+        // 4B. Auto-Tagged Per-Play Video Clips & 1-Tap Personal Highlight Reel (.MP4)
+        val reelScope = rememberCoroutineScope()
+        if (card.highlightClips.isNotEmpty()) {
+            TonalListTile {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.Videocam, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Text("Highlight Clips (${card.highlightClips.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                    }
+                    SmallActionPill(
+                        text = "Export Reel (.MP4)",
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                        onClick = {
+                            reelScope.launch {
+                                VideoHighlightReelExtractor.buildPlayerHighlightReelFile(context, card.name, card.highlightClips)
+                                    .onSuccess { file ->
+                                        VideoHighlightReelExtractor.shareClipFile(context, file, "#${card.number} ${card.name} Highlight Reel")
+                                    }
+                                    .onFailure {
+                                        val first = card.highlightClips.first()
+                                        VideoHighlightReelExtractor.shareRawUriFallback(context, first.videoUri, first.summary)
+                                    }
+                            }
+                        },
+                    )
+                }
+                card.highlightClips.take(5).forEach { cl ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${cl.gameDate} • ${cl.summary}",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        SmallActionPill(
+                            text = "▶ Clip",
+                            onClick = {
+                                reelScope.launch {
+                                    VideoHighlightReelExtractor.extractSingleClipFile(
+                                        context = context,
+                                        videoUriStr = cl.videoUri,
+                                        startMs = cl.startMs,
+                                        endMs = cl.endMs,
+                                        fileBaseName = "${card.name}_${cl.playCode}",
+                                    ).onSuccess { file ->
+                                        VideoHighlightReelExtractor.shareClipFile(context, file, cl.summary)
+                                    }.onFailure {
+                                        VideoHighlightReelExtractor.shareRawUriFallback(context, cl.videoUri, cl.summary)
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Showcase Recruiting One-Sheet (.PDF) + Walk-Up + Edit Row
+        ExpressivePrimaryButton(
+            text = "Export Showcase & Recruiting PDF",
+            icon = Icons.Rounded.PictureAsPdf,
+            containerColor = Gold400,
+            contentColor = Turf950,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                reelScope.launch {
+                    ShowcaseProfileExporter.generateAndShareShowcasePdf(context, card)
+                }
+            },
+        )
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             if (player.walkupTheme.isNotBlank()) {
@@ -943,7 +1055,7 @@ private fun TeamSeasonStatsBody(
         ) {
             SeasonTableRow(
                 playerCol = "BATTER",
-                cols = listOf("GP", "AB", "R", "H", "HR", "RBI", "BB", "K", "SB", "QAB%", "AVG", "OBP", "OPS"),
+                cols = listOf("GP", "AB", "R", "H", "HR", "RBI", "BB", "K", "SB", "QAB%", "AVG", "OBP", "OPS", "wOBA", "BABIP", "RISP"),
                 isHeader = true,
             )
             summary.battingRows.forEach { b ->
@@ -951,7 +1063,7 @@ private fun TeamSeasonStatsBody(
                     playerCol = "#${b.number} ${b.name}",
                     cols = listOf(
                         "${b.gp}", "${b.ab}", "${b.r}", "${b.h}", "${b.hr}",
-                        "${b.rbi}", "${b.bb}", "${b.k}", "${b.sb}", b.qabPct, b.avg, b.obp, b.ops,
+                        "${b.rbi}", "${b.bb}", "${b.k}", "${b.sb}", b.qabPct, b.avg, b.obp, b.ops, b.woba, b.babip, b.rispAvg,
                     ),
                 )
             }
@@ -966,7 +1078,7 @@ private fun TeamSeasonStatsBody(
             ) {
                 SeasonTableRow(
                     playerCol = "PITCHER",
-                    cols = listOf("APP", "IP", "P", "S%", "FPS%", "MPH", "H", "ER", "BB", "K", "ERA", "WHIP"),
+                    cols = listOf("APP", "IP", "P", "S%", "FPS%", "MPH", "H", "ER", "BB", "K", "ERA", "WHIP", "FIP", "K-BB%"),
                     isHeader = true,
                 )
                 summary.pitchingRows.forEach { p ->
@@ -975,7 +1087,37 @@ private fun TeamSeasonStatsBody(
                         cols = listOf(
                             "${p.app}", p.ip, "${p.pitches}", p.strikePct, p.fpsPct,
                             if (p.maxMph > 0) "${p.maxMph}" else "—",
-                            "${p.h}", "${p.er}", "${p.bb}", "${p.k}", p.era, p.whip,
+                            "${p.h}", "${p.er}", "${p.bb}", "${p.k}", p.era, p.whip, p.fip, p.kMinusBbPct,
+                        ),
+                    )
+                }
+            }
+        }
+
+        if (summary.catcherRows.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                SeasonTableRow(
+                    playerCol = "CATCHER",
+                    cols = listOf("INN", "CS", "SB", "CS%", "PB", "PB-FREE", "FRAME%", "POP PB"),
+                    isHeader = true,
+                )
+                summary.catcherRows.forEach { c ->
+                    SeasonTableRow(
+                        playerCol = "#${c.number} ${c.name}",
+                        cols = listOf(
+                            "${c.inningsCaught}",
+                            "${c.csRecorded}",
+                            "${c.sbAllowed}",
+                            c.csPct,
+                            "${c.passedBalls}",
+                            c.pbFreePct,
+                            c.framingPct,
+                            if (c.bestPopTimeSec > 0.0) "%.2fs".format(java.util.Locale.US, c.bestPopTimeSec) else "—",
                         ),
                     )
                 }

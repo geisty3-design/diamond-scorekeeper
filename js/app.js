@@ -16,7 +16,7 @@ const accentBtn = document.getElementById('accent-cycle-btn');
 const updateBtn = document.getElementById('app-update-btn');
 const offlineBadge = document.getElementById('offline-badge');
 
-const APP_VERSION = '8.0.0';
+const APP_VERSION = '9.0.0';
 const GITHUB_REPO = 'geisty3-design/diamond-scorekeeper';
 const COMMAND_CENTER_URL = 'https://geisty3-design.github.io/geist-command-center/';
 const bottomNav = document.getElementById('bottom-nav');
@@ -413,6 +413,17 @@ function renderParentGamedayCast(castId, initialSnap) {
     const b2On = Boolean(state.b2);
     const b3On = Boolean(state.b3);
     const plays = Array.isArray(state.log) ? state.log : [];
+    const fplays = Array.isArray(state.fplays) ? state.fplays : [];
+    const activePlay = window.__replayCastPlay || fplays[0] || null;
+
+    // Animated SVG FieldCast Trajectory (Home 120,142 -> Ball destination)
+    const dstX = activePlay ? Math.round(24 + Number(activePlay.sx || 0.5) * 192) : 120;
+    const dstY = activePlay ? Math.round(14 + Number(activePlay.sy || 0.4) * 130) : 88;
+    const isHr = activePlay && activePlay.code === 'HR';
+    const isHit = activePlay && ['1B', 'BUNT1B', '2B', '3B', 'HR'].includes(activePlay.code);
+    const arcCol = isHr ? '#F3BE58' : (isHit ? '#22C55E' : '#EF4444');
+    const ctrlY = isHr ? Math.min(8, dstY - 46) : Math.min(dstY, 96) - 24;
+    const arcPath = `M 120 142 Q ${(120 + dstX) / 2} ${ctrlY} ${dstX} ${dstY}`;
 
     mainEl.innerHTML = `
       <div style="max-width:640px;margin:0 auto;padding:12px 14px 48px;">
@@ -450,16 +461,34 @@ function renderParentGamedayCast(castId, initialSnap) {
             <div style="font-size:34px;font-weight:900;color:#F3BE58;">${Number(state.hR || 0)}</div>
           </div>
 
-          <div style="display:flex;align-items:center;justify-content:space-between;background:rgba(0,0,0,0.28);border-radius:18px;padding:12px 14px;gap:12px;flex-wrap:wrap;">
-            <svg width="78" height="62" viewBox="0 0 80 64">
-              <rect x="34" y="8" width="12" height="12" transform="rotate(45 40 14)" fill="${b2On ? '#F3BE58' : 'rgba(255,255,255,0.25)'}"/>
-              <rect x="54" y="28" width="12" height="12" transform="rotate(45 60 34)" fill="${b1On ? '#F3BE58' : 'rgba(255,255,255,0.25)'}"/>
-              <rect x="14" y="28" width="12" height="12" transform="rotate(45 20 34)" fill="${b3On ? '#F3BE58' : 'rgba(255,255,255,0.25)'}"/>
-              <polygon points="35,50 45,50 45,54 40,59 35,54" fill="#fff"/>
-            </svg>
-            <div style="flex:1;min-width:170px;font-size:13px;line-height:1.5;">
-              <div><strong style="color:#F3BE58;">AT BAT:</strong> ${escapeCastHtml(state.bat || 'Waiting on next pitch')}</div>
-              <div><strong style="color:#AED4C1;">PITCHING:</strong> ${escapeCastHtml(state.pit || '—')}</div>
+          <div style="background:rgba(0,0,0,0.34);border-radius:20px;padding:12px 14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:11px;color:#AED4C1;font-weight:800;">
+              <span>⚾ ANIMATED FIELDCAST</span>
+              ${activePlay ? `<span style="color:${arcCol};">${escapeCastHtml(activePlay.not || activePlay.code)}</span>` : ''}
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+              <svg width="240" height="162" viewBox="0 0 240 162" style="background:#071911;border-radius:16px;flex-shrink:0;">
+                <path d="M 120 142 L 22 54 A 132 132 0 0 1 218 54 Z" fill="#15422E" stroke="rgba(255,255,255,0.38)" stroke-width="1.5"/>
+                <polygon points="120,142 164,98 120,54 76,98" fill="#8C5832" stroke="rgba(255,255,255,0.5)" stroke-width="1.2"/>
+                <circle cx="120" cy="99" r="6" fill="#A66B3F"/>
+                <rect x="114" y="48" width="12" height="12" transform="rotate(45 120 54)" fill="${b2On ? '#F3BE58' : '#fff'}"/>
+                <rect x="158" y="92" width="12" height="12" transform="rotate(45 164 98)" fill="${b1On ? '#F3BE58' : '#fff'}"/>
+                <rect x="70" y="92" width="12" height="12" transform="rotate(45 76 98)" fill="${b3On ? '#F3BE58' : '#fff'}"/>
+                <polygon points="115,138 125,138 125,142 120,147 115,142" fill="#fff"/>
+                ${activePlay ? `
+                  <path id="fc-arc" d="${arcPath}" fill="none" stroke="${arcCol}" stroke-width="${isHr ? 3.5 : 2.5}" stroke-dasharray="260" stroke-dashoffset="260">
+                    <animate attributeName="stroke-dashoffset" from="260" to="0" dur="0.85s" fill="freeze"/>
+                  </path>
+                  <circle r="${isHr ? 5.5 : 4.2}" fill="#fff" stroke="${arcCol}" stroke-width="2">
+                    <animateMotion dur="0.85s" fill="freeze" path="${arcPath}"/>
+                  </circle>
+                ` : ''}
+              </svg>
+              <div style="flex:1;min-width:165px;font-size:13px;line-height:1.55;">
+                <div><strong style="color:#F3BE58;">AT BAT:</strong> ${escapeCastHtml(state.bat || 'Waiting on next pitch')}</div>
+                <div><strong style="color:#AED4C1;">PITCHING:</strong> ${escapeCastHtml(state.pit || '—')}</div>
+                ${activePlay ? `<div style="margin-top:6px;padding:6px 9px;background:rgba(255,255,255,0.08);border-radius:10px;font-size:12px;">${escapeCastHtml(activePlay.sum)}</div>` : ''}
+              </div>
             </div>
           </div>
 
@@ -469,14 +498,32 @@ function renderParentGamedayCast(castId, initialSnap) {
           </div>
         </div>
 
-        ${plays.length ? `
+        ${fplays.length ? `
+          <div class="card" style="margin-top:14px;border-radius:22px;padding:16px;">
+            <div style="font-weight:800;font-size:15px;margin-bottom:10px;">Tap Any Play for Animated FieldCast Replay</div>
+            ${fplays.map((fp, idx) => `
+              <div data-replay-idx="${idx}" style="padding:9px 6px;border-bottom:1px solid rgba(128,128,128,0.16);font-size:13px;display:flex;justify-content:space-between;align-items:center;cursor:pointer;">
+                <span>${escapeCastHtml(fp.sum)}</span>
+                <span style="background:#183829;color:#F3BE58;font-weight:800;font-size:11px;padding:3px 9px;border-radius:999px;">▶ Replay</span>
+              </div>
+            `).join('')}
+          </div>
+        ` : (plays.length ? `
           <div class="card" style="margin-top:14px;border-radius:22px;padding:16px;">
             <div style="font-weight:800;font-size:15px;margin-bottom:10px;">Live Play-by-Play Feed</div>
             ${plays.map(p => `<div style="padding:8px 0;border-bottom:1px solid rgba(128,128,128,0.16);font-size:13px;">${escapeCastHtml(p)}</div>`).join('')}
           </div>
-        ` : ''}
+        ` : '')}
       </div>
     `;
+
+    mainEl.querySelectorAll('[data-replay-idx]').forEach(el => {
+      el.addEventListener('click', () => {
+        const i = Number(el.getAttribute('data-replay-idx') || 0);
+        window.__replayCastPlay = fplays[i] || null;
+        draw();
+      });
+    });
   }
 
   draw();
@@ -678,8 +725,156 @@ function renderDugoutCoachBoard(castId, initialSnap) {
   }
 }
 
+function renderRemoteFenceCam(castId, initialSnap) {
+  if (activeCastSource) {
+    try { activeCastSource.close(); } catch {}
+    activeCastSource = null;
+  }
+  bottomNav?.classList.add('hidden');
+  liveCapsule?.classList.add('hidden');
+
+  let state = initialSnap || {
+    aS: 'AWAY', aR: 0, hS: 'HOME', hR: 0, inn: 1, hlf: 'top', b: 0, s: 0, o: 0, over: false
+  };
+  let recorder = null;
+  let chunks = [];
+  let autoClipOn = true;
+  let lastClippedIdx = -1;
+
+  mainEl.innerHTML = `
+    <div style="max-width:840px;margin:0 auto;padding:10px 12px 36px;">
+      <div style="background:#071610;color:#fff;border-radius:24px;padding:14px;box-shadow:0 10px 30px rgba(0,0,0,0.35);">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+          <span style="background:#F3BE58;color:#071610;font-weight:900;font-size:12px;padding:4px 12px;border-radius:999px;">🎥 BACKSTOP FENCE CAM • CHANNEL ${escapeCastHtml(castId.toUpperCase())}</span>
+          <span id="fc-status" style="font-size:12px;color:#AED4C1;">Tap Start Camera to arm 1080p Scorebug Recorder</span>
+        </div>
+        <video id="fc-raw-vid" playsinline muted style="display:none;"></video>
+        <canvas id="fc-canvas" width="1280" height="720" style="width:100%;border-radius:18px;background:#000;display:block;"></canvas>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+          <button id="fc-start-cam" style="border:0;border-radius:999px;padding:10px 16px;font-weight:800;background:#22C55E;color:#071610;cursor:pointer;">1. Start Rear Camera</button>
+          <button id="fc-rec-btn" style="border:0;border-radius:999px;padding:10px 16px;font-weight:800;background:#EF4444;color:#fff;cursor:pointer;">● Record Full Game</button>
+          <button id="fc-autoclip-btn" style="border:0;border-radius:999px;padding:10px 16px;font-weight:800;background:#F3BE58;color:#071610;cursor:pointer;">⚡ Auto-Save Hit/K Clips: ON</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const vid = document.getElementById('fc-raw-vid');
+  const cvs = document.getElementById('fc-canvas');
+  const c2d = cvs.getContext('2d');
+  const statusEl = document.getElementById('fc-status');
+
+  function renderLoop() {
+    if (!document.getElementById('fc-canvas')) return;
+    c2d.fillStyle = '#050E0A';
+    c2d.fillRect(0, 0, 1280, 720);
+    if (vid.readyState >= 2) {
+      c2d.drawImage(vid, 0, 0, 1280, 720);
+    }
+    // Draw Broadcast TV Scorebug in top-left
+    c2d.fillStyle = 'rgba(7, 22, 16, 0.90)';
+    c2d.fillRect(28, 24, 460, 118);
+    c2d.strokeStyle = '#F3BE58';
+    c2d.lineWidth = 2.5;
+    c2d.strokeRect(28, 24, 460, 118);
+    c2d.fillStyle = '#FFFFFF';
+    c2d.font = 'bold 26px system-ui, sans-serif';
+    c2d.fillText(`${state.aS || 'AWAY'}  ${Number(state.aR || 0)}`, 46, 62);
+    c2d.fillText(`${state.hS || 'HOME'}  ${Number(state.hR || 0)}`, 46, 98);
+    c2d.fillStyle = '#F3BE58';
+    c2d.font = 'bold 22px system-ui, sans-serif';
+    const innTxt = state.over ? 'FINAL' : `${state.hlf === 'top' ? 'TOP' : 'BOT'} ${Number(state.inn || 1)}`;
+    c2d.fillText(innTxt, 235, 62);
+    c2d.fillStyle = '#AED4C1';
+    c2d.font = 'bold 20px system-ui, sans-serif';
+    c2d.fillText(`${Number(state.b || 0)}-${Number(state.s || 0)} • ${Number(state.o || 0)} OUT`, 235, 98);
+    c2d.font = '15px system-ui, sans-serif';
+    c2d.fillText(String(state.bat || '').slice(0, 42), 46, 130);
+    requestAnimationFrame(renderLoop);
+  }
+  requestAnimationFrame(renderLoop);
+
+  document.getElementById('fc-start-cam')?.addEventListener('click', async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: true
+      });
+      vid.srcObject = stream;
+      await vid.play();
+      statusEl.textContent = '🟢 Live 720p/1080p Fence Feed Ready';
+    } catch (e) {
+      statusEl.textContent = 'Camera permission needed: ' + e.message;
+    }
+  });
+
+  function saveBlobDownload(blob, label) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Diamond_${label}_${Date.now()}.webm`;
+    a.click();
+  }
+
+  document.getElementById('fc-rec-btn')?.addEventListener('click', (ev) => {
+    const btn = ev.currentTarget;
+    if (recorder && recorder.state === 'recording') {
+      recorder.stop();
+      btn.textContent = '● Record Full Game';
+      return;
+    }
+    const canvasStream = cvs.captureStream(30);
+    const rawTracks = vid.srcObject ? vid.srcObject.getAudioTracks() : [];
+    rawTracks.forEach(t => canvasStream.addTrack(t));
+    chunks = [];
+    recorder = new MediaRecorder(canvasStream);
+    recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+    recorder.onstop = () => saveBlobDownload(new Blob(chunks, { type: 'video/webm' }), `${state.aS}_vs_${state.hS}`);
+    recorder.start(1000);
+    btn.textContent = '■ Stop & Save Video';
+    statusEl.textContent = '🔴 Recording with Live Dugout Scorebug...';
+  });
+
+  document.getElementById('fc-autoclip-btn')?.addEventListener('click', (ev) => {
+    autoClipOn = !autoClipOn;
+    ev.currentTarget.textContent = `⚡ Auto-Save Hit/K Clips: ${autoClipOn ? 'ON' : 'OFF'}`;
+  });
+
+  if (castId) {
+    try {
+      const es = new EventSource(`https://ntfy.sh/dsk-${encodeURIComponent(castId)}/sse`);
+      activeCastSource = es;
+      es.onmessage = (ev) => {
+        try {
+          const env = JSON.parse(ev.data);
+          if (env.message) {
+            const parsed = JSON.parse(env.message);
+            if (parsed && parsed.aS) {
+              state = parsed;
+              const topPlay = Array.isArray(state.fplays) ? state.fplays[0] : null;
+              if (autoClipOn && topPlay && topPlay.idx !== lastClippedIdx && ['1B', '2B', '3B', 'HR', 'K', 'KC'].includes(topPlay.code)) {
+                lastClippedIdx = topPlay.idx;
+                if (recorder && recorder.state === 'recording' && chunks.length > 0) {
+                  const recentSlice = chunks.slice(-15);
+                  saveBlobDownload(new Blob(recentSlice, { type: 'video/webm' }), `Clip_${topPlay.code}`);
+                }
+              }
+            }
+          }
+        } catch {}
+      };
+    } catch {}
+  }
+}
+
 function routeFromHash() {
   const hash = window.location.hash.replace(/^#/, '');
+  if (hash.startsWith('fencecam=')) {
+    const params = new URLSearchParams(hash);
+    const castId = params.get('fencecam') || '';
+    const snap = params.get('s') ? decodeUrlSafeBase64Json(params.get('s')) : null;
+    return renderRemoteFenceCam(castId, snap);
+  }
   if (hash.startsWith('dugout=')) {
     const params = new URLSearchParams(hash);
     const castId = params.get('dugout') || '';

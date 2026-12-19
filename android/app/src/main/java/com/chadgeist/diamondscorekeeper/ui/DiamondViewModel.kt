@@ -23,6 +23,7 @@ import com.chadgeist.diamondscorekeeper.domain.PitchRulesConfig
 import com.chadgeist.diamondscorekeeper.domain.PitcherRestRow
 import com.chadgeist.diamondscorekeeper.domain.PlayerModel
 import com.chadgeist.diamondscorekeeper.domain.Presets
+import com.chadgeist.diamondscorekeeper.domain.ScheduledTeamEvent
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.domain.TeamModel
 import com.chadgeist.diamondscorekeeper.network.AppUpdater
@@ -125,6 +126,9 @@ data class DiamondUiState(
     val paAnnouncerEnabled: Boolean = false,
     val djAutoWalkupEnabled: Boolean = true,
     val liveCastEnabled: Boolean = false,
+    val activeRecordingUri: String = "",
+    val activeRecordingStartEpochMs: Long = 0L,
+    val scheduledTeamEvents: List<ScheduledTeamEvent> = emptyList(),
     val connectedWatches: List<String> = emptyList(),
     val postGameReport: PostGameAutopilotReport? = null,
     val updateState: UpdateUiState = UpdateUiState(),
@@ -190,6 +194,8 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                     ?.substringAfter("|", "")
                     .orEmpty()
 
+                val schedEvents = decodeScheduleJson(settingsMap["team_schedule_json"], teams)
+
                 _state.update { prev ->
                     prev.copy(
                         isReady = true,
@@ -207,6 +213,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         paAnnouncerEnabled = (settingsMap["pa_announcer"] ?: "false") == "true",
                         djAutoWalkupEnabled = (settingsMap["dj_auto_walkup"] ?: "true") != "false",
                         liveCastEnabled = (settingsMap["live_cast_enabled"] ?: "false") == "true",
+                        scheduledTeamEvents = schedEvents,
                         pitchRules = PitchRulesJson.decode(settingsMap["pitch_rules_json"]),
                     )
                 }
@@ -1011,8 +1018,192 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun pushEvent(event: GameEvent) {
+    fun updateActiveRecordingSession(uriStr: String, startEpochMs: Long) {
+        _state.update {
+            it.copy(
+                activeRecordingUri = uriStr,
+                activeRecordingStartEpochMs = startEpochMs,
+            )
+        }
+    }
+
+    /**
+     * Links an existing game video (.mp4 from Scorebug Cam, Fence Cam, or GoPro) to the active game,
+     * retroactively stamping highlight clip windows across scored hits, HRs, and strikeouts!
+     */
+    fun linkGameVideoToPlays(videoUriStr: String) {
         val game = _state.value.activeGame ?: return
+        if (videoUriStr.isBlank()) return
+        var clipIdx = 0
+        val taggedEvents = game.events.map { ev ->
+            if (ev.type in setOf("PLAY", "RUNNER_EVENT") && ev.videoUri.isBlank()) {
+                val startMs = (clipIdx * 18_000L)
+                clipIdx++
+                ev.copy(
+                    videoUri = videoUriStr,
+                    videoStartMs = startMs,
+                    videoEndMs = startMs + 16_000L,
+                )
+            } else ev
+        }
+        val updated = game.copy(events = taggedEvents, updatedAt = System.currentTimeMillis())
+        saveActiveGame(updated, ScoreEngine.deriveGameState(updated))
+        showToast("Linked video & tagged $clipIdx play highlights!")
+    }
+
+    private fun decodeScheduleJson(raw: String?, teams: List<TeamModel>): List<ScheduledTeamEvent> {
+        if (!raw.isNullOrBlank()) {
+            val parsed = runCatching {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(ScheduledTeamEvent::fromJson) }
+            }.getOrNull()
+            if (parsed != null) return parsed.sortedBy { it.date }
+        }
+        val youthTeams = teams.filter { it.mlbId == 0 }
+        val myTm = youthTeams.firstOrNull() ?: teams.firstOrNull() ?: return emptyList()
+        val oppTm = youthTeams.getOrNull(1) ?: teams.getOrNull(1)
+        val openDay1 = ScoreEngine.nextOpenPracticeDate(ScoreEngine.todayIso())
+        val openDay2 = ScoreEngine.nextOpenPracticeDate(
+            runCatching { java.time.LocalDate.parse(openDay1).plusDays(2).toString() }.getOrDefault(openDay1)
+        )
+        val p1 = myTm.players.firstOrNull { it.primaryPos == "P" } ?: myTm.players.firstOrNull()
+        val p2 = myTm.players.lastOrNull { it.primaryPos == "P" && it.id != p1?.id } ?: myTm.players.getOrNull(1)
+        return listOf(
+            ScheduledTeamEvent(
+                id = "sched_seed_1",
+                kind = "game",
+                title = "Pool Game 1",
+                date = openDay1,
+                timeLabel = "9:00 AM",
+                location = "Field 1",
+                myTeamId = myTm.id,
+                opponentName = oppTm?.name ?: "Frontier Rivals",
+                opponentTeamId = oppTm?.id.orEmpty(),
+                presetId = if (myTm.sport == "softball") "sb-12u-plus" else "bb-ll-majors",
+                plannedPitcherId = p1?.id.orEmpty(),
+                plannedPitchBudget = 35,
+            ),
+            ScheduledTeamEvent(
+                id = "sched_seed_2",
+                kind = "game",
+                title = "Pool Game 2",
+                date = openDay1,
+                timeLabel = "1:30 PM",
+                location = "Field 2",
+                myTeamId = myTm.id,
+                opponentName = "Susquehanna Valley",
+                opponentTeamId = oppTm?.id.orEmpty(),
+                presetId = if (myTm.sport == "softball") "sb-12u-plus" else "bb-ll-majors",
+                plannedPitcherId = p2?.id.orEmpty(),
+                plannedPitchBudget = 20,
+            ),
+            ScheduledTeamEvent(
+                id = "sched_seed_3",
+                kind = "practice",
+                title = "Infield & 0-0 Bullpen Session",
+                date = openDay2,
+                timeLabel = "5:45 PM",
+                location = "Practice Diamond",
+                myTeamId = myTm.id,
+            ),
+        )
+    }
+
+    private fun persistScheduledEvents(list: List<ScheduledTeamEvent>) {
+        val sorted = list.sortedWith(compareBy<ScheduledTeamEvent> { it.date }.thenBy { it.timeLabel })
+        _state.update { it.copy(scheduledTeamEvents = sorted) }
+        val json = JSONArray().apply { sorted.forEach { put(it.toJson()) } }.toString()
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("team_schedule_json", json))
+        }
+    }
+
+    fun saveScheduledTeamEvent(ev: ScheduledTeamEvent) {
+        val cur = _state.value.scheduledTeamEvents.toMutableList()
+        val idx = cur.indexOfFirst { it.id == ev.id }
+        if (idx >= 0) cur[idx] = ev else cur.add(ev)
+        persistScheduledEvents(cur)
+        showToast("Saved ${ev.title} (${ev.date})")
+    }
+
+    fun deleteScheduledTeamEvent(eventId: String) {
+        persistScheduledEvents(_state.value.scheduledTeamEvents.filterNot { it.id == eventId })
+        showToast("Removed from schedule")
+    }
+
+    fun toggleScheduledPlayerAbsence(eventId: String, playerId: String) {
+        val cur = _state.value.scheduledTeamEvents.map { ev ->
+            if (ev.id != eventId) ev else {
+                val nextAbs = if (playerId in ev.absentPlayerIds) ev.absentPlayerIds - playerId else ev.absentPlayerIds + playerId
+                ev.copy(absentPlayerIds = nextAbs)
+            }
+        }
+        persistScheduledEvents(cur)
+    }
+
+    fun launchScheduledEventGame(ev: ScheduledTeamEvent) {
+        val teams = _state.value.teams
+        val myTmRaw = teams.find { it.id == ev.myTeamId } ?: teams.firstOrNull()
+        if (myTmRaw == null) {
+            showToast("Create a team first")
+            return
+        }
+        // Filter out RSVP absent players automatically so Smart Lineup & Fair-Play skip them!
+        val activeRoster = myTmRaw.players.filterNot { it.id in ev.absentPlayerIds }.ifEmpty { myTmRaw.players }
+        val filteredMyTeam = myTmRaw.copy(players = activeRoster)
+
+        val oppTm = teams.find { it.id == ev.opponentTeamId && it.id != myTmRaw.id }
+            ?: teams.firstOrNull { it.sport == myTmRaw.sport && it.id != myTmRaw.id }
+            ?: TeamModel(
+                id = "tm_sched_${System.currentTimeMillis()}",
+                name = ev.opponentName.ifBlank { "Opponent" },
+                shortName = ev.opponentName.filter(Char::isLetterOrDigit).take(4).uppercase().ifBlank { "OPP" },
+                sport = myTmRaw.sport,
+                colorHex = "#1E3A8A",
+                players = (1..9).map { idx ->
+                    PlayerModel("opp_pl_$idx", "$idx", "Player $idx", 12, "R", "R", Presets.POSITIONS[idx - 1].code)
+                },
+            )
+
+        val preset = Presets.RULE_PRESETS.find { it.id == ev.presetId }
+            ?: Presets.RULE_PRESETS.first { it.sport == myTmRaw.sport }
+        val rules = preset.rules.copy(seasonTag = ev.title)
+        val homeSetup = buildSmartOptimizedSideSetup(
+            team = filteredMyTeam,
+            rules = rules,
+            selectedPitcherId = ev.plannedPitcherId.ifBlank { null },
+        )
+        val awaySetup = buildSmartOptimizedSideSetup(team = oppTm, rules = rules)
+        createAndStartGame(
+            sport = myTmRaw.sport,
+            presetId = preset.id,
+            rules = rules,
+            date = ev.date.ifBlank { ScoreEngine.todayIso() },
+            location = ev.location,
+            awaySetup = awaySetup,
+            homeSetup = homeSetup,
+        )
+    }
+
+    fun pushEvent(rawEvent: GameEvent) {
+        val game = _state.value.activeGame ?: return
+        val recUri = _state.value.activeRecordingUri
+        val recStart = _state.value.activeRecordingStartEpochMs
+        val event = if (
+            recUri.isNotBlank() &&
+            recStart > 0L &&
+            rawEvent.videoUri.isBlank() &&
+            rawEvent.type in setOf("PLAY", "RUNNER_EVENT", "PITCH")
+        ) {
+            val elapsedMs = (System.currentTimeMillis() - recStart).coerceAtLeast(0L)
+            rawEvent.copy(
+                videoUri = recUri,
+                videoStartMs = (elapsedMs - 12_000L).coerceAtLeast(0L),
+                videoEndMs = elapsedMs + 4_500L,
+            )
+        } else {
+            rawEvent
+        }
         val prevDerived = ScoreEngine.deriveGameState(game)
         val wasAlreadyOver = prevDerived.isOver || game.status == "final"
 

@@ -12,6 +12,8 @@ import android.graphics.Typeface
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -58,6 +60,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
@@ -84,6 +87,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,7 +119,9 @@ import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
 import com.chadgeist.diamondscorekeeper.domain.GameEvent
 import com.chadgeist.diamondscorekeeper.domain.GameModel
 import com.chadgeist.diamondscorekeeper.domain.LineupSlot
+import com.chadgeist.diamondscorekeeper.domain.LiveOpponentScoutingCue
 import com.chadgeist.diamondscorekeeper.domain.PaPitchDot
+import com.chadgeist.diamondscorekeeper.domain.PlayLogEntry
 import com.chadgeist.diamondscorekeeper.domain.PlayOutcomeDef
 import com.chadgeist.diamondscorekeeper.domain.Presets
 import com.chadgeist.diamondscorekeeper.domain.RunnerMove
@@ -155,8 +161,10 @@ import com.chadgeist.diamondscorekeeper.util.BallparkAudioController
 import com.chadgeist.diamondscorekeeper.util.BallparkDjController
 import com.chadgeist.diamondscorekeeper.util.GamedayCastPublisher
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
+import com.chadgeist.diamondscorekeeper.util.VideoHighlightReelExtractor
 import com.chadgeist.diamondscorekeeper.util.VoiceScoreAction
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -229,6 +237,31 @@ fun LiveScoringScreen(
 
     val djPlaying by BallparkDjController.isPlaying.collectAsState()
     val djTrackLabel by BallparkDjController.nowPlaying.collectAsState()
+    val scope = rememberCoroutineScope()
+
+    val opponentCue = remember(st, state.games) {
+        ScoreEngine.computeLiveOpponentScoutingCue(st, state.games)
+    }
+
+    // Animated FieldCast Replay state (auto-plays latest ball-in-play + tap-any-play scrubber!)
+    var activeReplayEntry by remember { mutableStateOf<PlayLogEntry?>(null) }
+    var replayTriggerKey by remember { mutableIntStateOf(0) }
+    var lastAutoPlayedEvIdx by remember(game.id) { mutableIntStateOf(st.playLog.lastOrNull()?.evIndex ?: -1) }
+
+    LaunchedEffect(st.playLog.size) {
+        val newest = st.playLog.lastOrNull()
+        if (newest != null && newest.evIndex > lastAutoPlayedEvIdx && newest.playCode.isNotBlank()) {
+            lastAutoPlayedEvIdx = newest.evIndex
+            activeReplayEntry = newest
+            replayTriggerKey += 1
+        }
+    }
+
+    val linkVideoLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) vm.linkGameVideoToPlays(uri.toString())
+    }
 
     val batterSpray = remember(st.currentBatter?.playerId, state.games, showSprayOverlay) {
         if (showSprayOverlay && st.currentBatter != null) {
@@ -554,11 +587,18 @@ fun LiveScoringScreen(
                 },
             )
 
-            // Broadcast Field Diamond with On-Field Defender Badges & Floating Runner Pills!
+            // Cross-Game Opponent Scouting & 1B Steal-Threat Tactical Banner
+            if (opponentCue.hasAnyCue) {
+                LiveOpponentScoutingBanner(cue = opponentCue)
+            }
+
+            // Broadcast Field Diamond with Animated FieldCast Physics, Wind Vector & Floating Runner Pills!
             InteractiveFieldDiamondCard(
                 st = st,
                 showSprayOverlay = showSprayOverlay,
                 batterSpray = batterSpray,
+                replayEntry = activeReplayEntry,
+                replayKey = replayTriggerKey,
                 onToggleSprayOverlay = { showSprayOverlay = !showSprayOverlay },
                 onTapDefender = { pos ->
                     tap()
@@ -658,6 +698,7 @@ fun LiveScoringScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = "${if (entry.half == "top") "▲" else "▼"}${entry.inning}",
@@ -671,6 +712,40 @@ fun LiveScoringScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f),
                             )
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                if (entry.playCode.isNotBlank()) {
+                                    SmallActionPill(
+                                        text = "▶",
+                                        onClick = {
+                                            tap()
+                                            activeReplayEntry = entry
+                                            replayTriggerKey += 1
+                                        },
+                                    )
+                                }
+                                if (entry.videoUri.isNotBlank()) {
+                                    SmallActionPill(
+                                        text = "🎬 Clip",
+                                        containerColor = Gold400,
+                                        contentColor = Turf950,
+                                        onClick = {
+                                            scope.launch {
+                                                VideoHighlightReelExtractor.extractSingleClipFile(
+                                                    context = context,
+                                                    videoUriStr = entry.videoUri,
+                                                    startMs = entry.videoStartMs,
+                                                    endMs = entry.videoEndMs,
+                                                    fileBaseName = "Clip_${entry.playCode}",
+                                                ).onSuccess { file ->
+                                                    VideoHighlightReelExtractor.shareClipFile(context, file, entry.summary)
+                                                }.onFailure {
+                                                    VideoHighlightReelExtractor.shareRawUriFallback(context, entry.videoUri, entry.summary)
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -723,6 +798,10 @@ fun LiveScoringScreen(
                 showToolsDrawer = false
                 vm.triggerLightningDelay(clear = st.lightningDelayEpochMs > 0L)
             },
+            onLinkGameVideo = {
+                showToolsDrawer = false
+                linkVideoLauncher.launch("video/*")
+            },
             onSyncMlbFeed = {
                 showToolsDrawer = false
                 vm.syncLiveMlbPlayByPlay()
@@ -761,10 +840,14 @@ fun LiveScoringScreen(
     }
 
     if (showBroadcastCam) {
+        val taggedCount = remember(game.events) { game.events.count { it.videoUri.isNotBlank() } }
         ScorebugCameraSheet(
             st = st,
             onDismiss = { showBroadcastCam = false },
             onQuickPitch = { call -> vm.pushEvent(GameEvent(type = "PITCH", call = call)) },
+            onQuickPlay = { code -> triggerPlayCode(code, fromQuickMode = true) },
+            onRecordingSessionChanged = { uri, startMs -> vm.updateActiveRecordingSession(uri, startMs) },
+            taggedClipsCount = taggedCount,
             onToast = { vm.showToast(it) },
         )
     }
@@ -1597,19 +1680,78 @@ private fun MatchupCard(
     }
 }
 
+@Composable
+private fun LiveOpponentScoutingBanner(cue: LiveOpponentScoutingCue) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Turf950,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.1.dp,
+                color = if (cue.isHighDangerBatter || cue.isHighStealThreat) StrikeAmber else Gold400.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(18.dp),
+            ),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (cue.batterCue.isNotBlank()) {
+                Text(
+                    text = cue.batterCue,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (cue.isHighDangerBatter) Gold400 else Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            }
+            if (cue.pitchPlanCue.isNotBlank()) {
+                Text(
+                    text = cue.pitchPlanCue,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Turf100,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            if (cue.firstBaseStealCue.isNotBlank()) {
+                Text(
+                    text = "⚡ ${cue.firstBaseStealCue}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StrikeAmber,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            }
+        }
+    }
+}
+
 /**
- * Broadcast-grade Interactive Diamond with stadium mowing stripes, on-field defensive position pills,
- * and floating base-runner jersey chips directly anchored to 1B, 2B, and 3B!
+ * Broadcast-grade Interactive Diamond with stadium mowing stripes, Animated FieldCast Physics,
+ * on-field defensive position pills, and floating base-runner jersey chips!
  */
 @Composable
 private fun InteractiveFieldDiamondCard(
     st: DerivedGameState,
     showSprayOverlay: Boolean,
     batterSpray: com.chadgeist.diamondscorekeeper.domain.SprayTendencySummary?,
+    replayEntry: PlayLogEntry? = null,
+    replayKey: Int = 0,
     onToggleSprayOverlay: () -> Unit,
     onTapDefender: (String) -> Unit,
     onTapBase: (Int) -> Unit,
 ) {
+    val animProgress = remember { Animatable(0f) }
+    var showReplayOverlay by remember { mutableStateOf(false) }
+
+    LaunchedEffect(replayKey) {
+        if (replayKey > 0 && replayEntry != null && replayEntry.playCode.isNotBlank()) {
+            showReplayOverlay = true
+            animProgress.snapTo(0f)
+            animProgress.animateTo(1f, animationSpec = tween(durationMillis = 1250))
+            delay(900L)
+            showReplayOverlay = false
+        }
+    }
     val runner1 = st.bases[1]?.let { st.offense.findPlayer(it.playerId) }
     val runner2 = st.bases[2]?.let { st.offense.findPlayer(it.playerId) }
     val runner3 = st.bases[3]?.let { st.offense.findPlayer(it.playerId) }
@@ -1841,6 +1983,110 @@ private fun InteractiveFieldDiamondCard(
                             center = dst,
                         )
                     }
+                }
+
+                // v9.0.0: Animated FieldCast Physics Trajectory & Basepath Sprint Replay!
+                if (showReplayOverlay && replayEntry != null) {
+                    val p = animProgress.value.coerceIn(0f, 1f)
+                    val code = replayEntry.playCode
+                    val isHr = code == "HR"
+                    val isHit = code in setOf("1B", "BUNT1B", "2B", "3B", "HR")
+                    val isInfieldThrow = code == "GO" || replayEntry.notation.contains("-3")
+                    val targetNormX = replayEntry.sprayX ?: when (code) {
+                        "HR" -> 0.50f
+                        "2B", "3B" -> 0.34f
+                        "1B" -> 0.52f
+                        "GO" -> 0.39f
+                        else -> 0.50f
+                    }
+                    val targetNormY = replayEntry.sprayY ?: when (code) {
+                        "HR" -> 0.06f
+                        "2B", "3B" -> 0.16f
+                        "1B" -> 0.28f
+                        "GO" -> 0.41f
+                        "K", "KC" -> 0.86f
+                        else -> 0.24f
+                    }
+                    val dstPt = Offset(w * targetNormX, h * targetNormY)
+                    val arcColor = when {
+                        isHr -> Gold400
+                        isHit -> BallEmerald
+                        else -> OutCrimson
+                    }
+
+                    if (code !in setOf("K", "KC", "BB", "IBB", "HBP")) {
+                        val hitPhase = if (isInfieldThrow) (p / 0.55f).coerceIn(0f, 1f) else p
+                        val liftPx = if (isHr) 76f else if (code in setOf("FO", "SF", "2B", "3B")) 44f else 14f
+                        val groundX = homePt.x + (dstPt.x - homePt.x) * hitPhase
+                        val groundY = homePt.y + (dstPt.y - homePt.y) * hitPhase
+                        val parabola = 4f * hitPhase * (1f - hitPhase) * liftPx
+                        val ballPt = Offset(groundX, groundY - parabola)
+
+                        // Ball turf shadow + flight trail
+                        drawLine(
+                            color = arcColor.copy(alpha = 0.55f),
+                            start = homePt,
+                            end = ballPt,
+                            strokeWidth = if (isHr) 5f else 3.2f,
+                        )
+                        drawCircle(color = Color.Black.copy(alpha = 0.35f), radius = 5f, center = Offset(groundX, groundY))
+                        drawCircle(color = Color.White, radius = if (isHr) 8f else 6.2f, center = ballPt)
+                        drawCircle(color = arcColor, radius = if (isHr) 8f else 6.2f, center = ballPt, style = Stroke(width = 2.4f))
+
+                        // Secondary infielder throw laser to 1B on groundouts (e.g. 6-3, 4-3, 5-3)
+                        if (isInfieldThrow && p > 0.55f) {
+                            val throwT = ((p - 0.55f) / 0.45f).coerceIn(0f, 1f)
+                            val throwPt = Offset(
+                                dstPt.x + (firstPt.x - dstPt.x) * throwT,
+                                dstPt.y + (firstPt.y - dstPt.y) * throwT,
+                            )
+                            drawLine(Color.White.copy(alpha = 0.85f), dstPt, throwPt, strokeWidth = 3f)
+                            drawCircle(Color.White, radius = 5.5f, center = throwPt)
+                        }
+
+                        if (isHr && p > 0.82f) {
+                            val burst = (p - 0.82f) / 0.18f
+                            drawCircle(
+                                color = Gold400.copy(alpha = (1f - burst).coerceIn(0f, 1f)),
+                                radius = 12f + 34f * burst,
+                                center = dstPt,
+                                style = Stroke(width = 3.5f),
+                            )
+                        }
+                    }
+
+                    // Basepath Runner Sprint Animation (Home -> 1B -> 2B -> 3B -> Home)
+                    val totalBases = replayEntry.batterTo.coerceIn(0, 4)
+                    if (totalBases > 0) {
+                        val waypoints = listOf(homePt, firstPt, secondPt, thirdPt, homePt)
+                        val scaledSeg = p * totalBases
+                        val segIdx = scaledSeg.toInt().coerceIn(0, totalBases - 1)
+                        val segFrac = (scaledSeg - segIdx).coerceIn(0f, 1f)
+                        val a = waypoints[segIdx]
+                        val b = waypoints[segIdx + 1]
+                        val runnerPt = Offset(a.x + (b.x - a.x) * segFrac, a.y + (b.y - a.y) * segFrac)
+                        drawCircle(color = Gold400, radius = 8.5f, center = runnerPt)
+                        drawCircle(color = Turf950, radius = 4f, center = runnerPt)
+                    }
+                }
+            }
+
+            if (showReplayOverlay && replayEntry != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = Turf950.copy(alpha = 0.90f),
+                    modifier = Modifier
+                        .padding(10.dp)
+                        .align(Alignment.TopEnd)
+                        .border(1.dp, Gold400, CircleShape),
+                ) {
+                    Text(
+                        text = "▶ ${replayEntry.notation.ifBlank { replayEntry.playCode }}",
+                        color = Gold400,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
                 }
             }
 
@@ -2619,6 +2865,7 @@ private fun LiveGameToolsSheet(
     onStampOrResetClock: () -> Unit,
     onStampWeather: () -> Unit,
     onToggleLightningDelay: () -> Unit,
+    onLinkGameVideo: () -> Unit,
     onSyncMlbFeed: () -> Unit,
     onTogglePa: () -> Unit,
     onFairPlayRotate: () -> Unit,
@@ -2683,9 +2930,19 @@ private fun LiveGameToolsSheet(
         }
 
         TonalListTile(onClick = onOpenBroadcastCam) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Rounded.Videocam, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text("Scorebug Highlight Camera (1080p)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.Videocam, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("Scorebug Cam & Auto-Clipper", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+                SmallActionPill(
+                    text = "Link MP4",
+                    onClick = onLinkGameVideo,
+                )
             }
         }
 
@@ -3744,13 +4001,12 @@ private fun LiveGamedayCastSheet(
     onToast: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    var qrMode by remember { mutableStateOf("cast") } // "cast" | "dugout"
-    val isDugout = qrMode == "dugout"
-    val activeUrl = remember(game.events.size, st.liveCastId, isDugout) {
-        if (isDugout) {
-            GamedayCastPublisher.buildDugoutCoachUrl(game, st)
-        } else {
-            GamedayCastPublisher.buildShareableCastUrl(game, st)
+    var qrMode by remember { mutableStateOf("cast") } // "cast" | "dugout" | "fencecam"
+    val activeUrl = remember(game.events.size, st.liveCastId, qrMode) {
+        when (qrMode) {
+            "dugout" -> GamedayCastPublisher.buildDugoutCoachUrl(game, st)
+            "fencecam" -> GamedayCastPublisher.buildFenceCamUrl(game, st)
+            else -> GamedayCastPublisher.buildShareableCastUrl(game, st)
         }
     }
     val qrBitmap = remember(activeUrl) {
@@ -3761,19 +4017,27 @@ private fun LiveGamedayCastSheet(
         GamedayCastPublisher.publishSnapshotAsync(game, st)
     }
 
+    val sheetTitle = when (qrMode) {
+        "dugout" -> "Dugout Coach Second-Screen QR"
+        "fencecam" -> "Two-Phone Backstop Fence Cam QR"
+        else -> "Spectator Animated FieldCast QR"
+    }
+    val sheetSub = when (qrMode) {
+        "dugout" -> "Channel ${st.liveCastId.uppercase()} • Due Up 1-2-3, Next-Inning Gloves & Bullpen."
+        "fencecam" -> "Channel ${st.liveCastId.uppercase()} • Mount spare phone on fence for live Scorebug video."
+        else -> "Channel ${st.liveCastId.uppercase()} • Animated FieldCast & pitch-by-pitch scoreboard."
+    }
+
     ProBottomSheet(
-        title = if (isDugout) "Dugout Coach Second-Screen QR" else "Backstop Spectator Cast QR",
-        subtitle = if (isDugout) {
-            "Channel ${st.liveCastId.uppercase()} • Due Up 1-2-3, Next-Inning Gloves & Bullpen."
-        } else {
-            "Channel ${st.liveCastId.uppercase()} • Live pitch-by-pitch bleacher scoreboard."
-        },
+        title = sheetTitle,
+        subtitle = sheetSub,
         onDismiss = onDismiss,
     ) {
         SegmentedPillRow(
             options = listOf(
-                "cast" to "Spectator Scoreboard",
-                "dugout" to "Dugout Coach Board",
+                "cast" to "Spectator",
+                "dugout" to "Dugout",
+                "fencecam" to "Fence Cam",
             ),
             selected = qrMode,
             onSelect = { qrMode = it },
@@ -3813,13 +4077,21 @@ private fun LiveGamedayCastSheet(
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             ExpressivePrimaryButton(
-                text = if (isDugout) "Share Dugout QR" else "Share Backstop QR",
+                text = when (qrMode) {
+                    "dugout" -> "Share Dugout QR"
+                    "fencecam" -> "Share Fence Cam QR"
+                    else -> "Share Backstop QR"
+                },
                 icon = Icons.Rounded.Share,
                 modifier = Modifier.weight(1f),
                 onClick = {
                     GamedayCastPublisher.publishSnapshotAsync(game, st)
-                    GamedayCastPublisher.shareBackstopQrPoster(context, game, st, isDugoutMode = isDugout)
-                        .onFailure { onToast("Share error: ${it.message}") }
+                    GamedayCastPublisher.shareBackstopQrPoster(
+                        context = context,
+                        game = game,
+                        st = st,
+                        modeOverride = qrMode,
+                    ).onFailure { onToast("Share error: ${it.message}") }
                 },
             )
             SmallActionPill(
@@ -3828,7 +4100,7 @@ private fun LiveGamedayCastSheet(
                 onClick = {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("Diamond Live Cast", activeUrl))
-                    onToast(if (isDugout) "Dugout Coach link copied!" else "Spectator Cast link copied!")
+                    onToast("Live link copied!")
                 },
             )
         }

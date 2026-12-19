@@ -14,6 +14,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +35,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Assignment
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EmojiEvents
@@ -79,12 +83,15 @@ import com.chadgeist.diamondscorekeeper.domain.GameModel
 import com.chadgeist.diamondscorekeeper.domain.PitchRestTier
 import com.chadgeist.diamondscorekeeper.domain.PitchRulesConfig
 import com.chadgeist.diamondscorekeeper.domain.Presets
+import com.chadgeist.diamondscorekeeper.domain.ScheduledTeamEvent
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
+import com.chadgeist.diamondscorekeeper.domain.TeamModel
 import com.chadgeist.diamondscorekeeper.ui.DiamondTab
 import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
 import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
 import com.chadgeist.diamondscorekeeper.ui.components.AnimatedScoreNumber
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
+import com.chadgeist.diamondscorekeeper.ui.components.DatePickerPillField
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
@@ -123,8 +130,10 @@ fun GamesHomeScreen(
     var recapSheetGame by remember { mutableStateOf<GameModel?>(null) }
     var deleteConfirmGame by remember { mutableStateOf<GameModel?>(null) }
     var showPitchRulesSheet by remember { mutableStateOf(false) }
+    var editingScheduleEvent by remember { mutableStateOf<ScheduledTeamEvent?>(null) }
+    var rsvpScheduleEvent by remember { mutableStateOf<ScheduledTeamEvent?>(null) }
     var selectedSeasonTag by remember { mutableStateOf("") }
-    var hubViewMode by remember { mutableStateOf("games") } // "games" | "standings" | "bracket"
+    var hubViewMode by remember { mutableStateOf("games") } // "games" | "standings" | "bracket" | "planner"
 
     val seasonTags = remember(state.games) {
         state.games.mapNotNull { it.rules.seasonTag.trim().takeIf { t -> t.isNotEmpty() } }.distinct()
@@ -395,19 +404,20 @@ fun GamesHomeScreen(
             }
         }
 
-        // 3. Scoreboard, Pool Standings & Sunday Championship Bracket Hub
+        // 3. Scoreboard, Pool Standings, Bracket & Weekend Arm/RSVP Planner Hub
         BentoCard {
             SegmentedPillRow(
                 options = listOf(
-                    "games" to "Scoreboard",
-                    "standings" to "Standings",
+                    "games" to "Games",
+                    "standings" to "Pool",
                     "bracket" to "Bracket",
+                    "planner" to "Planner",
                 ),
                 selected = hubViewMode,
                 onSelect = { hubViewMode = it },
             )
 
-            if (seasonTags.isNotEmpty()) {
+            if (hubViewMode != "planner" && seasonTags.isNotEmpty()) {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -485,6 +495,32 @@ fun GamesHomeScreen(
                     ChampionshipBracketView(
                         nodes = bracketNodes,
                         onTapNode = { node -> vm.launchBracketMatchup(node, selectedSeasonTag) },
+                    )
+                }
+
+                "planner" -> {
+                    WeekendScheduleAndArmPlannerView(
+                        state = state,
+                        onAddEvent = {
+                            val defaultTm = state.teams.firstOrNull { it.mlbId == 0 } ?: state.teams.firstOrNull()
+                            val defaultArm = defaultTm?.players?.firstOrNull { it.primaryPos == "P" } ?: defaultTm?.players?.firstOrNull()
+                            editingScheduleEvent = ScheduledTeamEvent(
+                                id = "sched_${System.currentTimeMillis()}",
+                                kind = "game",
+                                title = "Tournament Game",
+                                date = ScoreEngine.nextOpenPracticeDate(ScoreEngine.todayIso()),
+                                timeLabel = "10:00 AM",
+                                location = "Field 1",
+                                myTeamId = defaultTm?.id.orEmpty(),
+                                opponentName = "Opponent",
+                                presetId = if (defaultTm?.sport == "softball") "sb-12u-plus" else "bb-ll-majors",
+                                plannedPitcherId = defaultArm?.id.orEmpty(),
+                                plannedPitchBudget = 35,
+                            )
+                        },
+                        onEditEvent = { editingScheduleEvent = it },
+                        onOpenRsvp = { rsvpScheduleEvent = it },
+                        onLaunchGame = { vm.launchScheduledEventGame(it) },
                     )
                 }
 
@@ -890,6 +926,35 @@ fun GamesHomeScreen(
             },
         )
     }
+
+    editingScheduleEvent?.let { ev ->
+        ScheduleEventEditorSheet(
+            initial = ev,
+            teams = state.teams,
+            onDismiss = { editingScheduleEvent = null },
+            onDelete = {
+                vm.deleteScheduledTeamEvent(ev.id)
+                editingScheduleEvent = null
+            },
+            onSave = { updated ->
+                vm.saveScheduledTeamEvent(updated)
+                editingScheduleEvent = null
+            },
+        )
+    }
+
+    rsvpScheduleEvent?.let { rawEv ->
+        val liveEv = state.scheduledTeamEvents.find { it.id == rawEv.id } ?: rawEv
+        val tm = state.teams.find { it.id == liveEv.myTeamId } ?: state.teams.firstOrNull()
+        if (tm != null) {
+            AttendanceRsvpSheet(
+                event = liveEv,
+                team = tm,
+                onTogglePlayer = { pid -> vm.toggleScheduledPlayerAbsence(liveEv.id, pid) },
+                onDismiss = { rsvpScheduleEvent = null },
+            )
+        }
+    }
 }
 
 @Composable
@@ -1119,5 +1184,371 @@ private fun PitchRulesEditorSheet(
                 )
             },
         )
+    }
+}
+
+@Composable
+private fun WeekendScheduleAndArmPlannerView(
+    state: DiamondUiState,
+    onAddEvent: () -> Unit,
+    onEditEvent: (ScheduledTeamEvent) -> Unit,
+    onOpenRsvp: (ScheduledTeamEvent) -> Unit,
+    onLaunchGame: (ScheduledTeamEvent) -> Unit,
+) {
+    val projections = remember(state.scheduledTeamEvents, state.teams, state.games, state.pitchRules) {
+        ScoreEngine.projectWeekendArmPlan(
+            scheduledEvents = state.scheduledTeamEvents,
+            teams = state.teams,
+            allGames = state.games,
+            config = state.pitchRules,
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Schedule, RSVP & Arm Matrix", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+            SmallActionPill(
+                text = "+ Event",
+                icon = Icons.Rounded.Add,
+                containerColor = Gold400,
+                contentColor = Turf950,
+                onClick = onAddEvent,
+            )
+        }
+
+        if (projections.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Turf950,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "WEEKEND TOURNAMENT ARM MATRIX",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Gold400,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    projections.forEach { proj ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                PlayerPortraitAvatar(
+                                    playerId = proj.pitcherId,
+                                    number = "",
+                                    size = 34.dp,
+                                    cornerRadius = 10.dp,
+                                    showNumberPill = false,
+                                )
+                                Column {
+                                    Text(
+                                        text = "${proj.gameLabel} (${proj.date})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Turf100,
+                                    )
+                                    Text(
+                                        text = "${proj.pitcherName} • ${proj.plannedPitches}P (${proj.restDaysTriggered}d rest)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                            if (proj.conflictWarning.isNotBlank()) {
+                                StatusCapsule(
+                                    text = proj.conflictWarning,
+                                    containerColor = OutCrimson,
+                                    contentColor = Color.White,
+                                )
+                            } else {
+                                StatusCapsule(
+                                    text = "Next ${proj.nextEligibleDate.takeLast(5)}",
+                                    containerColor = BallEmerald,
+                                    contentColor = Turf950,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        state.scheduledTeamEvents.forEach { ev ->
+            val myTm = state.teams.find { it.id == ev.myTeamId }
+            val rosterTotal = myTm?.players?.size ?: 0
+            val activeCnt = (rosterTotal - ev.absentPlayerIds.size).coerceAtLeast(0)
+            val protectedWarning = if (ev.kind == "practice") ScoreEngine.isProtectedScheduleDay(ev.date) else null
+
+            TonalListTile(onClick = { onEditEvent(ev) }) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        StatusCapsule(
+                            text = if (ev.kind == "practice") "PRACTICE" else "GAME",
+                            containerColor = if (ev.kind == "practice") MaterialTheme.colorScheme.secondaryContainer else Gold400,
+                            contentColor = if (ev.kind == "practice") MaterialTheme.colorScheme.onSecondaryContainer else Turf950,
+                        )
+                        Text(
+                            text = "${ev.date} • ${ev.timeLabel}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    if (rosterTotal > 0) {
+                        SmallActionPill(
+                            text = "RSVP $activeCnt/$rosterTotal",
+                            containerColor = if (ev.absentPlayerIds.isEmpty()) BallEmerald.copy(alpha = 0.2f) else StrikeAmber.copy(alpha = 0.28f),
+                            onClick = { onOpenRsvp(ev) },
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (ev.kind == "game" && ev.opponentName.isNotBlank()) "${ev.title} vs ${ev.opponentName}" else ev.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        Text(
+                            text = "${myTm?.shortName ?: "Club"} • ${ev.location}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (protectedWarning != null) {
+                            Text(
+                                text = "Protected: $protectedWarning",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OutCrimson,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    if (ev.kind == "game") {
+                        SmallActionPill(
+                            text = "Score →",
+                            icon = Icons.Rounded.PlayArrow,
+                            containerColor = BallEmerald,
+                            contentColor = Turf950,
+                            onClick = { onLaunchGame(ev) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ScheduleEventEditorSheet(
+    initial: ScheduledTeamEvent,
+    teams: List<TeamModel>,
+    onDismiss: () -> Unit,
+    onDelete: () -> Unit,
+    onSave: (ScheduledTeamEvent) -> Unit,
+) {
+    var kind by remember { mutableStateOf(initial.kind) }
+    var title by remember { mutableStateOf(initial.title) }
+    var date by remember { mutableStateOf(initial.date) }
+    var timeLabel by remember { mutableStateOf(initial.timeLabel) }
+    var location by remember { mutableStateOf(initial.location) }
+    var myTeamId by remember { mutableStateOf(initial.myTeamId.ifBlank { teams.firstOrNull()?.id.orEmpty() }) }
+    var opponentName by remember { mutableStateOf(initial.opponentName) }
+    var plannedPitcherId by remember { mutableStateOf(initial.plannedPitcherId) }
+    var plannedBudget by remember { mutableStateOf(initial.plannedPitchBudget) }
+
+    val selectedTeam = teams.find { it.id == myTeamId } ?: teams.firstOrNull()
+    val protectedHit = ScoreEngine.isProtectedScheduleDay(date)
+
+    ProBottomSheet(
+        title = "Schedule & Arm Plan",
+        subtitle = "${selectedTeam?.name ?: "Club"} • $date",
+        onDismiss = onDismiss,
+        trailingHeader = {
+            IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Rounded.Delete, contentDescription = "Remove", tint = OutCrimson, modifier = Modifier.size(18.dp))
+            }
+        },
+    ) {
+        SegmentedPillRow(
+            options = listOf("game" to "Game", "practice" to "Practice / Bullpen"),
+            selected = kind,
+            onSelect = { kind = it },
+        )
+
+        DatePickerPillField(
+            label = "Event Date",
+            dateIso = date,
+            onDateSelected = { date = it },
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (protectedHit != null) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = StrikeAmber.copy(alpha = 0.25f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Protected Day: $protectedHit",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SmallActionPill(
+                        text = "Shift Open Day",
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                        onClick = { date = ScoreEngine.nextOpenPracticeDate(date) },
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            teams.filter { it.mlbId == 0 }.ifEmpty { teams.take(6) }.forEach { tm ->
+                FilterChip(
+                    selected = myTeamId == tm.id,
+                    onClick = {
+                        myTeamId = tm.id
+                        plannedPitcherId = tm.players.firstOrNull { it.primaryPos == "P" }?.id.orEmpty()
+                    },
+                    label = { Text(tm.shortName) },
+                )
+            }
+        }
+
+        ModernTextField(value = title, onValueChange = { title = it }, label = "Round / Title", modifier = Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ModernTextField(value = timeLabel, onValueChange = { timeLabel = it }, label = "Time", modifier = Modifier.weight(1f))
+            ModernTextField(value = location, onValueChange = { location = it }, label = "Field", modifier = Modifier.weight(1f))
+        }
+
+        if (kind == "game") {
+            ModernTextField(value = opponentName, onValueChange = { opponentName = it }, label = "Opponent", modifier = Modifier.fillMaxWidth())
+            if (selectedTeam != null && selectedTeam.players.isNotEmpty()) {
+                Text("Planned Starting Pitcher & Budget", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    selectedTeam.players.forEach { pl ->
+                        FilterChip(
+                            selected = plannedPitcherId == pl.id,
+                            onClick = { plannedPitcherId = pl.id },
+                            label = { Text("#${pl.number} ${pl.name.substringAfterLast(' ')}") },
+                        )
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(20 to "20P (0d)", 35 to "35P (1d)", 50 to "50P (2d)", 65 to "65P (3d)", 85 to "85P Max").forEach { (pCnt, lbl) ->
+                        SmallActionPill(
+                            text = lbl,
+                            containerColor = if (plannedBudget == pCnt) Gold400 else MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = if (plannedBudget == pCnt) Turf950 else MaterialTheme.colorScheme.onSurface,
+                            onClick = { plannedBudget = pCnt },
+                        )
+                    }
+                }
+            }
+        }
+
+        ExpressivePrimaryButton(
+            text = "Save Event",
+            icon = Icons.Rounded.CheckCircle,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                onSave(
+                    initial.copy(
+                        kind = kind,
+                        title = title.ifBlank { if (kind == "practice") "Practice" else "Game" },
+                        date = date,
+                        timeLabel = timeLabel,
+                        location = location,
+                        myTeamId = myTeamId,
+                        opponentName = opponentName,
+                        presetId = if (selectedTeam?.sport == "softball") "sb-12u-plus" else "bb-ll-majors",
+                        plannedPitcherId = if (kind == "game") plannedPitcherId else "",
+                        plannedPitchBudget = plannedBudget,
+                    )
+                )
+            },
+        )
+    }
+}
+
+@Composable
+private fun AttendanceRsvpSheet(
+    event: ScheduledTeamEvent,
+    team: TeamModel,
+    onTogglePlayer: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val activeCnt = team.players.size - event.absentPlayerIds.size
+    ProBottomSheet(
+        title = "Roster RSVP — ${event.title}",
+        subtitle = "$activeCnt/${team.players.size} Available • Absent players auto-skip lineup.",
+        onDismiss = onDismiss,
+    ) {
+        team.players.forEach { pl ->
+            val isOut = pl.id in event.absentPlayerIds
+            TonalListTile(onClick = { onTogglePlayer(pl.id) }) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PlayerPortraitAvatar(
+                            playerId = pl.id,
+                            number = pl.number,
+                            teamColorHex = team.colorHex,
+                            photoUri = pl.photoUri,
+                            size = 42.dp,
+                            cornerRadius = 12.dp,
+                        )
+                        Column {
+                            Text(pl.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(pl.primaryPos, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    StatusCapsule(
+                        text = if (isOut) "OUT" else "IN ✓",
+                        containerColor = if (isOut) OutCrimson else BallEmerald,
+                        contentColor = if (isOut) Color.White else Turf950,
+                    )
+                }
+            }
+        }
     }
 }

@@ -155,6 +155,22 @@ object GamedayCastPublisher {
             }
         }
 
+        val recentFieldPlays = JSONArray().apply {
+            st.playLog.filter { it.playCode.isNotBlank() }.takeLast(10).asReversed().forEach { entry ->
+                put(
+                    JSONObject().apply {
+                        put("idx", entry.evIndex)
+                        put("code", entry.playCode)
+                        put("not", entry.notation)
+                        put("bTo", entry.batterTo)
+                        put("sx", (entry.sprayX ?: 0.5f).toDouble())
+                        put("sy", (entry.sprayY ?: 0.42f).toDouble())
+                        put("sum", "${if (entry.half == "top") "▲" else "▼"}${entry.inning} • ${entry.summary}")
+                    }
+                )
+            }
+        }
+
         val wxLine = buildString {
             if (game.rules.weatherSummary.isNotBlank()) append(game.rules.weatherSummary)
             if (game.rules.windMph > 0) {
@@ -227,6 +243,7 @@ object GamedayCastPublisher {
             put("awp", st.awayWinProbPct)
             put("hwp", st.homeWinProbPct)
             put("log", recentPlays)
+            put("fplays", recentFieldPlays)
             put("awayDugout", buildSideDugoutJson(st.away, st))
             put("homeDugout", buildSideDugoutJson(st.home, st))
             if (scoutJson != null) put("scout", scoutJson)
@@ -282,6 +299,15 @@ object GamedayCastPublisher {
     }
 
     /**
+     * Two-Phone Backstop Fence Cam Crew URL — turns any spare phone on the backstop fence into a
+     * 1080p live scorebug video recorder controlled in real time by the dugout scorekeeper!
+     */
+    fun buildFenceCamUrl(game: GameModel, st: DerivedGameState): String {
+        val b64 = buildCompactSnapshotB64(game, st)
+        return "${WEB_BASE_URL}#fencecam=${st.liveCastId}&s=$b64"
+    }
+
+    /**
      * Silently pushes the latest pitch-by-pitch snapshot to the live relay channel on a background thread.
      */
     fun publishSnapshotAsync(game: GameModel, st: DerivedGameState) {
@@ -334,8 +360,14 @@ object GamedayCastPublisher {
         game: GameModel,
         st: DerivedGameState,
         isDugoutMode: Boolean = false,
+        modeOverride: String = "",
     ): Result<Unit> = runCatching {
-        val url = if (isDugoutMode) buildDugoutCoachUrl(game, st) else buildShareableCastUrl(game, st)
+        val mode = modeOverride.ifBlank { if (isDugoutMode) "dugout" else "cast" }
+        val url = when (mode) {
+            "dugout" -> buildDugoutCoachUrl(game, st)
+            "fencecam" -> buildFenceCamUrl(game, st)
+            else -> buildShareableCastUrl(game, st)
+        }
         val qr = generateQrBitmap(url, 640)
         val w = 960
         val h = 1160
@@ -352,7 +384,11 @@ object GamedayCastPublisher {
             textSize = 34f
         }
         canvas.drawText(
-            if (isDugoutMode) "DUGOUT COACH SECOND-SCREEN BOARD" else "LIVE GAMEDAY SCOREBOARD CAST",
+            when (mode) {
+                "dugout" -> "DUGOUT COACH SECOND-SCREEN BOARD"
+                "fencecam" -> "BACKSTOP FENCE CAM CREW RECORDER"
+                else -> "LIVE GAMEDAY SCOREBOARD CAST"
+            },
             w / 2f,
             88f,
             goldPaint,

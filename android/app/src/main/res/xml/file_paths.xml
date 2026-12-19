@@ -4,4 +4,5 @@
     <cache-path name="exports" path="exports/" />
     <files-path name="scorebooks" path="scorebooks/" />
     <files-path name="backups" path="backups/" />
+    <files-path name="videos" path="videos/" />
 </paths>

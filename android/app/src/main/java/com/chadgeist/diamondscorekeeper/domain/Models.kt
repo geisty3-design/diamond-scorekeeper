@@ -391,6 +391,10 @@ data class GameEvent(
     val pitchType: String = "", // "4SFB", "SL", "CB", "CH", "RISE", "DROP", etc.
     val velocityMph: Int = 0,
     val epochMs: Long = 0L, // v7.0.0: Official First Pitch Timestamp (FIRST_PITCH_STAMP)
+    // v9.0.0: Auto-Clipped Highlight Video Reference & Timestamp Window
+    val videoUri: String = "",
+    val videoStartMs: Long = 0L,
+    val videoEndMs: Long = 0L,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("type", type)
@@ -438,6 +442,9 @@ data class GameEvent(
         if (pitchType.isNotEmpty()) put("pitchType", pitchType)
         if (velocityMph > 0) put("velocityMph", velocityMph)
         if (epochMs > 0L) put("epochMs", epochMs)
+        if (videoUri.isNotEmpty()) put("videoUri", videoUri)
+        if (videoStartMs > 0L) put("videoStartMs", videoStartMs)
+        if (videoEndMs > 0L) put("videoEndMs", videoEndMs)
     }
 
     companion object {
@@ -499,6 +506,9 @@ data class GameEvent(
                 pitchType = o.optString("pitchType"),
                 velocityMph = o.optInt("velocityMph", 0),
                 epochMs = o.optLong("epochMs", 0L),
+                videoUri = o.optString("videoUri", ""),
+                videoStartMs = o.optLong("videoStartMs", 0L),
+                videoEndMs = o.optLong("videoEndMs", 0L),
             )
         }
     }
@@ -606,6 +616,16 @@ data class PlayLogEntry(
     val inning: Int,
     val half: String,
     val summary: String,
+    val playCode: String = "",
+    val notation: String = "",
+    val sprayX: Float? = null,
+    val sprayY: Float? = null,
+    val batterTo: Int = 0,
+    val batterPlayerId: String = "",
+    val pitcherPlayerId: String = "",
+    val videoUri: String = "",
+    val videoStartMs: Long = 0L,
+    val videoEndMs: Long = 0L,
 )
 
 data class PaPitchDot(
@@ -747,6 +767,9 @@ data class SeasonBatterRow(
     val ops: String,
     val qab: Int = 0,
     val qabPct: String = "0%",
+    val woba: String = ".000",
+    val babip: String = ".000",
+    val rispAvg: String = "—",
 )
 
 data class SeasonPitcherRow(
@@ -766,6 +789,25 @@ data class SeasonPitcherRow(
     val whip: String,
     val fpsPct: String = "—",
     val maxMph: Int = 0,
+    val fip: String = "0.00",
+    val kMinusBbPct: String = "0%",
+    val hr: Int = 0,
+)
+
+data class SeasonCatcherRow(
+    val playerId: String,
+    val number: String,
+    val name: String,
+    val inningsCaught: Int,
+    val sbAllowed: Int,
+    val csRecorded: Int,
+    val csPct: String,
+    val passedBalls: Int,
+    val pbFreePct: String,
+    val framingStrikes: Int,
+    val framingOpportunities: Int,
+    val framingPct: String,
+    val bestPopTimeSec: Double = 0.0,
 )
 
 data class SeasonFairPlayRow(
@@ -787,6 +829,7 @@ data class TeamSeasonSummary(
     val battingRows: List<SeasonBatterRow>,
     val pitchingRows: List<SeasonPitcherRow>,
     val fairPlayRows: List<SeasonFairPlayRow>,
+    val catcherRows: List<SeasonCatcherRow> = emptyList(),
 )
 
 data class SprayPoint(
@@ -888,6 +931,12 @@ data class PlayerCareerCard(
     val bestHomeToFirstSec: Double = 0.0,
     val bestPopTimeSec: Double = 0.0,
     val bestSixtyYdSec: Double = 0.0,
+    val woba: String = ".000",
+    val babip: String = ".000",
+    val rispAvg: String = "—",
+    val fip: String = "0.00",
+    val catcherStats: SeasonCatcherRow? = null,
+    val highlightClips: List<TaggedHighlightClip> = emptyList(),
 )
 
 data class GameBallAward(
@@ -935,4 +984,99 @@ data class BracketMatchupNode(
     val isFinal: Boolean = false,
     val isLive: Boolean = false,
     val winner: BracketSeedClub? = null,
+)
+
+// =============================================================================
+// v9.0.0: AUTO-CLIPPED HIGHLIGHTS, OPPONENT SCOUTING, SCHEDULE & ARM PLANNER
+// =============================================================================
+
+data class TaggedHighlightClip(
+    val gameId: String,
+    val gameDate: String,
+    val matchupLabel: String,
+    val evIndex: Int,
+    val playCode: String,
+    val summary: String,
+    val batterId: String,
+    val pitcherId: String,
+    val videoUri: String,
+    val startMs: Long,
+    val endMs: Long,
+)
+
+data class LiveOpponentScoutingCue(
+    val batterCue: String = "",
+    val pitchPlanCue: String = "",
+    val firstBaseStealCue: String = "",
+    val isHighDangerBatter: Boolean = false,
+    val isHighStealThreat: Boolean = false,
+) {
+    val hasAnyCue: Boolean
+        get() = batterCue.isNotBlank() || pitchPlanCue.isNotBlank() || firstBaseStealCue.isNotBlank()
+}
+
+data class ScheduledTeamEvent(
+    val id: String,
+    val kind: String = "game", // "game" | "practice"
+    val title: String,
+    val date: String,
+    val timeLabel: String = "10:00 AM",
+    val location: String = "Field 1",
+    val myTeamId: String = "",
+    val opponentName: String = "",
+    val opponentTeamId: String = "",
+    val presetId: String = "bb-ll-majors",
+    val absentPlayerIds: Set<String> = emptySet(),
+    val plannedPitcherId: String = "",
+    val plannedPitchBudget: Int = 35,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("kind", kind)
+        put("title", title)
+        put("date", date)
+        put("timeLabel", timeLabel)
+        put("location", location)
+        put("myTeamId", myTeamId)
+        put("opponentName", opponentName)
+        put("opponentTeamId", opponentTeamId)
+        put("presetId", presetId)
+        put("absentPlayerIds", JSONArray().apply { absentPlayerIds.forEach { put(it) } })
+        put("plannedPitcherId", plannedPitcherId)
+        put("plannedPitchBudget", plannedPitchBudget)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): ScheduledTeamEvent {
+            val absArr = o.optJSONArray("absentPlayerIds") ?: JSONArray()
+            val absSet = (0 until absArr.length()).mapNotNull { absArr.optString(it).takeIf { s -> s.isNotBlank() } }.toSet()
+            return ScheduledTeamEvent(
+                id = o.optString("id", "sched_${System.nanoTime()}"),
+                kind = o.optString("kind", "game"),
+                title = o.optString("title", "Game"),
+                date = o.optString("date", ""),
+                timeLabel = o.optString("timeLabel", "10:00 AM"),
+                location = o.optString("location", "Field 1"),
+                myTeamId = o.optString("myTeamId", ""),
+                opponentName = o.optString("opponentName", ""),
+                opponentTeamId = o.optString("opponentTeamId", ""),
+                presetId = o.optString("presetId", "bb-ll-majors"),
+                absentPlayerIds = absSet,
+                plannedPitcherId = o.optString("plannedPitcherId", ""),
+                plannedPitchBudget = o.optInt("plannedPitchBudget", 35),
+            )
+        }
+    }
+}
+
+data class WeekendArmPlanProjection(
+    val eventId: String,
+    val gameLabel: String,
+    val date: String,
+    val pitcherId: String,
+    val pitcherName: String,
+    val plannedPitches: Int,
+    val restDaysTriggered: Int,
+    val nextEligibleDate: String,
+    val conflictWarning: String = "",
 )

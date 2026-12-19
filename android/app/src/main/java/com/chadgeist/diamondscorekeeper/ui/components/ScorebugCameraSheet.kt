@@ -18,7 +18,7 @@ import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
@@ -92,9 +92,18 @@ import com.chadgeist.diamondscorekeeper.ui.theme.StrikeAmber
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
 import com.chadgeist.diamondscorekeeper.ui.theme.parseHexColor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import androidx.compose.runtime.rememberCoroutineScope
 
 /**
  * Full-Screen CameraX Broadcast Viewfinder ("Scorebug Cam" on Pixel 10 Pro XL):
@@ -102,16 +111,40 @@ import java.io.FileOutputStream
  * - Records highlight video clips to Photos/Movies + captures composite Scorebug-burned PNG photos
  * - Includes inline translucent Ball / Strike / Swing buttons so you never miss scoring a pitch while filming!
  */
+private data class RemoteFenceScoreSnap(
+    val awayShort: String,
+    val awayColor: String,
+    val awayRuns: Int,
+    val homeShort: String,
+    val homeColor: String,
+    val homeRuns: Int,
+    val inning: Int,
+    val half: String,
+    val balls: Int,
+    val strikes: Int,
+    val outs: Int,
+    val b1: Boolean,
+    val b2: Boolean,
+    val b3: Boolean,
+    val batterLine: String,
+    val pitcherLine: String,
+    val isOver: Boolean,
+)
+
 @SuppressLint("MissingPermission")
 @Composable
 fun ScorebugCameraSheet(
     st: DerivedGameState,
     onDismiss: () -> Unit,
     onQuickPitch: (String) -> Unit,
+    onQuickPlay: (String) -> Unit = {},
+    onRecordingSessionChanged: (String, Long) -> Unit = { _, _ -> },
+    taggedClipsCount: Int = 0,
     onToast: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
     val tap = rememberHapticTap()
 
     var useFrontCamera by remember { mutableStateOf(false) }
@@ -121,7 +154,68 @@ fun ScorebugCameraSheet(
     var activeRecording by remember { mutableStateOf<Recording?>(null) }
     var isRecording by remember { mutableStateOf(false) }
     var recordSec by remember { mutableIntStateOf(0) }
-    var lastSavedVideoUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var lastSavedFile by remember { mutableStateOf<File?>(null) }
+
+    // Two-Phone Fence Cam Receiver State (optional link to another scorer's live channel code)
+    var showFenceLinkBox by remember { mutableStateOf(false) }
+    var remoteChannelCode by remember { mutableStateOf("") }
+    var activeRemoteChannel by remember { mutableStateOf("") }
+    var remoteSnap by remember { mutableStateOf<RemoteFenceScoreSnap?>(null) }
+
+    LaunchedEffect(activeRemoteChannel) {
+        val code = activeRemoteChannel.trim().lowercase()
+        if (code.isBlank()) {
+            remoteSnap = null
+            return@LaunchedEffect
+        }
+        while (isActive) {
+            val fetched = withContext(Dispatchers.IO) {
+                runCatching {
+                    val conn = (URL("https://ntfy.sh/dsk-$code/json?poll=1&since=3h").openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 3500
+                        readTimeout = 3500
+                    }
+                    try {
+                        val lines = conn.inputStream.bufferedReader().readLines()
+                        var latest: RemoteFenceScoreSnap? = null
+                        lines.forEach { ln ->
+                            val env = runCatching { JSONObject(ln) }.getOrNull()
+                            val msg = env?.optString("message", "").orEmpty()
+                            if (msg.startsWith("{")) {
+                                val o = JSONObject(msg)
+                                if (o.has("aS")) {
+                                    latest = RemoteFenceScoreSnap(
+                                        awayShort = o.optString("aS", "AWY"),
+                                        awayColor = o.optString("aC", "#1E3A8A"),
+                                        awayRuns = o.optInt("aR", 0),
+                                        homeShort = o.optString("hS", "HOM"),
+                                        homeColor = o.optString("hC", "#183829"),
+                                        homeRuns = o.optInt("hR", 0),
+                                        inning = o.optInt("inn", 1),
+                                        half = o.optString("hlf", "top"),
+                                        balls = o.optInt("b", 0),
+                                        strikes = o.optInt("s", 0),
+                                        outs = o.optInt("o", 0),
+                                        b1 = o.optString("b1").isNotBlank(),
+                                        b2 = o.optString("b2").isNotBlank(),
+                                        b3 = o.optString("b3").isNotBlank(),
+                                        batterLine = o.optString("bat", ""),
+                                        pitcherLine = o.optString("pit", ""),
+                                        isOver = o.optBoolean("over", false),
+                                    )
+                                }
+                            }
+                        }
+                        latest
+                    } finally {
+                        conn.disconnect()
+                    }
+                }.getOrNull()
+            }
+            if (fetched != null) remoteSnap = fetched
+            delay(2500L)
+        }
+    }
 
     val previewView = remember {
         PreviewView(context).apply {
@@ -171,6 +265,7 @@ fun ScorebugCameraSheet(
 
         onDispose {
             runCatching { activeRecording?.stop() }
+            onRecordingSessionChanged("", 0L)
             runCatching { providerFuture.get().unbindAll() }
         }
     }
@@ -209,8 +304,8 @@ fun ScorebugCameraSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top,
                 ) {
-                    // Authentic TV Broadcast Scorebug Box
-                    TvBroadcastScorebugOverlay(st = st)
+                    // Authentic TV Broadcast Scorebug Box (Local or Linked Dugout Channel)
+                    TvBroadcastScorebugOverlay(st = st, remote = remoteSnap)
 
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -222,11 +317,27 @@ fun ScorebugCameraSheet(
                                 color = OutCrimson,
                             ) {
                                 Text(
-                                    text = "● REC %02d:%02d".format(recordSec / 60, recordSec % 60),
+                                    text = "● REC %02d:%02d • Auto-Clip ($taggedClipsCount)".format(recordSec / 60, recordSec % 60),
                                     color = Color.White,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                        } else {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (activeRemoteChannel.isNotBlank()) BallEmerald else Color.Black.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { showFenceLinkBox = !showFenceLinkBox },
+                            ) {
+                                Text(
+                                    text = if (activeRemoteChannel.isNotBlank()) "📡 Linked ${activeRemoteChannel.uppercase()}" else "📡 Fence Link",
+                                    color = if (activeRemoteChannel.isNotBlank()) Turf950 else Gold400,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 )
                             }
                         }
@@ -246,9 +357,44 @@ fun ScorebugCameraSheet(
                         }
                     }
                 }
+                if (showFenceLinkBox) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Turf950.copy(alpha = 0.92f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, Gold400.copy(alpha = 0.5f), RoundedCornerShape(16.dp)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ModernTextField(
+                                value = remoteChannelCode,
+                                onValueChange = { remoteChannelCode = it.uppercase().take(12) },
+                                label = "Scorer Channel Code",
+                                modifier = Modifier.weight(1f),
+                            )
+                            SmallActionPill(
+                                text = if (activeRemoteChannel.isNotBlank()) "Unlink" else "Connect",
+                                containerColor = Gold400,
+                                contentColor = Turf950,
+                                onClick = {
+                                    if (activeRemoteChannel.isNotBlank()) {
+                                        activeRemoteChannel = ""
+                                    } else {
+                                        activeRemoteChannel = remoteChannelCode.trim()
+                                        showFenceLinkBox = false
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
             }
 
-            // 3. Bottom Broadcast Camera Controls + Inline Pitch Clicker
+            // 3. Bottom Broadcast Camera Controls + Inline Pitch & Hit Auto-Clipper
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -285,6 +431,15 @@ fun ScorebugCameraSheet(
                                 }
                                 CamQuickPitchChip("FOUL", Color.White.copy(alpha = 0.88f), Turf950) {
                                     tap(); onQuickPitch("FOUL")
+                                }
+                                CamQuickPitchChip("1B", Gold400, Turf950) {
+                                    tap(); onQuickPlay("1B")
+                                }
+                                CamQuickPitchChip("HR", Gold400, Turf950) {
+                                    tap(); onQuickPlay("HR")
+                                }
+                                CamQuickPitchChip("OUT", Color.White.copy(alpha = 0.28f), Color.White) {
+                                    tap(); onQuickPlay("GO")
                                 }
                             }
                         }
@@ -346,7 +501,7 @@ fun ScorebugCameraSheet(
                         }
                     }
 
-                    // Record Highlight Video Clip Button
+                    // Record Highlight Video Clip Button (with Live Auto-Clip Play Bookmarking!)
                     Surface(
                         shape = CircleShape,
                         color = if (isRecording) Color.White else OutCrimson,
@@ -360,20 +515,13 @@ fun ScorebugCameraSheet(
                                     activeRecording?.stop()
                                     activeRecording = null
                                     isRecording = false
+                                    onRecordingSessionChanged("", 0L)
                                 } else {
                                     val vc = videoCaptureRef ?: return@clickable
-                                    val fileName = "Diamond_${st.away.shortName}_vs_${st.home.shortName}_${System.currentTimeMillis()}.mp4"
-                                    val cv = ContentValues().apply {
-                                        put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                                        put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/DiamondScorekeeper")
-                                        }
-                                    }
-                                    val outOpts = MediaStoreOutputOptions.Builder(
-                                        context.contentResolver,
-                                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                                    ).setContentValues(cv).build()
+                                    val startTs = System.currentTimeMillis()
+                                    val vidDir = File(context.filesDir, "videos").apply { mkdirs() }
+                                    val outFile = File(vidDir, "Diamond_${st.away.shortName}_vs_${st.home.shortName}_$startTs.mp4")
+                                    val outOpts = FileOutputOptions.Builder(outFile).build()
 
                                     var pending = vc.output.prepareRecording(context, outOpts)
                                     val hasMic = ContextCompat.checkSelfPermission(
@@ -385,13 +533,23 @@ fun ScorebugCameraSheet(
                                     }
                                     isRecording = true
                                     activeRecording = pending.start(ContextCompat.getMainExecutor(context)) { ev ->
-                                        if (ev is VideoRecordEvent.Finalize) {
-                                            isRecording = false
-                                            if (!ev.hasError()) {
-                                                lastSavedVideoUri = ev.outputResults.outputUri
-                                                onToast("Highlight clip saved to Movies/DiamondScorekeeper!")
-                                            } else {
-                                                onToast("Video stop code: ${ev.error}")
+                                        when (ev) {
+                                            is VideoRecordEvent.Start -> {
+                                                onRecordingSessionChanged(outFile.absolutePath, System.currentTimeMillis())
+                                                onToast("Recording live — every scored hit & K is auto-clipped!")
+                                            }
+                                            is VideoRecordEvent.Finalize -> {
+                                                isRecording = false
+                                                onRecordingSessionChanged("", 0L)
+                                                if (!ev.hasError()) {
+                                                    lastSavedFile = outFile
+                                                    scope.launch(Dispatchers.IO) {
+                                                        exportFileToMediaStoreMovies(context, outFile)
+                                                    }
+                                                    onToast("Saved to Movies + linked to Player Highlight Reels!")
+                                                } else {
+                                                    onToast("Video stop code: ${ev.error}")
+                                                }
                                             }
                                         }
                                     }
@@ -409,14 +567,15 @@ fun ScorebugCameraSheet(
                     }
 
                     // Share Last Video or Flip Camera
-                    if (lastSavedVideoUri != null && !isRecording) {
+                    if (lastSavedFile != null && !isRecording) {
                         Surface(
                             shape = CircleShape,
                             color = BallEmerald,
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .clickable {
-                                    val uri = lastSavedVideoUri ?: return@clickable
+                                    val f = lastSavedFile ?: return@clickable
+                                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
                                     val share = Intent(Intent.ACTION_SEND).apply {
                                         type = "video/mp4"
                                         putExtra(Intent.EXTRA_STREAM, uri)
@@ -460,9 +619,25 @@ fun ScorebugCameraSheet(
 }
 
 @Composable
-private fun TvBroadcastScorebugOverlay(st: DerivedGameState) {
-    val awayCol = parseHexColor(st.away.colorHex, Turf950)
-    val homeCol = parseHexColor(st.home.colorHex, Turf950)
+private fun TvBroadcastScorebugOverlay(
+    st: DerivedGameState,
+    remote: RemoteFenceScoreSnap? = null,
+) {
+    val awayShort = remote?.awayShort ?: st.away.shortName
+    val homeShort = remote?.homeShort ?: st.home.shortName
+    val awayRuns = remote?.awayRuns ?: st.away.runs
+    val homeRuns = remote?.homeRuns ?: st.home.runs
+    val awayCol = parseHexColor(remote?.awayColor ?: st.away.colorHex, Turf950)
+    val homeCol = parseHexColor(remote?.homeColor ?: st.home.colorHex, Turf950)
+    val isOver = remote?.isOver ?: st.isOver
+    val half = remote?.half ?: st.half
+    val inning = remote?.inning ?: st.inning
+    val balls = remote?.balls ?: st.balls
+    val strikes = remote?.strikes ?: st.strikes
+    val outs = remote?.outs ?: st.outs
+    val occ1 = remote?.b1 ?: (st.bases[1] != null)
+    val occ2 = remote?.b2 ?: (st.bases[2] != null)
+    val occ3 = remote?.b3 ?: (st.bases[3] != null)
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -475,33 +650,30 @@ private fun TvBroadcastScorebugOverlay(st: DerivedGameState) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // Team Scores Stack
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     ScorebugTeamStrip(
-                        shortName = st.away.shortName,
-                        runs = st.away.runs,
+                        shortName = awayShort,
+                        runs = awayRuns,
                         teamColor = awayCol,
-                        isBatting = !st.isOver && st.offenseKey == "away",
+                        isBatting = !isOver && half == "top",
                     )
                     ScorebugTeamStrip(
-                        shortName = st.home.shortName,
-                        runs = st.home.runs,
+                        shortName = homeShort,
+                        runs = homeRuns,
                         teamColor = homeCol,
-                        isBatting = !st.isOver && st.offenseKey == "home",
+                        isBatting = !isOver && half != "top",
                     )
                 }
 
-                // Mini Base Diamond
                 ComposeCanvas(modifier = Modifier.size(38.dp)) {
                     val w = size.width
                     val h = size.height
                     val pts = listOf(
-                        1 to Offset(w * 0.78f, h * 0.52f),
-                        2 to Offset(w * 0.50f, h * 0.22f),
-                        3 to Offset(w * 0.22f, h * 0.52f),
+                        occ1 to Offset(w * 0.78f, h * 0.52f),
+                        occ2 to Offset(w * 0.50f, h * 0.22f),
+                        occ3 to Offset(w * 0.22f, h * 0.52f),
                     )
-                    pts.forEach { (bNum, pt) ->
-                        val occ = st.bases[bNum] != null
+                    pts.forEach { (occ, pt) ->
                         rotate(45f, pt) {
                             drawRect(
                                 color = if (occ) Gold400 else Color.White.copy(alpha = 0.28f),
@@ -512,32 +684,36 @@ private fun TvBroadcastScorebugOverlay(st: DerivedGameState) {
                     }
                 }
 
-                // Inning + Count + Outs
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = if (st.isOver) "FINAL" else "${if (st.half == "top") "▲" else "▼"} ${st.inning}",
+                        text = if (isOver) "FINAL" else "${if (half == "top") "▲" else "▼"} $inning",
                         color = Gold400,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 13.sp,
                     )
                     Text(
-                        text = "${st.balls}-${st.strikes} • ${st.outs} OUT",
+                        text = "$balls-$strikes • $outs OUT",
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp,
                     )
-                    val pCnt = st.currentPitcherStats?.pitches ?: 0
-                    Text(
-                        text = "P: $pCnt",
-                        color = Turf100,
-                        fontSize = 10.sp,
-                    )
+                    if (remote == null) {
+                        val pCnt = st.currentPitcherStats?.pitches ?: 0
+                        Text(text = "P: $pCnt", color = Turf100, fontSize = 10.sp)
+                    }
                 }
             }
 
-            // Bottom Ticker: Batter vs Pitcher
-            val batTxt = st.currentBatter?.let { "AB: #${it.number} ${it.name.substringAfterLast(' ')}" } ?: ""
-            val pitTxt = st.currentPitcher?.let { "P: #${it.number} ${it.name.substringAfterLast(' ')}" } ?: ""
+            val batTxt = if (remote != null) {
+                remote.batterLine.takeIf { it.isNotBlank() && it != "—" }?.let { "AB: $it" }.orEmpty()
+            } else {
+                st.currentBatter?.let { "AB: #${it.number} ${it.name.substringAfterLast(' ')}" }.orEmpty()
+            }
+            val pitTxt = if (remote != null) {
+                remote.pitcherLine.takeIf { it.isNotBlank() && it != "—" }?.let { "P: $it" }.orEmpty()
+            } else {
+                st.currentPitcher?.let { "P: #${it.number} ${it.name.substringAfterLast(' ')}" }.orEmpty()
+            }
             if (batTxt.isNotBlank() || pitTxt.isNotBlank()) {
                 Text(
                     text = listOf(batTxt, pitTxt).filter { it.isNotBlank() }.joinToString("  •  "),
@@ -546,6 +722,23 @@ private fun TvBroadcastScorebugOverlay(st: DerivedGameState) {
                     fontWeight = FontWeight.SemiBold,
                 )
             }
+        }
+    }
+}
+
+private fun exportFileToMediaStoreMovies(context: Context, srcFile: File) {
+    runCatching {
+        if (!srcFile.exists()) return
+        val cv = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, srcFile.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/DiamondScorekeeper")
+            }
+        }
+        val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cv) ?: return
+        context.contentResolver.openOutputStream(uri)?.use { out ->
+            FileInputStream(srcFile).use { input -> input.copyTo(out) }
         }
     }
 }

@@ -182,4 +182,128 @@ class ScoreEngineTest {
         assertEquals("1B", ocrPlayers[1].primaryPos)
         assertEquals("P", ocrPlayers[2].primaryPos)
     }
+
+    @Test
+    fun v90_sabermetrics_catcherCommand_opponentCues_highlightClips_andArmPlanner_workCleanly() {
+        val llRules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules
+        val away = sampleSide("Hawks", "HWK")
+        val home = sampleSide("Ridge", "RDG")
+        val g1 = GameModel(
+            id = "g_v9_1",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = llRules,
+            date = "2026-07-11",
+            away = away,
+            home = home,
+            events = listOf(
+                // Shadow called strike for catcher framing
+                GameEvent(type = "PITCH", call = "CALLED_STRIKE", pitchZone = 10),
+                // Single to LF with tagged highlight video
+                GameEvent(
+                    type = "PLAY",
+                    code = "1B",
+                    notation = "1B",
+                    batterTo = 1,
+                    sprayX = 0.20f,
+                    sprayY = 0.28f,
+                    location = "LF",
+                    videoUri = "/tmp/game1.mp4",
+                    videoStartMs = 4000L,
+                    videoEndMs = 20000L,
+                ),
+                // Stolen base by HWK_p1
+                GameEvent(
+                    type = "RUNNER_EVENT",
+                    action = "SB",
+                    runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(1, 2)),
+                ),
+                // RISP Double by HWK_p2
+                GameEvent(
+                    type = "PLAY",
+                    code = "2B",
+                    notation = "2B",
+                    batterTo = 2,
+                    runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(2, 4, scored = true, rbi = true)),
+                    sprayX = 0.24f,
+                    sprayY = 0.18f,
+                    location = "LF",
+                ),
+            ),
+        )
+
+        val hawksTeam = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_HWK",
+            name = "Hawks",
+            shortName = "HWK",
+            players = away.roster.map {
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel(it.playerId, it.number, it.name, it.age, primaryPos = it.primaryPos)
+            },
+        )
+        val ridgeTeam = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_RDG",
+            name = "Ridge",
+            shortName = "RDG",
+            players = home.roster.map {
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel(it.playerId, it.number, it.name, it.age, primaryPos = it.primaryPos)
+            },
+        )
+
+        val hwkSummary = ScoreEngine.aggregateTeamSeasonStats(hawksTeam, listOf(g1))
+        val p2Row = hwkSummary.battingRows.first { it.playerId == "HWK_p2" }
+        assertEquals("1.000", p2Row.rispAvg)
+        assertTrue(p2Row.woba != ".000")
+
+        val rdgSummary = ScoreEngine.aggregateTeamSeasonStats(ridgeTeam, listOf(g1))
+        assertTrue(rdgSummary.catcherRows.isNotEmpty())
+        assertEquals("100%", rdgSummary.catcherRows.first().framingPct)
+        assertTrue(rdgSummary.pitchingRows.first().fip.isNotBlank())
+
+        val clips = ScoreEngine.collectPlayerHighlightClips("HWK_p1", listOf(g1))
+        assertEquals(1, clips.size)
+        assertEquals("1B", clips.first().playCode)
+
+        // Start a 2nd game where HWK_p1 is on 1B and HWK_p2 is batting -> verify Opponent Scouting & Steal Threat cues!
+        val g2 = GameModel(
+            id = "g_v9_2",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = llRules,
+            date = "2026-07-13",
+            away = away,
+            home = home,
+            events = listOf(
+                GameEvent(type = "PLAY", code = "1B", notation = "1B", batterTo = 1, sprayX = 0.22f, sprayY = 0.29f, location = "LF"),
+            ),
+        )
+        val st2 = ScoreEngine.deriveGameState(g2)
+        val cue = ScoreEngine.computeLiveOpponentScoutingCue(st2, listOf(g1, g2))
+        assertTrue(cue.firstBaseStealCue.contains("SB"))
+
+        // Weekend Arm Matrix conflict check + protected-day guardrail
+        assertEquals("2026-07-11", ScoreEngine.nextOpenPracticeDate("2026-07-08")) // Wed -> Thu -> Fri -> Sat!
+        val sched = listOf(
+            com.chadgeist.diamondscorekeeper.domain.ScheduledTeamEvent(
+                id = "s1",
+                kind = "game",
+                title = "Sat G1",
+                date = "2026-07-11",
+                myTeamId = "tm_RDG",
+                plannedPitcherId = "RDG_sp",
+                plannedPitchBudget = 40, // 40P triggers 2 rest days -> eligible 2026-07-14
+            ),
+            com.chadgeist.diamondscorekeeper.domain.ScheduledTeamEvent(
+                id = "s2",
+                kind = "game",
+                title = "Mon G2",
+                date = "2026-07-13",
+                myTeamId = "tm_RDG",
+                plannedPitcherId = "RDG_sp",
+                plannedPitchBudget = 20,
+            ),
+        )
+        val proj = ScoreEngine.projectWeekendArmPlan(sched, listOf(ridgeTeam), emptyList())
+        assertEquals(2, proj.size)
+        assertTrue(proj[1].conflictWarning.contains("Ineligible"))
+    }
 }
