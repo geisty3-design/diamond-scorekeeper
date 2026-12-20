@@ -2,7 +2,7 @@
 
 Baseball, Fastpitch Softball, MiLB, and MLB scorekeeper built for Chad's **Pixel 10 Pro XL** and integrated directly with **Geist Command Center**.
 
-## 100% Native Android App (`android/` — v11.0.0 Pro Broadcast Video Theater, Mechanics Telestrator Lab, BallparkDJ & Flagship Scorekeeper)
+## 100% Native Android App (`android/` — v11.1.0 100% Real Data Only, Pro Video Theater, Mechanics Lab & BallparkDJ)
 
 `android/` is a **100% pure Kotlin + Jetpack Compose + Material 3 Expressive + Room SQLite** Android app (`com.chadgeist.diamondscorekeeper`) — **zero WebView, zero HTML/CSS/JS** inside the APK:
 

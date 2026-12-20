@@ -1287,6 +1287,21 @@ private fun WeekendScheduleAndArmPlannerView(
             }
         }
 
+        if (state.scheduledTeamEvents.isEmpty()) {
+            TonalListTile {
+                Text(
+                    text = "No games or practices scheduled yet.",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "Tap '+ Event' above whenever you want to add your own games, practices, or tournament pitch plans manually.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
         state.scheduledTeamEvents.forEach { ev ->
             val myTm = state.teams.find { it.id == ev.myTeamId }
             val rosterTotal = myTm?.players?.size ?: 0

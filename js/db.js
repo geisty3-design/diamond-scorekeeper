@@ -141,98 +141,20 @@ export async function importBackupJSON(jsonText) {
 }
 
 export async function ensureStarterData() {
-  const seeded = await getSetting('starterSeeded', false);
-  if (seeded) return;
-  const existing = await getAllTeams();
-  if (existing.length > 0) {
-    await setSetting('starterSeeded', true);
-    return;
-  }
-
-  const sampleTeams = [
-    {
-      id: 'team_bb_hawks',
-      name: 'Valley Hawks 11U',
-      shortName: 'HAWKS',
-      sport: 'baseball',
-      division: '11U / Majors',
-      color: '#1d4ed8',
-      players: [
-        { id: 'p_h1', number: '7', name: 'Mason Miller', bats: 'R', throws: 'R', age: 11, primaryPos: 'SS', secondaryPos: 'P' },
-        { id: 'p_h2', number: '12', name: 'Carter Reed', bats: 'L', throws: 'L', age: 11, primaryPos: 'CF', secondaryPos: 'P' },
-        { id: 'p_h3', number: '24', name: 'Liam Brooks', bats: 'R', throws: 'R', age: 11, primaryPos: '1B', secondaryPos: '3B' },
-        { id: 'p_h4', number: '9', name: 'Owen Snyder', bats: 'R', throws: 'R', age: 11, primaryPos: 'C', secondaryPos: '3B' },
-        { id: 'p_h5', number: '3', name: 'Logan Weaver', bats: 'R', throws: 'R', age: 10, primaryPos: 'P', secondaryPos: '2B' },
-        { id: 'p_h6', number: '18', name: 'Eli Kauffman', bats: 'S', throws: 'R', age: 11, primaryPos: '3B', secondaryPos: 'SS' },
-        { id: 'p_h7', number: '5', name: 'Noah Hess', bats: 'R', throws: 'R', age: 10, primaryPos: '2B', secondaryPos: 'RF' },
-        { id: 'p_h8', number: '14', name: 'Wyatt Zimmerman', bats: 'L', throws: 'R', age: 11, primaryPos: 'LF', secondaryPos: '1B' },
-        { id: 'p_h9', number: '21', name: 'Caleb Landis', bats: 'R', throws: 'R', age: 10, primaryPos: 'RF', secondaryPos: 'LF' },
-        { id: 'p_h10', number: '10', name: 'Gavin Hostetter', bats: 'R', throws: 'R', age: 10, primaryPos: '2B', secondaryPos: 'LF' }
-      ]
-    },
-    {
-      id: 'team_bb_ridge',
-      name: 'Ridge Runners 11U',
-      shortName: 'RIDGE',
-      sport: 'baseball',
-      division: '11U / Majors',
-      color: '#b91c1c',
-      players: [
-        { id: 'p_r1', number: '2', name: 'Jackson Keller', bats: 'R', throws: 'R', age: 11, primaryPos: 'CF', secondaryPos: 'SS' },
-        { id: 'p_r2', number: '11', name: 'Lucas Martin', bats: 'R', throws: 'R', age: 11, primaryPos: 'SS', secondaryPos: 'P' },
-        { id: 'p_r3', number: '27', name: 'Colton Frey', bats: 'L', throws: 'L', age: 11, primaryPos: '1B', secondaryPos: 'P' },
-        { id: 'p_r4', number: '8', name: 'Hudson Stoltz', bats: 'R', throws: 'R', age: 11, primaryPos: 'C', secondaryPos: '1B' },
-        { id: 'p_r5', number: '16', name: 'Bryce Wagner', bats: 'R', throws: 'R', age: 11, primaryPos: 'P', secondaryPos: '3B' },
-        { id: 'p_r6', number: '4', name: 'Aiden Yoder', bats: 'R', throws: 'R', age: 10, primaryPos: '2B', secondaryPos: 'SS' },
-        { id: 'p_r7', number: '19', name: 'Dylan Horst', bats: 'R', throws: 'R', age: 11, primaryPos: '3B', secondaryPos: 'LF' },
-        { id: 'p_r8', number: '6', name: 'Evan Burkholder', bats: 'L', throws: 'R', age: 10, primaryPos: 'LF', secondaryPos: 'RF' },
-        { id: 'p_r9', number: '23', name: 'Parker Shenk', bats: 'R', throws: 'R', age: 10, primaryPos: 'RF', secondaryPos: '2B' },
-        { id: 'p_r10', number: '15', name: 'Tanner Good', bats: 'R', throws: 'R', age: 10, primaryPos: 'LF', secondaryPos: 'C' }
-      ]
-    },
-    {
-      id: 'team_sb_storm',
-      name: 'Keystone Storm 12U',
-      shortName: 'STORM',
-      sport: 'softball',
-      division: '12U Fastpitch',
-      color: '#7c3aed',
-      players: [
-        { id: 'p_s1', number: '4', name: 'Maya Dietrich', bats: 'L', throws: 'R', age: 12, primaryPos: 'CF', secondaryPos: '2B' },
-        { id: 'p_s2', number: '11', name: 'Addison Kreider', bats: 'R', throws: 'R', age: 12, primaryPos: 'SS', secondaryPos: '3B' },
-        { id: 'p_s3', number: '22', name: 'Claire Becker', bats: 'R', throws: 'R', age: 12, primaryPos: 'P', secondaryPos: '1B' },
-        { id: 'p_s4', number: '15', name: 'Hannah Boyer', bats: 'R', throws: 'R', age: 12, primaryPos: 'C', secondaryPos: '3B' },
-        { id: 'p_s5', number: '8', name: 'Chloe Nissley', bats: 'L', throws: 'L', age: 11, primaryPos: '1B', secondaryPos: 'RF' },
-        { id: 'p_s6', number: '17', name: 'Sadie Metzler', bats: 'R', throws: 'R', age: 12, primaryPos: '3B', secondaryPos: 'C' },
-        { id: 'p_s7', number: '3', name: 'Brooke Harnish', bats: 'L', throws: 'R', age: 11, primaryPos: '2B', secondaryPos: 'LF' },
-        { id: 'p_s8', number: '9', name: 'Ava Rohrer', bats: 'R', throws: 'R', age: 11, primaryPos: 'LF', secondaryPos: 'CF' },
-        { id: 'p_s9', number: '13', name: 'Kenna Eby', bats: 'R', throws: 'R', age: 11, primaryPos: 'RF', secondaryPos: 'P' },
-        { id: 'p_s10', number: '6', name: 'Rylee Musser', bats: 'R', throws: 'R', age: 11, primaryPos: 'LF', secondaryPos: '2B' }
-      ]
-    },
-    {
-      id: 'team_sb_blazers',
-      name: 'Creekside Blazers 12U',
-      shortName: 'BLAZE',
-      sport: 'softball',
-      division: '12U Fastpitch',
-      color: '#0d9488',
-      players: [
-        { id: 'p_b1', number: '1', name: 'Paige Glick', bats: 'L', throws: 'R', age: 12, primaryPos: 'SS', secondaryPos: 'CF' },
-        { id: 'p_b2', number: '7', name: 'Kinsley Martin', bats: 'R', throws: 'R', age: 12, primaryPos: '2B', secondaryPos: 'SS' },
-        { id: 'p_b3', number: '18', name: 'Ella Groff', bats: 'R', throws: 'R', age: 12, primaryPos: 'P', secondaryPos: '1B' },
-        { id: 'p_b4', number: '20', name: 'Natalie Sensenig', bats: 'R', throws: 'R', age: 12, primaryPos: 'C', secondaryPos: '1B' },
-        { id: 'p_b5', number: '12', name: 'Gianna Leaman', bats: 'R', throws: 'R', age: 12, primaryPos: '3B', secondaryPos: 'SS' },
-        { id: 'p_b6', number: '25', name: 'Kendall Brubaker', bats: 'L', throws: 'L', age: 11, primaryPos: '1B', secondaryPos: 'RF' },
-        { id: 'p_b7', number: '5', name: 'Makenna Herr', bats: 'R', throws: 'R', age: 11, primaryPos: 'CF', secondaryPos: 'LF' },
-        { id: 'p_b8', number: '14', name: 'Sydney Wenger', bats: 'R', throws: 'R', age: 11, primaryPos: 'LF', secondaryPos: '2B' },
-        { id: 'p_b9', number: '10', name: 'Lydia Nolt', bats: 'R', throws: 'R', age: 11, primaryPos: 'RF', secondaryPos: '3B' }
-      ]
+  const purged = await getSetting('purgedDemoYouth_v11_1', false);
+  if (!purged) {
+    const games = await getAllGames();
+    const usedIds = new Set();
+    for (const g of games) {
+      if (g?.away?.teamId) usedIds.add(g.away.teamId);
+      if (g?.home?.teamId) usedIds.add(g.home.teamId);
     }
-  ];
-
-  for (const t of sampleTeams) {
-    await saveTeam(t);
+    for (const demoId of ['team_bb_hawks', 'team_bb_ridge', 'team_sb_storm', 'team_sb_blazers']) {
+      if (!usedIds.has(demoId)) {
+        await deleteTeam(demoId);
+      }
+    }
+    await setSetting('purgedDemoYouth_v11_1', true);
   }
   await setSetting('starterSeeded', true);
   await ensureProStarterData();

@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.provider.CalendarContract
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -41,7 +40,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
@@ -90,7 +88,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.chadgeist.diamondscorekeeper.BuildConfig
-import com.chadgeist.diamondscorekeeper.domain.PitcherRestRow
 import com.chadgeist.diamondscorekeeper.network.AppUpdater
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
@@ -115,9 +112,6 @@ import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
 import com.chadgeist.diamondscorekeeper.util.HighlightCardExporter
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
 import java.io.File
-import java.time.DayOfWeek
-import java.time.LocalDate
-import java.time.ZoneId
 
 private data class NavTabMeta(
     val tab: DiamondTab,
@@ -694,11 +688,6 @@ fun DiamondApp(
                                     )
                                 }
                             }
-                            SmallActionPill(
-                                text = "Calendar",
-                                icon = Icons.Rounded.CalendarMonth,
-                                onClick = { openPitcherEligibilityCalendarEvent(context, row) },
-                            )
                         }
                     }
                 }
@@ -876,36 +865,6 @@ private fun AutopilotSwitchTile(
             Switch(checked = checked, onCheckedChange = onToggle)
         }
     }
-}
-
-/**
- * Opens an all-day Pixel Calendar reminder for a pitcher's Pitch Smart eligibility return date,
- * shifting any active bullpen check off Chad's protected days (Wed Roundtable, Thu Scouts, Fri Rest, Sun Family).
- */
-private fun openPitcherEligibilityCalendarEvent(context: Context, row: PitcherRestRow) {
-    val rawDate = runCatching { LocalDate.parse(row.eligibleDate) }.getOrElse { LocalDate.now().plusDays(1) }
-    val protectedDays = setOf(DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY, DayOfWeek.SUNDAY)
-    var checkDate = rawDate
-    while (checkDate.dayOfWeek in protectedDays) {
-        checkDate = checkDate.plusDays(1)
-    }
-    val startMillis = checkDate.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-    val shiftNote = if (checkDate != rawDate) {
-        " (Official baseball rest eligibility: ${row.eligibleDate}; reminder placed on next open non-protected day $checkDate.)"
-    } else ""
-
-    val calIntent = Intent(Intent.ACTION_INSERT).apply {
-        data = CalendarContract.Events.CONTENT_URI
-        putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, true)
-        putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMillis)
-        putExtra(CalendarContract.EXTRA_EVENT_END_TIME, startMillis + 86_400_000L)
-        putExtra(CalendarContract.Events.TITLE, "Pitching Eligible: #${row.number} ${row.name} (${row.teamName})")
-        putExtra(
-            CalendarContract.Events.DESCRIPTION,
-            "Threw ${row.actualPitches} pitches on ${row.gameDate} (${row.restDays} mandatory rest days).$shiftNote",
-        )
-    }
-    runCatching { context.startActivity(calIntent) }
 }
 
 @Composable

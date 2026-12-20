@@ -3144,35 +3144,31 @@ object ScoreEngine {
             }
         }
 
-        val leftyBias = if (player.bats == "L") 1 else if (player.bats == "R") -1 else 0
-        val seed = player.id.hashCode().let { if (it < 0) -it else it } + 17
-
         return if (usePitching) {
             val core = (1..9).map { z ->
                 val tot = zoneAttempts[z]
-                val pct = if (tot > 0) {
-                    ((zoneSuccess[z].toFloat() / tot.toFloat()) * 100f).roundToInt()
+                if (tot > 0) {
+                    val pct = ((zoneSuccess[z].toFloat() / tot.toFloat()) * 100f).roundToInt()
+                    val heat = ((pct - 35f) / 48f).coerceIn(0.08f, 0.96f)
+                    SavantZoneCell(z, heat, "$pct%", tot)
                 } else {
-                    val cornerBonus = if (z in listOf(1, 3, 7, 9)) 8 else if (z == 5) -6 else 2
-                    (62 + cornerBonus + ((seed * z) % 9 - 4)).coerceIn(38, 86)
+                    SavantZoneCell(z, 0.50f, "—", 0)
                 }
-                val heat = ((pct - 35f) / 48f).coerceIn(0.08f, 0.96f)
-                SavantZoneCell(z, heat, "$pct%", tot)
             }
-            val shadow = listOf(11, 12, 13, 14).mapIndexed { idx, z ->
+            val shadow = listOf(11, 12, 13, 14).map { z ->
                 val tot = zoneAttempts[z]
-                val pct = if (tot > 0) {
-                    ((zoneSuccess[z].toFloat() / tot.toFloat()) * 100f).roundToInt()
+                if (tot > 0) {
+                    val pct = ((zoneSuccess[z].toFloat() / tot.toFloat()) * 100f).roundToInt()
+                    val heat = ((pct - 20f) / 46f).coerceIn(0.06f, 0.92f)
+                    SavantZoneCell(z, heat, "$pct%", tot)
                 } else {
-                    (41 + ((seed * (idx + 3)) % 13 - 6)).coerceIn(22, 66)
+                    SavantZoneCell(z, 0.50f, "—", 0)
                 }
-                val heat = ((pct - 20f) / 46f).coerceIn(0.06f, 0.92f)
-                SavantZoneCell(z, heat, "$pct%", tot)
             }
             SavantZoneHeatmap(
                 title = "9-Zone + Shadow Pitch Command Map",
-                subtitle = if (trackedCount > 0) "$trackedCount tracked zone pitches • Strike & out %"
-                else "Tendency baseline • Tap Strike-Zone locations while scoring to populate live",
+                subtitle = if (trackedCount > 0) "$trackedCount real tracked zone pitches • Strike & out %"
+                else "0 tracked zone pitches yet — tap Strike-Zone locations while scoring to record",
                 metricLabel = "COMMAND %",
                 coreZones = core,
                 shadowZones = shadow,
@@ -3180,32 +3176,30 @@ object ScoreEngine {
         } else {
             val core = (1..9).map { z ->
                 val tot = zoneAttempts[z]
-                val avgVal = if (tot > 0) {
-                    (zoneSuccess[z].toDouble() / tot.toDouble()).coerceIn(0.050, 0.850)
+                if (tot > 0) {
+                    val avgVal = (zoneSuccess[z].toDouble() / tot.toDouble()).coerceIn(0.0, 1.0)
+                    val heat = ((avgVal - 0.160) / 0.260).toFloat().coerceIn(0.06f, 0.97f)
+                    val fmt = if (avgVal >= 1.0) "1.000" else String.format(Locale.US, ".%03d", (avgVal * 1000).roundToInt())
+                    SavantZoneCell(z, heat, fmt, tot)
                 } else {
-                    val col = (z - 1) % 3 // 0=in/left, 1=mid, 2=away/right
-                    val pullBoost = if ((leftyBias < 0 && col == 0) || (leftyBias > 0 && col == 2)) 0.045 else 0.0
-                    val heartBoost = if (z == 5) 0.065 else if (z in listOf(2, 8)) 0.025 else -0.025
-                    val jitter = (((seed * (z + 4)) % 11) - 5) * 0.008
-                    (0.285 + pullBoost + heartBoost + jitter).coerceIn(0.145, 0.485)
+                    SavantZoneCell(z, 0.50f, "—", 0)
                 }
-                val heat = ((avgVal - 0.160) / 0.260).toFloat().coerceIn(0.06f, 0.97f)
-                SavantZoneCell(z, heat, String.format(Locale.US, ".%03d", (avgVal * 1000).roundToInt().coerceAtMost(999)), tot)
             }
-            val shadow = listOf(11, 12, 13, 14).mapIndexed { idx, z ->
+            val shadow = listOf(11, 12, 13, 14).map { z ->
                 val tot = zoneAttempts[z]
-                val avgVal = if (tot > 0) {
-                    (zoneSuccess[z].toDouble() / tot.toDouble()).coerceIn(0.0, 0.750)
+                if (tot > 0) {
+                    val avgVal = (zoneSuccess[z].toDouble() / tot.toDouble()).coerceIn(0.0, 1.0)
+                    val heat = ((avgVal - 0.140) / 0.240).toFloat().coerceIn(0.05f, 0.82f)
+                    val fmt = if (avgVal >= 1.0) "1.000" else String.format(Locale.US, ".%03d", (avgVal * 1000).roundToInt())
+                    SavantZoneCell(z, heat, fmt, tot)
                 } else {
-                    (0.175 + (((seed * (idx + 6)) % 9) - 4) * 0.010).coerceIn(0.105, 0.260)
+                    SavantZoneCell(z, 0.50f, "—", 0)
                 }
-                val heat = ((avgVal - 0.140) / 0.240).toFloat().coerceIn(0.05f, 0.82f)
-                SavantZoneCell(z, heat, String.format(Locale.US, ".%03d", (avgVal * 1000).roundToInt().coerceAtMost(999)), tot)
             }
             SavantZoneHeatmap(
                 title = "9-Zone + Shadow Hot/Cold Hitting Map",
-                subtitle = if (trackedCount > 0) "$trackedCount tracked zone swings • Hit/damage rate"
-                else "Handedness (${player.bats}) zone profile • Populates live from scored zone pitches",
+                subtitle = if (trackedCount > 0) "$trackedCount real tracked zone swings • Hit rate"
+                else "0 tracked zone swings yet — tap Strike-Zone locations while scoring to record",
                 metricLabel = "ZONE AVG",
                 coreZones = core,
                 shadowZones = shadow,

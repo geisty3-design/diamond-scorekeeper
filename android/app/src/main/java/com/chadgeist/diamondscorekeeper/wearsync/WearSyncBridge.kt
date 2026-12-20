@@ -85,14 +85,7 @@ object WearSyncBridge {
 
         if (refreshProIfEmpty || cachedProSlate.isEmpty()) {
             runCatching {
-                var slate = MlbStatsClient.fetchScheduleForDate(ScoreEngine.todayIso(), favIds).getOrDefault(emptyList())
-                if (slate.isEmpty()) {
-                    // Fallback to classic 15-game MLB regular-season finale slate during offseason off-days
-                    slate = MlbStatsClient.fetchScheduleForDate("2025-09-28", favIds).getOrDefault(emptyList())
-                }
-                if (slate.isNotEmpty()) {
-                    cachedProSlate = slate
-                }
+                cachedProSlate = MlbStatsClient.fetchScheduleForDate(ScoreEngine.todayIso(), favIds).getOrDefault(emptyList())
             }
         }
 

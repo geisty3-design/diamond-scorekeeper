@@ -180,6 +180,29 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                     dao.upsertTeams(starterEntities)
                     dao.setSetting(SettingEntity("seeded_v5", "true"))
                 }
+
+                // v11.1.0: Automatically purge artificial seeded schedule events & unused fictional sample youth rosters
+                if (dao.getSetting("purged_artificial_seeds_v11_1") == null) {
+                    val existingGames = dao.getAllGames().map { it.toModel() }
+                    val usedTeamIds = existingGames.flatMap { listOfNotNull(it.away.teamId, it.home.teamId) }.toSet()
+                    listOf("tm_hawks_11u", "tm_ridge_11u", "tm_storm_12u", "tm_blazers_12u").forEach { demoId ->
+                        if (demoId !in usedTeamIds) {
+                            dao.deleteTeam(demoId)
+                        }
+                    }
+                    val rawSched = dao.getSetting("team_schedule_json")
+                    if (!rawSched.isNullOrBlank()) {
+                        runCatching {
+                            val arr = JSONArray(rawSched)
+                            val manualOnly = (0 until arr.length())
+                                .mapNotNull { arr.optJSONObject(it)?.let(ScheduledTeamEvent::fromJson) }
+                                .filterNot { it.id.startsWith("sched_seed_") }
+                            val cleanedJson = JSONArray().apply { manualOnly.forEach { put(it.toJson()) } }.toString()
+                            dao.setSetting(SettingEntity("team_schedule_json", cleanedJson))
+                        }
+                    }
+                    dao.setSetting(SettingEntity("purged_artificial_seeds_v11_1", "true"))
+                }
             }
 
             combine(
@@ -1185,62 +1208,20 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         showToast("Linked video & tagged $clipIdx play highlights!")
     }
 
-    private fun decodeScheduleJson(raw: String?, teams: List<TeamModel>): List<ScheduledTeamEvent> {
-        if (!raw.isNullOrBlank()) {
-            val parsed = runCatching {
-                val arr = JSONArray(raw)
-                (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(ScheduledTeamEvent::fromJson) }
-            }.getOrNull()
-            if (parsed != null) return parsed.sortedBy { it.date }
-        }
-        val youthTeams = teams.filter { it.mlbId == 0 }
-        val myTm = youthTeams.firstOrNull() ?: teams.firstOrNull() ?: return emptyList()
-        val oppTm = youthTeams.getOrNull(1) ?: teams.getOrNull(1)
-        val openDay1 = ScoreEngine.nextOpenPracticeDate(ScoreEngine.todayIso())
-        val openDay2 = ScoreEngine.nextOpenPracticeDate(
-            runCatching { java.time.LocalDate.parse(openDay1).plusDays(2).toString() }.getOrDefault(openDay1)
-        )
-        val p1 = myTm.players.firstOrNull { it.primaryPos == "P" } ?: myTm.players.firstOrNull()
-        val p2 = myTm.players.lastOrNull { it.primaryPos == "P" && it.id != p1?.id } ?: myTm.players.getOrNull(1)
-        return listOf(
-            ScheduledTeamEvent(
-                id = "sched_seed_1",
-                kind = "game",
-                title = "Pool Game 1",
-                date = openDay1,
-                timeLabel = "9:00 AM",
-                location = "Field 1",
-                myTeamId = myTm.id,
-                opponentName = oppTm?.name ?: "Frontier Rivals",
-                opponentTeamId = oppTm?.id.orEmpty(),
-                presetId = if (myTm.sport == "softball") "sb-12u-plus" else "bb-ll-majors",
-                plannedPitcherId = p1?.id.orEmpty(),
-                plannedPitchBudget = 35,
-            ),
-            ScheduledTeamEvent(
-                id = "sched_seed_2",
-                kind = "game",
-                title = "Pool Game 2",
-                date = openDay1,
-                timeLabel = "1:30 PM",
-                location = "Field 2",
-                myTeamId = myTm.id,
-                opponentName = "Susquehanna Valley",
-                opponentTeamId = oppTm?.id.orEmpty(),
-                presetId = if (myTm.sport == "softball") "sb-12u-plus" else "bb-ll-majors",
-                plannedPitcherId = p2?.id.orEmpty(),
-                plannedPitchBudget = 20,
-            ),
-            ScheduledTeamEvent(
-                id = "sched_seed_3",
-                kind = "practice",
-                title = "Infield & 0-0 Bullpen Session",
-                date = openDay2,
-                timeLabel = "5:45 PM",
-                location = "Practice Diamond",
-                myTeamId = myTm.id,
-            ),
-        )
+    private fun decodeScheduleJson(raw: String?, @Suppress("UNUSED_PARAMETER") teams: List<TeamModel>): List<ScheduledTeamEvent> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val parsed = runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length())
+                .mapNotNull { arr.optJSONObject(it)?.let(ScheduledTeamEvent::fromJson) }
+                .filterNot { it.id.startsWith("sched_seed_") }
+        }.getOrNull()
+        return parsed?.sortedBy { it.date } ?: emptyList()
+    }
+
+    fun clearAllScheduledTeamEvents() {
+        persistScheduledEvents(emptyList())
+        showToast("Cleared all scheduled events")
     }
 
     private fun persistScheduledEvents(list: List<ScheduledTeamEvent>) {

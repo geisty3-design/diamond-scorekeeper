@@ -441,6 +441,14 @@ class ScoreEngineTest {
         val hm = ScoreEngine.buildYouthPlayerZoneHeatmap(batterModel, teamModel, listOf(game), "batting")
         assertEquals(9, hm.coreZones.size)
         assertEquals(4, hm.shadowZones.size)
+        // Verify zero artificial numbers: Zone 4 had a real HR ("1.000"), untracked Zone 1 shows "—"
+        assertEquals("1.000", hm.coreZones.first { it.zone == 4 }.valueLabel)
+        assertEquals("—", hm.coreZones.first { it.zone == 1 }.valueLabel)
+        assertEquals(0, hm.coreZones.first { it.zone == 1 }.sampleCount)
+
+        // Verify SeedData contains ONLY the 4 real MLB/MiLB clubs (zero fictional sample youth rosters)
+        assertEquals(4, com.chadgeist.diamondscorekeeper.data.SeedData.starterTeams().size)
+        assertTrue(com.chadgeist.diamondscorekeeper.data.SeedData.starterTeams().all { it.mlbId > 0 })
 
         val (tendency, shift) = ScoreEngine.computeBatterWristTendencyCue(st, listOf(game))
         assertTrue(tendency.isNotBlank())

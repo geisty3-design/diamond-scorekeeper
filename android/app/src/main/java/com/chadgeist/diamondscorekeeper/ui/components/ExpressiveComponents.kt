@@ -1133,8 +1133,9 @@ fun SavantZoneHeatmapCard(
                     }
                 }
 
-                val hottest = heatmap.coreZones.maxByOrNull { it.heat }
-                val coldest = heatmap.coreZones.minByOrNull { it.heat }
+                val realCells = heatmap.coreZones.filter { it.valueLabel != "—" }
+                val hottest = realCells.maxByOrNull { it.heat }
+                val coldest = realCells.minByOrNull { it.heat }
                 if (hottest != null && coldest != null) {
                     Spacer(Modifier.height(2.dp))
                     Text(

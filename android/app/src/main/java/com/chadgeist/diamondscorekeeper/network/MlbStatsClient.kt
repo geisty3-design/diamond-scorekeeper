@@ -1120,11 +1120,12 @@ object MlbStatsClient {
      * Live MLB Division & Wild Card Standings (auto-falls back to prior completed season in winter/pre-Opening Day).
      */
     fun fetchMlbStandings(requestedYear: Int = LocalDate.now().year): Result<List<ProDivisionStandings>> = runCatching {
+        var resolvedYear = requestedYear
         var json = getJson("$BASE_URL/standings?leagueId=103,104&season=$requestedYear&standingsTypes=regularSeason&hydrate=team,division")
         var records = json.optJSONArray("records") ?: JSONArray()
         if (records.length() == 0) {
-            val prevYear = requestedYear - 1
-            json = getJson("$BASE_URL/standings?leagueId=103,104&season=$prevYear&standingsTypes=regularSeason&hydrate=team,division")
+            resolvedYear = requestedYear - 1
+            json = getJson("$BASE_URL/standings?leagueId=103,104&season=$resolvedYear&standingsTypes=regularSeason&hydrate=team,division")
             records = json.optJSONArray("records") ?: JSONArray()
         }
 
@@ -1132,9 +1133,10 @@ object MlbStatsClient {
         for (i in 0 until records.length()) {
             val rec = records.optJSONObject(i) ?: continue
             val divObj = rec.optJSONObject("division")
-            val divName = divObj?.optString("nameShort")
+            val rawDivName = divObj?.optString("nameShort")
                 ?: divObj?.optString("name", "Division")
                 ?: "Division"
+            val divName = if (resolvedYear != requestedYear) "$rawDivName ($resolvedYear Final)" else rawDivName
             val lgId = rec.optJSONObject("league")?.optInt("id", 104) ?: 104
             val lgCode = if (lgId == 103) "AL" else "NL"
             val trArr = rec.optJSONArray("teamRecords") ?: JSONArray()
@@ -1182,26 +1184,28 @@ object MlbStatsClient {
      */
     fun fetchMlbStatLeaders(requestedYear: Int = LocalDate.now().year): Result<List<ProStatLeaderCategory>> = runCatching {
         val cats = "homeRuns,battingAverage,onBasePlusSlugging,runsBattedIn,stolenBases,earnedRunAverage,strikeouts,saves"
+        var resolvedYear = requestedYear
         var json = getJson("$BASE_URL/stats/leaders?leaderCategories=$cats&season=$requestedYear&sportId=1&limit=8&hydrate=person,team")
         var lArr = json.optJSONArray("leagueLeaders") ?: JSONArray()
         val hasAnyLeaders = (0 until lArr.length()).any {
             (lArr.optJSONObject(it)?.optJSONArray("leaders")?.length() ?: 0) > 0
         }
         if (!hasAnyLeaders) {
-            val prevYear = requestedYear - 1
-            json = getJson("$BASE_URL/stats/leaders?leaderCategories=$cats&season=$prevYear&sportId=1&limit=8&hydrate=person,team")
+            resolvedYear = requestedYear - 1
+            json = getJson("$BASE_URL/stats/leaders?leaderCategories=$cats&season=$resolvedYear&sportId=1&limit=8&hydrate=person,team")
             lArr = json.optJSONArray("leagueLeaders") ?: JSONArray()
         }
+        val yearSuffix = if (resolvedYear != requestedYear) " ($resolvedYear)" else ""
 
         val titleMap = mapOf(
-            "homeRuns" to "Home Runs (HR)",
-            "battingAverage" to "Batting Avg (AVG)",
-            "onBasePlusSlugging" to "OPS",
-            "runsBattedIn" to "Runs Batted In (RBI)",
-            "stolenBases" to "Stolen Bases (SB)",
-            "earnedRunAverage" to "ERA",
-            "strikeouts" to "Pitching Strikeouts (K)",
-            "saves" to "Saves (SV)",
+            "homeRuns" to "Home Runs (HR)$yearSuffix",
+            "battingAverage" to "Batting Avg (AVG)$yearSuffix",
+            "onBasePlusSlugging" to "OPS$yearSuffix",
+            "runsBattedIn" to "Runs Batted In (RBI)$yearSuffix",
+            "stolenBases" to "Stolen Bases (SB)$yearSuffix",
+            "earnedRunAverage" to "ERA$yearSuffix",
+            "strikeouts" to "Pitching Strikeouts (K)$yearSuffix",
+            "saves" to "Saves (SV)$yearSuffix",
         )
 
         val out = mutableListOf<ProStatLeaderCategory>()
@@ -1287,14 +1291,11 @@ object MlbStatsClient {
         val tmId = tm?.optInt("id", 0) ?: 0
         val parentId = tm?.optInt("parentOrgId", tmId)?.takeIf { it > 0 } ?: tmId
         val posAbbr = p.optJSONObject("primaryPosition")?.optString("abbreviation", "").orEmpty()
-        val isPitcher = posAbbr == "P" || posAbbr == "RHP" || posAbbr == "LHP" || posAbbr == "TWP"
 
         var seasonHit = ""
         var careerHit = ""
         var seasonPit = ""
         var careerPit = ""
-        var baseAvg = 0.258
-        var baseEra = 3.85
         val apiZoneMap = mutableMapOf<Int, Pair<Float, String>>()
 
         val statsArr = p.optJSONArray("stats") ?: JSONArray()
@@ -1326,24 +1327,16 @@ object MlbStatsClient {
             val seasonLbl = lastSplit.optString("season", "")
 
             if (grp.equals("hitting", ignoreCase = true)) {
-                val avgStr = sObj.optString("avg", ".250")
-                baseAvg = avgStr.toDoubleOrNull() ?: ("0$avgStr").toDoubleOrNull() ?: baseAvg
+                val avgStr = sObj.optString("avg", ".000")
                 val line = "$avgStr AVG • ${sObj.optString("ops", ".000")} OPS • ${sObj.optInt("homeRuns", 0)} HR • ${sObj.optInt("rbi", 0)} RBI • ${sObj.optInt("stolenBases", 0)} SB"
                 if (typ.equals("yearByYear", ignoreCase = true)) seasonHit = "$seasonLbl: $line" else careerHit = "Career: $line"
             } else if (grp.equals("pitching", ignoreCase = true)) {
-                baseEra = sObj.optString("era", "3.85").toDoubleOrNull() ?: baseEra
                 val line = "${sObj.optInt("wins", 0)}-${sObj.optInt("losses", 0)} • ${sObj.optString("era", "0.00")} ERA • ${sObj.optString("inningsPitched", "0.0")} IP • ${sObj.optInt("strikeOuts", 0)} K • ${sObj.optString("whip", "0.00")} WHIP"
                 if (typ.equals("yearByYear", ignoreCase = true)) seasonPit = "$seasonLbl: $line" else careerPit = "Career: $line"
             }
         }
 
-        val heatmap = buildPlayerSavantHeatmap(
-            mlbPersonId = mlbPersonId,
-            isPitcher = isPitcher && seasonHit.isBlank(),
-            apiZoneMap = apiZoneMap,
-            baseAvg = baseAvg,
-            baseEra = baseEra,
-        )
+        val heatmap = buildPlayerSavantHeatmap(apiZoneMap = apiZoneMap)
 
         ProPlayerProfileDetail(
             mlbPersonId = mlbPersonId,
@@ -1504,76 +1497,29 @@ object MlbStatsClient {
         )
     }
 
+    /**
+     * Returns an official MLB Savant 9-Zone + Shadow Heatmap ONLY when the official MLB Stats API
+     * returns real `hotColdZones` splits — zero synthetic or estimated numbers.
+     */
     private fun buildPlayerSavantHeatmap(
-        mlbPersonId: Int,
-        isPitcher: Boolean,
         apiZoneMap: Map<Int, Pair<Float, String>>,
-        baseAvg: Double,
-        baseEra: Double,
-    ): SavantZoneHeatmap {
-        if (!isPitcher && apiZoneMap.size >= 9) {
-            val core = (1..9).map { z ->
-                val pair = apiZoneMap[z]
-                SavantZoneCell(z, pair?.first ?: 0.5f, pair?.second ?: ".250")
-            }
-            val shadow = listOf(11, 12, 13, 14).map { z ->
-                val pair = apiZoneMap[z]
-                SavantZoneCell(z, pair?.first ?: 0.25f, pair?.second ?: ".165")
-            }
-            return SavantZoneHeatmap(
-                title = "Savant 9-Zone + Shadow Batting Heatmap",
-                subtitle = "Official MLB zone batting average & chase damage",
-                metricLabel = "ZONE AVG",
-                coreZones = core,
-                shadowZones = shadow,
-            )
+    ): SavantZoneHeatmap? {
+        if (apiZoneMap.isEmpty()) return null
+        val core = (1..9).map { z ->
+            val pair = apiZoneMap[z]
+            SavantZoneCell(z, pair?.first ?: 0.50f, pair?.second ?: "—", if (pair != null) 1 else 0)
         }
-
-        // Deterministic season-calibrated 9-zone + 4-shadow profile when MiLB / pitcher hotColdZones are omitted
-        val seed = mlbPersonId.coerceAtLeast(1)
-        return if (isPitcher) {
-            val baseWhiff = (34.0 - (baseEra - 3.20) * 3.2).coerceIn(16.0, 44.0)
-            val core = (1..9).map { z ->
-                val edgeBoost = if (z == 5) -8.0 else if (z in listOf(1, 3, 7, 9)) 5.5 else 2.0
-                val jitter = (((seed * (z + 3)) % 11) - 5) * 0.9
-                val pct = (baseWhiff + edgeBoost + jitter).roundToInt().coerceIn(10, 58)
-                val heat = ((pct - 12f) / 36f).coerceIn(0.08f, 0.96f)
-                SavantZoneCell(z, heat, "$pct%")
-            }
-            val shadow = listOf(11, 12, 13, 14).mapIndexed { idx, z ->
-                val pct = (baseWhiff + 7.0 + (((seed * (idx + 7)) % 9) - 4)).roundToInt().coerceIn(15, 62)
-                val heat = ((pct - 14f) / 38f).coerceIn(0.12f, 0.96f)
-                SavantZoneCell(z, heat, "$pct%")
-            }
-            SavantZoneHeatmap(
-                title = "Savant 9-Zone + Shadow Arsenal Whiff Map",
-                subtitle = "Quadrant swing-and-miss & shadow-zone putaway rate",
-                metricLabel = "WHIFF %",
-                coreZones = core,
-                shadowZones = shadow,
-            )
-        } else {
-            val anchor = baseAvg.coerceIn(0.185, 0.345)
-            val core = (1..9).map { z ->
-                val heartBoost = if (z == 5) 0.052 else if (z in listOf(2, 4, 6, 8)) 0.018 else -0.022
-                val jitter = (((seed * (z + 5)) % 13) - 6) * 0.007
-                val zAvg = (anchor + heartBoost + jitter).coerceIn(0.135, 0.445)
-                val heat = ((zAvg - 0.165) / 0.225).toFloat().coerceIn(0.06f, 0.97f)
-                SavantZoneCell(z, heat, String.format(".%03d", (zAvg * 1000).roundToInt()))
-            }
-            val shadow = listOf(11, 12, 13, 14).mapIndexed { idx, z ->
-                val zAvg = (anchor - 0.082 + (((seed * (idx + 9)) % 9) - 4) * 0.006).coerceIn(0.095, 0.275)
-                val heat = ((zAvg - 0.145) / 0.205).toFloat().coerceIn(0.04f, 0.72f)
-                SavantZoneCell(z, heat, String.format(".%03d", (zAvg * 1000).roundToInt()))
-            }
-            SavantZoneHeatmap(
-                title = "Savant 9-Zone + Shadow Hitting Heatmap",
-                subtitle = "Core barrel damage vs. outer shadow chase average",
-                metricLabel = "ZONE AVG",
-                coreZones = core,
-                shadowZones = shadow,
-            )
+        val shadow = listOf(11, 12, 13, 14).map { z ->
+            val pair = apiZoneMap[z]
+            SavantZoneCell(z, pair?.first ?: 0.50f, pair?.second ?: "—", if (pair != null) 1 else 0)
         }
+        return SavantZoneHeatmap(
+            title = "Official MLB 9-Zone + Shadow Heatmap",
+            subtitle = "100% official MLB Stats API hot/cold zone splits",
+            metricLabel = "MLB ZONE",
+            coreZones = core,
+            shadowZones = shadow,
+        )
     }
 
     /**
