@@ -3351,15 +3351,17 @@ object ScoreEngine {
     ): Pair<String, String> {
         val batter = st?.currentBatter ?: return "Ready on Deck" to "Standard Depth • Attack Strike 1"
         val spray = collectBatterSprayTendency(batter.playerId, allGames)
-        val scouting = buildLiveOpponentScoutingCue(st, allGames)
+        val scouting = computeLiveOpponentScoutingCue(st, allGames)
 
         val tendencyLine = when {
             scouting.batterCue.isNotBlank() -> scouting.batterCue
-            spray.points.isNotEmpty() -> spray.headline
+            spray.points.isNotEmpty() -> "LF ${spray.pullLeftPct}% • CF ${spray.centerPct}% • RF ${spray.rightPct}%"
             else -> "Bats ${batter.bats} • Pos ${batter.startPos.ifBlank { batter.primaryPos.ifBlank { "Hitter" } }}"
         }
         val defenseCue = buildString {
-            if (spray.shadeAdvice.isNotBlank() && spray.points.isNotEmpty()) {
+            if (scouting.pitchPlanCue.isNotBlank()) {
+                append(scouting.pitchPlanCue)
+            } else if (spray.shadeAdvice.isNotBlank() && spray.points.isNotEmpty()) {
                 append(spray.shadeAdvice)
             } else if (batter.bats == "L") {
                 append("Shade OF Right-Center • Watch 1B Pull Line")
