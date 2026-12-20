@@ -344,4 +344,106 @@ class ScoreEngineTest {
         assertFalse(liveMlb.isFinal)
         assertEquals("mlb-postseason", liveMlb.recommendedPresetId())
     }
+
+    @Test
+    fun v110_defensiveRotationOptimizer_preventsBackToBackBench_andAuditsTraps() {
+        val posCycle = listOf("P", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF", "P", "C", "SS")
+        val players = (1..12).map { idx ->
+            com.chadgeist.diamondscorekeeper.domain.PlayerModel(
+                id = "pl_$idx",
+                number = "${idx + 2}",
+                name = "Player $idx",
+                age = 11,
+                primaryPos = posCycle[idx - 1],
+                isTwoWay = idx in setOf(1, 10),
+                walkupTheme = "custom",
+                walkupUri = "content://media/external/audio/media/$idx",
+                walkupStartSec = 42,
+                walkupDurationSec = 15,
+            )
+        }
+        // Verify custom MP3 walk-up timestamp & duration JSON round-trip
+        val rt = com.chadgeist.diamondscorekeeper.domain.PlayerModel.fromJson(players.first().toJson())
+        assertEquals(42, rt.walkupStartSec)
+        assertEquals(15, rt.walkupDurationSec)
+
+        val team = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_youth",
+            name = "Frontier Hawks",
+            shortName = "FRN",
+            players = players,
+        )
+        val plan = ScoreEngine.buildDefensiveRotationPlan(team = team, inningCount = 6, fourOutfielders = false)
+        assertEquals(12, plan.rows.size)
+        assertTrue(plan.isRuleCompliant)
+
+        // Verify zero back-to-back bench innings and balanced bench spread
+        val minBench = plan.rows.minOf { it.benchInnings }
+        val maxBench = plan.rows.maxOf { it.benchInnings }
+        assertTrue(maxBench - minBench <= 1)
+        plan.rows.forEach { row ->
+            assertTrue(row.infieldInnings >= 1)
+            for (i in 1 until row.innings.size) {
+                assertFalse(row.innings[i - 1] == "BN" && row.innings[i] == "BN")
+            }
+        }
+
+        // Verify swapping into 6 consecutive bench innings triggers back-to-back alert
+        val swapped = ScoreEngine.auditDefensiveRotationRows(
+            teamName = team.name,
+            shortName = team.shortName,
+            inningCount = 6,
+            positionsUsed = plan.positionsUsed,
+            rows = plan.rows.mapIndexed { idx, r ->
+                if (idx == 0) r.copy(innings = listOf("C", "C", "C", "C", "P", "1B")) else r
+            },
+        )
+        assertFalse(swapped.isRuleCompliant)
+        assertTrue(swapped.complianceAlerts.any { it.contains("Eligibility Trap") })
+    }
+
+    @Test
+    fun v110_savantZoneHeatmap_beatWriterRecap_andCoachWristTendency_workCleanly() {
+        val rules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules
+        val game = GameModel(
+            id = "g_v11",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = rules,
+            date = "2026-06-20",
+            location = "Frontier Field 1",
+            away = sampleSide("Frontier Hawks", "FRN"),
+            home = sampleSide("Susquehanna Stars", "SUS"),
+            events = listOf(
+                GameEvent(type = "PITCH", call = "CALLED_STRIKE", pitchZone = 5),
+                GameEvent(type = "PLAY", code = "HR", batterTo = 4, sprayX = 0.25f, sprayY = 0.15f, pitchZone = 4),
+            ),
+        )
+        val st = ScoreEngine.deriveGameState(game)
+        val story = ScoreEngine.buildBeatWriterGameRecap(game, st)
+        assertTrue(story.headline.contains("Frontier Hawks"))
+        assertEquals(3, story.paragraphs.size)
+        assertTrue(story.topStars.isNotEmpty())
+
+        val batterModel = com.chadgeist.diamondscorekeeper.domain.PlayerModel(
+            id = "FRN_p1",
+            number = "1",
+            name = "FRN Batter 1",
+            bats = "R",
+            primaryPos = "SS",
+        )
+        val teamModel = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_FRN",
+            name = "Frontier Hawks",
+            shortName = "FRN",
+            players = listOf(batterModel),
+        )
+        val hm = ScoreEngine.buildYouthPlayerZoneHeatmap(batterModel, teamModel, listOf(game), "batting")
+        assertEquals(9, hm.coreZones.size)
+        assertEquals(4, hm.shadowZones.size)
+
+        val (tendency, shift) = ScoreEngine.computeBatterWristTendencyCue(st, listOf(game))
+        assertTrue(tendency.isNotBlank())
+        assertTrue(shift.isNotBlank())
+    }
 }

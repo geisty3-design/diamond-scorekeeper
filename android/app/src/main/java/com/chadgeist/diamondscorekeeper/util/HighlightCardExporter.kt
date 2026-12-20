@@ -335,4 +335,193 @@ object HighlightCardExporter {
         }
         context.startActivity(Intent.createChooser(share, "Share Game Ball Award Card"))
     }
+
+    /**
+     * v11.0.0: Generates a Pro Broadcast 1080x1350 Final Score + Inning Line Score + Beat-Writer Headline Graphic (.PNG)
+     * paired directly with the full Sports-Page Beat-Writer Game Article in the share intent!
+     */
+    fun generateAndShareSportsPageBundle(context: Context, game: GameModel): Result<File> = runCatching {
+        val st = ScoreEngine.deriveGameState(game)
+        val story = ScoreEngine.buildBeatWriterGameRecap(game, st)
+        val bmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+
+        // Photographic Night Stadium Floodlights Header + Deep Emerald Canvas
+        canvas.drawColor(Color.rgb(7, 22, 16))
+        runCatching {
+            val stadiumPhoto = BitmapFactory.decodeResource(context.resources, R.drawable.bg_stadium_hero)
+            if (stadiumPhoto != null) {
+                canvas.drawBitmap(stadiumPhoto, null, Rect(0, 0, W, 620), null)
+                stadiumPhoto.recycle()
+                val scrim = Paint().apply {
+                    shader = LinearGradient(
+                        0f, 0f, 0f, 620f,
+                        intArrayOf(Color.argb(110, 7, 22, 16), Color.argb(248, 7, 22, 16)),
+                        null,
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRect(0f, 0f, W.toFloat(), 620f, scrim)
+            }
+        }
+
+        val gold = Color.rgb(243, 190, 88)
+        val emerald = Color.rgb(52, 211, 153)
+        val cardFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(215, 13, 36, 27) }
+        val goldStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(150, 243, 190, 88)
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        }
+
+        val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = gold
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 26f
+            letterSpacing = 0.08f
+        }
+        val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 40f
+        }
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(198, 226, 212)
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            textSize = 26f
+        }
+        val scoreBig = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = gold
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 84f
+            textAlign = Paint.Align.RIGHT
+        }
+
+        // 1. Newspaper Eyebrow + Beat-Writer Headline (2 wrapped lines)
+        canvas.drawText("DIAMOND SPORTS DESK  •  ${story.dateline.take(46)}", 56f, 74f, eyePaint)
+        val words = story.headline.split(" ")
+        var line1 = ""
+        var line2 = ""
+        for (w in words) {
+            if ((line1.length + w.length + 1) <= 38) {
+                line1 = if (line1.isEmpty()) w else "$line1 $w"
+            } else {
+                line2 = if (line2.isEmpty()) w else "$line2 $w"
+            }
+        }
+        canvas.drawText(line1, 56f, 128f, headPaint)
+        if (line2.isNotBlank()) {
+            canvas.drawText(line2.take(44), 56f, 176f, headPaint)
+        }
+
+        // 2. Broadcast Final Score + Inning-by-Inning R/H/E Line Score Box
+        val boxRect = RectF(52f, 210f, W - 52f, 578f)
+        canvas.drawRoundRect(boxRect, 40f, 40f, cardFill)
+        canvas.drawRoundRect(boxRect, 40f, 40f, goldStroke)
+
+        val clubPaint = Paint(headPaint).apply { textSize = 48f }
+        canvas.drawText(st.away.name.take(19), 88f, 294f, clubPaint)
+        canvas.drawText("${st.away.hits} H  •  ${st.away.errors} E", 88f, 332f, subPaint)
+        canvas.drawText(st.away.runs.toString(), W - 92f, 308f, scoreBig)
+
+        canvas.drawText(st.home.name.take(19), 88f, 404f, clubPaint)
+        canvas.drawText("${st.home.hits} H  •  ${st.home.errors} E", 88f, 442f, subPaint)
+        canvas.drawText(st.home.runs.toString(), W - 92f, 418f, scoreBig)
+
+        // Mini Inning-by-Inning Line Score Strip inside Scoreboard Box
+        val maxInn = kotlin.math.max(st.maxInning, st.regInnings).coerceIn(4, 9)
+        val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 24f
+            textAlign = Paint.Align.CENTER
+        }
+        val hdrInnPaint = Paint(cellPaint).apply { color = gold; textSize = 21f }
+        val startInnX = 210f
+        val stepX = 64f
+        canvas.drawText("CLUB", 120f, 492f, hdrInnPaint)
+        canvas.drawText(st.away.shortName.take(4), 120f, 526f, cellPaint)
+        canvas.drawText(st.home.shortName.take(4), 120f, 558f, cellPaint)
+
+        for (inn in 1..maxInn) {
+            val cx = startInnX + (inn - 1) * stepX
+            canvas.drawText(inn.toString(), cx, 492f, hdrInnPaint)
+            canvas.drawText((st.away.inningRuns[inn] ?: 0).toString(), cx, 526f, cellPaint)
+            canvas.drawText((st.home.inningRuns[inn] ?: 0).toString(), cx, 558f, cellPaint)
+        }
+        val rheX = startInnX + maxInn * stepX + 20f
+        listOf("R", "H", "E").forEachIndexed { idx, h ->
+            val cx = rheX + idx * 60f
+            canvas.drawText(h, cx, 492f, hdrInnPaint)
+        }
+        canvas.drawText("${st.away.runs}", rheX, 526f, Paint(cellPaint).apply { color = gold })
+        canvas.drawText("${st.away.hits}", rheX + 60f, 526f, cellPaint)
+        canvas.drawText("${st.away.errors}", rheX + 120f, 526f, cellPaint)
+        canvas.drawText("${st.home.runs}", rheX, 558f, Paint(cellPaint).apply { color = gold })
+        canvas.drawText("${st.home.hits}", rheX + 60f, 558f, cellPaint)
+        canvas.drawText("${st.home.errors}", rheX + 120f, 558f, cellPaint)
+
+        // 3. Turning Point & Top 3 Stars Box
+        val starsRect = RectF(52f, 610f, W - 52f, H - 96f)
+        canvas.drawRoundRect(starsRect, 38f, 38f, cardFill)
+        canvas.drawText("★ TOP PERFORMERS & TURNING POINT", 88f, 666f, eyePaint)
+
+        var y = 720f
+        val starBold = Paint(headPaint).apply { textSize = 33f }
+        story.topStars.forEach { star ->
+            canvas.drawText("• ${star.take(46)}", 88f, y, starBold)
+            y += 54f
+        }
+
+        y += 18f
+        canvas.drawText("TURNING POINT", 88f, y, Paint(eyePaint).apply { color = emerald })
+        y += 42f
+        canvas.drawText(story.turningPoint.take(54), 88f, y, subPaint)
+        if (story.turningPoint.length > 54) {
+            y += 36f
+            canvas.drawText(story.turningPoint.drop(54).take(54), 88f, y, subPaint)
+        }
+
+        y += 54f
+        canvas.drawText("ON THE MOUND", 88f, y, eyePaint)
+        y += 42f
+        canvas.drawText(story.pitchingDecisionLine.take(56), 88f, y, subPaint)
+
+        canvas.drawText("Diamond Scorekeeper Sports Desk  •  Ad-Free Game Recap", 56f, H - 40f, subPaint)
+
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val safeAway = st.away.shortName.replace(Regex("[^A-Za-z0-9]"), "")
+        val safeHome = st.home.shortName.replace(Regex("[^A-Za-z0-9]"), "")
+        val outFile = File(dir, "SportsPageFinal_${game.date}_${safeAway}_${safeHome}.png")
+        FileOutputStream(outFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+        outFile to story
+    }.map { (pngFile, story) ->
+        val fullText = buildString {
+            appendLine("📰 ${story.headline}")
+            appendLine(story.dateline)
+            appendLine()
+            story.paragraphs.forEach { p ->
+                appendLine(p)
+                appendLine()
+            }
+            if (story.topStars.isNotEmpty()) {
+                appendLine("⭐ Top Performers:")
+                story.topStars.forEach { s -> appendLine("• $s") }
+            }
+        }.trim()
+
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", pngFile)
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TEXT, fullText)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(
+            Intent.createChooser(share, "Share Sports-Page Story + Final Score Graphic")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        pngFile
+    }
 }

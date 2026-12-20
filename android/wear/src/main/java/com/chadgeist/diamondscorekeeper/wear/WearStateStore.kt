@@ -19,7 +19,22 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import org.json.JSONArray
 import org.json.JSONObject
+
+data class WearProTickerGame(
+    val awayAbbr: String,
+    val awayScore: Int,
+    val homeAbbr: String,
+    val homeScore: Int,
+    val statusText: String,
+    val levelCode: String,
+    val isLive: Boolean,
+    val isStarred: Boolean,
+    val base1: Boolean = false,
+    val base2: Boolean = false,
+    val base3: Boolean = false,
+)
 
 data class WearLiveState(
     val standaloneMode: Boolean = false,
@@ -54,6 +69,11 @@ data class WearLiveState(
     val dropDeadMin: Int = 0,
     val isClutch: Boolean = false,
     val lastPlay: String = "Tap Sync or use Standalone Mode",
+    // v11.0.0: 3rd-Base Coach Wrist Tendency + Starred Pro MLB/MiLB Wrist Score Ticker
+    val batterTendency: String = "Attack Strike 1 • Standard Depth",
+    val defenseShiftCue: String = "Standard Alignment • Watch 1B Lead",
+    val activeCoachSign: String = "4-Seam In",
+    val proGames: List<WearProTickerGame> = emptyList(),
 )
 
 object WearStateStore {
@@ -106,8 +126,38 @@ object WearStateStore {
         requestComplicationRefresh(appCtx)
     }
 
+    private fun parseProTicker(arr: JSONArray?): List<WearProTickerGame> {
+        if (arr == null) return emptyList()
+        val list = mutableListOf<WearProTickerGame>()
+        for (i in 0 until arr.length()) {
+            val g = arr.optJSONObject(i) ?: continue
+            list.add(
+                WearProTickerGame(
+                    awayAbbr = g.optString("away", "AWY"),
+                    awayScore = g.optInt("aR", 0),
+                    homeAbbr = g.optString("home", "HOM"),
+                    homeScore = g.optInt("hR", 0),
+                    statusText = g.optString("st", ""),
+                    levelCode = g.optString("lvl", "MLB"),
+                    isLive = g.optBoolean("live", false),
+                    isStarred = g.optBoolean("star", false),
+                    base1 = g.optBoolean("b1", false),
+                    base2 = g.optBoolean("b2", false),
+                    base3 = g.optBoolean("b3", false),
+                )
+            )
+        }
+        return list
+    }
+
+    fun selectCoachWristSign(context: Context, sign: String) {
+        buzzTick(context)
+        _state.update { it.copy(activeCoachSign = sign) }
+    }
+
     private fun applyParsedJson(rawJson: String, standaloneOverride: Boolean) {
         val o = runCatching { JSONObject(rawJson) }.getOrNull() ?: return
+        val parsedPro = parseProTicker(o.optJSONArray("proTicker"))
         val hasGame = o.optBoolean("hasActiveGame", false)
         if (!hasGame) {
             _state.update {
@@ -116,6 +166,7 @@ object WearStateStore {
                     phoneConnected = true,
                     hasActiveGame = false,
                     lastPlay = "No active game on Pixel 10 Pro XL",
+                    proGames = if (parsedPro.isNotEmpty()) parsedPro else it.proGames,
                 )
             }
             return
@@ -154,6 +205,9 @@ object WearStateStore {
                 dropDeadMin = o.optInt("dropDeadMin", 0),
                 isClutch = o.optBoolean("isClutch", false),
                 lastPlay = o.optString("lastPlay", ""),
+                batterTendency = o.optString("batterTendency", "Attack Strike 1 • Standard Depth"),
+                defenseShiftCue = o.optString("defenseShiftCue", "Standard Alignment"),
+                proGames = if (parsedPro.isNotEmpty()) parsedPro else it.proGames,
             )
         }
     }

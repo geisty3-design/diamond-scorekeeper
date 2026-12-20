@@ -41,8 +41,11 @@ class PhoneWearListenerService : WearableListenerService() {
         val cmd = obj.optString("cmd", "")
         val dao = DiamondDatabase.get(applicationContext).dao()
 
-        if (cmd == "REQUEST_SYNC") {
-            WearSyncBridge.pushLatestDatabaseGameToWatch(applicationContext)
+        if (cmd == "REQUEST_SYNC" || cmd == "REFRESH_PRO_SLATE") {
+            WearSyncBridge.pushLatestDatabaseGameToWatch(
+                context = applicationContext,
+                refreshProIfEmpty = cmd == "REFRESH_PRO_SLATE",
+            )
             return
         }
 

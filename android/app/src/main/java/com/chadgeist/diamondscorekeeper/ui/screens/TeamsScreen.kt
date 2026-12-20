@@ -1,6 +1,8 @@
 package com.chadgeist.diamondscorekeeper.ui.screens
 
 import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -51,6 +53,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -86,12 +89,15 @@ import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
 import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
 import com.chadgeist.diamondscorekeeper.ui.components.DatePickerPillField
+import com.chadgeist.diamondscorekeeper.ui.components.DefensiveRotationSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
+import com.chadgeist.diamondscorekeeper.ui.components.MechanicsTelestratorSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
 import com.chadgeist.diamondscorekeeper.ui.components.RadialStatGauge
+import com.chadgeist.diamondscorekeeper.ui.components.SavantZoneHeatmapCard
 import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
 import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
 import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
@@ -148,6 +154,8 @@ fun TeamsScreen(
     var profilePlayerId by remember { mutableStateOf<String?>(null) }
     var editingPlayer by remember { mutableStateOf<PlayerModel?>(null) }
     var isAddingPlayer by remember { mutableStateOf(false) }
+    var mechanicsLabTarget by remember { mutableStateOf<Pair<String, String>?>(null) } // (playerLabel, initialClipUri)
+    var showDefenseOptimizer by remember { mutableStateOf(false) }
 
     val profilePlayer = selectedTeam?.players?.find { it.id == profilePlayerId }
 
@@ -158,7 +166,7 @@ fun TeamsScreen(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // 1. Clean Top Action Strip (150 Pro Sync | Scan Paper Roster | + Club)
+        // 1. Clean Top Action Strip (150 Pro Sync | Mechanics Lab | Scan Paper Roster | + Club)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -173,6 +181,23 @@ fun TeamsScreen(
                     vm.loadMlbDirectory()
                     showMlbSyncHub = true
                 },
+            )
+            SmallActionPill(
+                text = "Mechanics Lab",
+                icon = Icons.Rounded.Videocam,
+                containerColor = Gold400,
+                contentColor = Turf950,
+                onClick = {
+                    mechanicsLabTarget = (selectedTeam?.name ?: "Swing & Bullpen Lab") to ""
+                },
+            )
+            SmallActionPill(
+                text = "6-Inn Defense",
+                icon = Icons.Rounded.PictureAsPdf,
+                containerColor = BallEmerald,
+                contentColor = Turf950,
+                enabled = selectedTeam != null,
+                onClick = { showDefenseOptimizer = true },
             )
             SmallActionPill(
                 text = "Scan Paper Card",
@@ -453,12 +478,35 @@ fun TeamsScreen(
                 profilePlayerId = null
                 editingPlayer = target
             },
+            onOpenMechanicsLab = { clipUri ->
+                val label = "#${profilePlayer.number} ${profilePlayer.name}"
+                profilePlayerId = null
+                mechanicsLabTarget = label to clipUri
+            },
+        )
+    }
+
+    mechanicsLabTarget?.let { (lbl, clipUri) ->
+        MechanicsTelestratorSheet(
+            playerLabel = lbl,
+            initialClipUri = clipUri,
+            onDismiss = { mechanicsLabTarget = null },
+        )
+    }
+
+    if (showDefenseOptimizer && selectedTeam != null) {
+        DefensiveRotationSheet(
+            team = selectedTeam,
+            initialInnings = 6,
+            gameMetaLabel = selectedTeam.division.ifBlank { "Dugout Fence Lineup Card" },
+            onDismiss = { showDefenseOptimizer = false },
         )
     }
 
     if ((isAddingPlayer || editingPlayer != null) && selectedTeam != null) {
         PlayerEditorSheet(
             initial = editingPlayer,
+            teamName = selectedTeam.name,
             teamColorHex = selectedTeam.colorHex,
             onDismiss = {
                 isAddingPlayer = false
@@ -510,6 +558,7 @@ private fun PlayerCareerCardSheet(
     onUpdatePlayer: (PlayerModel) -> Unit,
     onDeletePlayer: () -> Unit,
     onEditPlayer: () -> Unit,
+    onOpenMechanicsLab: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val card = remember(player, team, games) {
@@ -683,6 +732,23 @@ private fun PlayerCareerCardSheet(
             onSaveBest = { updated -> onUpdatePlayer(updated) },
         )
 
+        // 3B. v11.0.0: Baseball Savant–Style 9-Zone + Shadow Hot/Cold Heatmap (Batting / Pitching)
+        var zoneMode by remember(player.id) {
+            mutableStateOf(if (player.primaryPos == "P" && !player.isTwoWay) "pitching" else "batting")
+        }
+        val playerHeatmap = remember(player, team, games, zoneMode) {
+            ScoreEngine.buildYouthPlayerZoneHeatmap(player, team, games, zoneMode)
+        }
+        SegmentedPillRow(
+            options = listOf(
+                "batting" to "9-Zone Hitting",
+                "pitching" to "9-Zone Pitching",
+            ),
+            selected = zoneMode,
+            onSelect = { zoneMode = it },
+        )
+        SavantZoneHeatmapCard(heatmap = playerHeatmap)
+
         // 4. Career Spray Chart Canvas
         TonalListTile {
             Text(card.spray.shadeAdvice, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
@@ -789,7 +855,33 @@ private fun PlayerCareerCardSheet(
             }
         }
 
-        // 5. Showcase Recruiting One-Sheet (.PDF) + Walk-Up + Edit Row
+        // 5. Slow-Mo Mechanics Lab + Showcase Recruiting PDF + Full PA Walk-Up + Edit Row
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            SmallActionPill(
+                text = "Mechanics Lab",
+                icon = Icons.Rounded.Videocam,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                onClick = {
+                    val latestClip = card.highlightClips.firstOrNull()?.videoUri.orEmpty()
+                    onOpenMechanicsLab(latestClip)
+                },
+            )
+            SmallActionPill(
+                text = "PA + Walk-Up",
+                icon = Icons.Rounded.MusicNote,
+                containerColor = Gold400,
+                contentColor = Turf950,
+                onClick = {
+                    BallparkDjController.playFullWalkupWithPaIntro(
+                        context = context,
+                        teamName = team.name,
+                        batter = LineupSlot.fromPlayer(player),
+                    )
+                },
+            )
+        }
+
         ExpressivePrimaryButton(
             text = "Export Showcase & Recruiting PDF",
             icon = Icons.Rounded.PictureAsPdf,
@@ -803,25 +895,12 @@ private fun PlayerCareerCardSheet(
             },
         )
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            if (player.walkupTheme.isNotBlank()) {
-                SmallActionPill(
-                    text = "Walk-Up",
-                    icon = Icons.Rounded.MusicNote,
-                    containerColor = Gold400,
-                    contentColor = Turf950,
-                    onClick = {
-                        BallparkDjController.playBatterWalkup(context, LineupSlot.fromPlayer(player))
-                    },
-                )
-            }
-            ExpressivePrimaryButton(
-                text = "Edit Profile & Walk-Up",
-                icon = Icons.Rounded.Edit,
-                modifier = Modifier.weight(1f),
-                onClick = onEditPlayer,
-            )
-        }
+        ExpressivePrimaryButton(
+            text = "Edit Profile & Walk-Up Song",
+            icon = Icons.Rounded.Edit,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onEditPlayer,
+        )
     }
 }
 
@@ -1451,6 +1530,7 @@ private fun TeamEditorSheet(
 @Composable
 private fun PlayerEditorSheet(
     initial: PlayerModel?,
+    teamName: String,
     teamColorHex: String,
     onDismiss: () -> Unit,
     onSave: (PlayerModel) -> Unit,
@@ -1467,6 +1547,8 @@ private fun PlayerEditorSheet(
     var isTwoWay by remember { mutableStateOf(initial?.isTwoWay ?: false) }
     var walkupTheme by remember { mutableStateOf(initial?.walkupTheme ?: "") }
     var walkupUri by remember { mutableStateOf(initial?.walkupUri ?: "") }
+    var walkupStartSec by remember { mutableStateOf(initial?.walkupStartSec ?: 0) }
+    var walkupDurationSec by remember { mutableStateOf(initial?.walkupDurationSec ?: 12) }
     var photoUri by remember { mutableStateOf(initial?.photoUri ?: "") }
 
     val snapPhotoLauncher = rememberLauncherForActivityResult(
@@ -1587,7 +1669,7 @@ private fun PlayerEditorSheet(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        Text("Walk-Up Music", style = MaterialTheme.typography.labelMedium)
+        Text("Walk-Up Song & Bluetooth PA Intro (BallparkDJ Studio)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold)
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1606,23 +1688,123 @@ private fun PlayerEditorSheet(
                 )
             }
         }
+
+        if (walkupTheme == "custom") {
+            val friendlyTrackName = remember(walkupUri) {
+                if (walkupUri.isBlank()) "No MP3/M4A file selected yet"
+                else runCatching {
+                    val u = Uri.parse(walkupUri)
+                    var display = ""
+                    context.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) display = c.getString(0).orEmpty()
+                    }
+                    display.ifBlank { u.lastPathSegment?.substringAfterLast('/') ?: "Custom Walk-Up Track" }
+                }.getOrDefault("Custom Walk-Up Track")
+            }
+
+            TonalListTile {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("SELECTED TRACK", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.ExtraBold)
+                        Text(friendlyTrackName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    SmallActionPill(
+                        text = "Change MP3",
+                        icon = Icons.Rounded.MusicNote,
+                        onClick = { audioPickerLauncher.launch(arrayOf("audio/*")) },
+                    )
+                }
+
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Chorus Drop Start: %d:%02d".format(walkupStartSec / 60, walkupStartSec % 60),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        SmallActionPill(text = "-5s", onClick = { walkupStartSec = (walkupStartSec - 5).coerceAtLeast(0) })
+                        SmallActionPill(text = "-1s", onClick = { walkupStartSec = (walkupStartSec - 1).coerceAtLeast(0) })
+                        SmallActionPill(text = "+1s", onClick = { walkupStartSec = (walkupStartSec + 1).coerceAtMost(240) })
+                        SmallActionPill(text = "+5s", onClick = { walkupStartSec = (walkupStartSec + 5).coerceAtMost(240) })
+                    }
+                }
+                Slider(
+                    value = walkupStartSec.toFloat().coerceIn(0f, 180f),
+                    onValueChange = { walkupStartSec = it.toInt() },
+                    valueRange = 0f..180f,
+                )
+
+                Text(
+                    text = "Play Duration (Auto 2.2s Smooth Fade-Out)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(8, 12, 15, 20).forEach { sec ->
+                        FilterChip(
+                            selected = walkupDurationSec == sec,
+                            onClick = { walkupDurationSec = sec },
+                            label = { Text("${sec}s") },
+                        )
+                    }
+                }
+            }
+        }
+
         if (walkupTheme.isNotBlank()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 SmallActionPill(
-                    text = "Preview",
+                    text = "Preview Music",
                     icon = Icons.Rounded.PlayArrow,
                     containerColor = Gold400,
                     contentColor = Turf950,
                     onClick = {
                         if (walkupTheme == "custom" && walkupUri.isNotBlank()) {
-                            BallparkDjController.playCustomUriClip(context, walkupUri, "Preview: $name")
+                            BallparkDjController.playCustomUriClip(
+                                context = context,
+                                uriStr = walkupUri,
+                                label = "Preview: $name",
+                                startSec = walkupStartSec,
+                                maxSeconds = walkupDurationSec,
+                            )
                         } else {
                             BallparkDjController.playStinger(context, walkupTheme.ifBlank { "charge" })
                         }
                     },
                 )
                 SmallActionPill(
-                    text = "Stop",
+                    text = "🎤 Test PA + Auto-Duck",
+                    containerColor = BallEmerald,
+                    contentColor = Turf950,
+                    onClick = {
+                        val previewSlot = LineupSlot(
+                            playerId = tempId,
+                            number = number.ifBlank { "7" },
+                            name = name.ifBlank { "Batter" },
+                            primaryPos = primaryPos,
+                            startPos = primaryPos,
+                            walkupTheme = walkupTheme,
+                            walkupUri = walkupUri,
+                            walkupStartSec = walkupStartSec,
+                            walkupDurationSec = walkupDurationSec,
+                        )
+                        BallparkDjController.playFullWalkupWithPaIntro(context, teamName, previewSlot)
+                    },
+                )
+                SmallActionPill(
+                    text = "Fade Stop",
                     icon = Icons.Rounded.Stop,
                     onClick = { BallparkDjController.fadeOutAndStop() },
                 )
@@ -1657,6 +1839,8 @@ private fun PlayerEditorSheet(
                         isTwoWay = isTwoWay,
                         walkupTheme = walkupTheme,
                         walkupUri = if (walkupTheme == "custom") walkupUri else "",
+                        walkupStartSec = if (walkupTheme == "custom") walkupStartSec else 0,
+                        walkupDurationSec = walkupDurationSec.coerceIn(6, 25),
                         photoUri = photoUri,
                         bestHomeToFirstSec = initial?.bestHomeToFirstSec ?: 0.0,
                         bestPopTimeSec = initial?.bestPopTimeSec ?: 0.0,

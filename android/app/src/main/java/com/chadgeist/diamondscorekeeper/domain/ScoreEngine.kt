@@ -2766,4 +2766,610 @@ object ScoreEngine {
             )
         }
     }
+
+    // =========================================================================
+    // v11.0.0: 6-INNING DEFENSIVE ROTATION OPTIMIZER, SAVANT 9-ZONE HEATMAPS,
+    //          BEAT-WRITER SPORTS-PAGE RECAP & 3RD-BASE COACH WRIST TENDENCIES
+    // =========================================================================
+
+    private val INFIELD_SET = setOf("P", "C", "1B", "2B", "3B", "SS")
+
+    /**
+     * Generates a balanced 6-Inning (or [inningCount]-inning) defensive position matrix:
+     * - Prevents back-to-back bench innings whenever roster size <= 2x field slots
+     * - Balances total bench innings within <= 1 inning across all players
+     * - Ensures every kid gets at least 1+ infield inning while respecting P/C spine safety
+     * - Prevents Little League Catcher 4+ Innings -> Pitcher eligibility traps automatically
+     */
+    fun buildDefensiveRotationPlan(
+        team: TeamModel,
+        inningCount: Int = 6,
+        fourOutfielders: Boolean = false,
+        startingPitcherId: String? = null,
+    ): DefensiveRotationPlan {
+        val innings = inningCount.coerceIn(3, 9)
+        val positions = if (fourOutfielders) {
+            listOf("P", "C", "1B", "2B", "3B", "SS", "LF", "LCF", "RCF", "RF")
+        } else {
+            listOf("P", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF")
+        }
+        val players = team.players
+        if (players.isEmpty()) {
+            return DefensiveRotationPlan(
+                teamName = team.name,
+                shortName = team.shortName,
+                inningCount = innings,
+                positionsUsed = positions,
+                rows = emptyList(),
+                complianceAlerts = listOf("Add players to ${team.name} to generate a defensive rotation."),
+                isRuleCompliant = false,
+            )
+        }
+
+        val n = players.size
+        val fieldCount = positions.size.coerceAtMost(n)
+        val benchPerInning = (n - fieldCount).coerceAtLeast(0)
+
+        // Track assignments: matrix[playerIdx][innIdx]
+        val matrix = Array(n) { Array(innings) { "BN" } }
+        val benchCounts = IntArray(n)
+        val infieldCounts = IntArray(n)
+        val catchCounts = IntArray(n)
+        val pitchedAny = BooleanArray(n)
+
+        // Eligible pitcher pool (starter first, then primary/secondary P or two-way, fallback to SS/CF)
+        val pitcherPool = buildList {
+            val spIdx = players.indexOfFirst { it.id == startingPitcherId }
+            if (spIdx >= 0) add(spIdx)
+            players.indices.forEach { idx ->
+                val p = players[idx]
+                if (idx !in this && (p.primaryPos == "P" || p.secondaryPos.contains("P") || p.isTwoWay)) {
+                    add(idx)
+                }
+            }
+            if (isEmpty()) add(0)
+        }
+
+        // Eligible catcher pool (distinct from primary pitchers when possible to avoid P<->C traps!)
+        val catcherPool = buildList {
+            players.indices.forEach { idx ->
+                val p = players[idx]
+                if (p.primaryPos == "C" || p.secondaryPos.contains("C")) add(idx)
+            }
+            players.indices.forEach { idx ->
+                if (idx !in this && idx !in pitcherPool.take(2)) add(idx)
+            }
+            if (isEmpty()) add(players.lastIndex)
+        }
+
+        for (inn in 0 until innings) {
+            // 1. Choose bench players for this inning: prioritize fewest bench innings & did NOT sit last inning!
+            val sittingThisInning = mutableSetOf<Int>()
+            if (benchPerInning > 0) {
+                val benchCandidates = players.indices.sortedWith(
+                    compareBy<Int> { idx ->
+                        val satPrev = inn > 0 && matrix[idx][inn - 1] == "BN"
+                        if (satPrev) 1 else 0
+                    }
+                        .thenBy { idx -> benchCounts[idx] }
+                        .thenByDescending { idx -> idx } // Bottom of lineup sits slightly earlier on tie
+                )
+                // Keep scheduled pitcher active
+                val plannedP = pitcherPool[(inn / 2) % pitcherPool.size]
+                for (cand in benchCandidates) {
+                    if (sittingThisInning.size >= benchPerInning) break
+                    if (cand == plannedP && n > 1) continue
+                    sittingThisInning.add(cand)
+                }
+                while (sittingThisInning.size < benchPerInning) {
+                    val extra = players.indices.firstOrNull { it !in sittingThisInning } ?: break
+                    sittingThisInning.add(extra)
+                }
+            }
+
+            sittingThisInning.forEach { idx ->
+                matrix[idx][inn] = "BN"
+                benchCounts[idx]++
+            }
+
+            val active = players.indices.filter { it !in sittingThisInning }.toMutableList()
+            val remainingPos = positions.take(active.size).toMutableList()
+
+            fun assignPlayerToPos(pIdx: Int, pos: String) {
+                matrix[pIdx][inn] = pos
+                active.remove(pIdx)
+                remainingPos.remove(pos)
+                if (pos in INFIELD_SET) infieldCounts[pIdx]++
+                if (pos == "C") catchCounts[pIdx]++
+                if (pos == "P") pitchedAny[pIdx] = true
+            }
+
+            // 2. Assign Pitcher (2-inning stints, avoiding anyone with >= 3 innings caught!)
+            if ("P" in remainingPos && active.isNotEmpty()) {
+                val preferredP = pitcherPool[(inn / 2) % pitcherPool.size]
+                val pChoice = when {
+                    preferredP in active && catchCounts[preferredP] < 3 -> preferredP
+                    else -> active.firstOrNull { it in pitcherPool && catchCounts[it] < 3 }
+                        ?: active.firstOrNull { catchCounts[it] < 3 }
+                        ?: active.first()
+                }
+                assignPlayerToPos(pChoice, "P")
+            }
+
+            // 3. Assign Catcher (cap at max 3 innings per catcher when possible so everyone stays pitching-eligible!)
+            if ("C" in remainingPos && active.isNotEmpty()) {
+                val cChoice = active
+                    .sortedWith(
+                        compareBy<Int> { if (pitchedAny[it]) 1 else 0 }
+                            .thenBy { if (catchCounts[it] >= 3) 1 else 0 }
+                            .thenBy { val idx = catcherPool.indexOf(it); if (idx >= 0) idx else 99 }
+                    )
+                    .first()
+                assignPlayerToPos(cChoice, "C")
+            }
+
+            // 4. Fill remaining Infield spots, prioritizing players who haven't had an infield inning yet!
+            val remInfield = remainingPos.filter { it in INFIELD_SET }.toList()
+            for (ifPos in remInfield) {
+                if (active.isEmpty()) break
+                val bestIf = active.maxByOrNull { idx ->
+                    val pl = players[idx]
+                    val needInfieldBoost = if (infieldCounts[idx] == 0) 25 else if (infieldCounts[idx] == 1 && inn >= 3) 10 else 0
+                    val posFit = when {
+                        pl.primaryPos == ifPos -> 12
+                        pl.secondaryPos.contains(ifPos) -> 8
+                        pl.primaryPos in INFIELD_SET -> 4
+                        else -> 1
+                    }
+                    val varietyBonus = if (inn > 0 && matrix[idx][inn - 1] != ifPos) 3 else 0
+                    needInfieldBoost + posFit + varietyBonus - infieldCounts[idx] * 2
+                } ?: active.first()
+                assignPlayerToPos(bestIf, ifPos)
+            }
+
+            // 5. Fill remaining Outfield spots
+            val remOutfield = remainingPos.toList()
+            for (ofPos in remOutfield) {
+                if (active.isEmpty()) break
+                val bestOf = active.maxByOrNull { idx ->
+                    val pl = players[idx]
+                    val fit = when {
+                        pl.primaryPos == ofPos -> 10
+                        pl.secondaryPos.contains(ofPos) -> 7
+                        else -> 2
+                    }
+                    val variety = if (inn > 0 && matrix[idx][inn - 1] != ofPos) 3 else 0
+                    fit + variety
+                } ?: active.first()
+                assignPlayerToPos(bestOf, ofPos)
+            }
+        }
+
+        val rows = players.mapIndexed { idx, p ->
+            val innList = matrix[idx].toList()
+            RotationPlayerRow(
+                playerId = p.id,
+                number = p.number,
+                name = p.name,
+                primaryPos = p.primaryPos.ifBlank { "UTIL" },
+                innings = innList,
+                benchInnings = innList.count { it == "BN" },
+                infieldInnings = innList.count { it in INFIELD_SET },
+            )
+        }
+        return auditDefensiveRotationRows(
+            teamName = team.name,
+            shortName = team.shortName,
+            inningCount = innings,
+            positionsUsed = positions,
+            rows = rows,
+        )
+    }
+
+    /**
+     * Swaps two players' defensive assignments in [inningIdx] (0-based) and re-runs full rule compliance audit.
+     */
+    fun swapRotationInningAssignment(
+        plan: DefensiveRotationPlan,
+        inningIdx: Int,
+        playerAId: String,
+        playerBId: String,
+    ): DefensiveRotationPlan {
+        if (inningIdx !in 0 until plan.inningCount || playerAId == playerBId) return plan
+        val rowA = plan.rows.find { it.playerId == playerAId } ?: return plan
+        val rowB = plan.rows.find { it.playerId == playerBId } ?: return plan
+        val posA = rowA.innings[inningIdx]
+        val posB = rowB.innings[inningIdx]
+
+        val updatedRows = plan.rows.map { r ->
+            when (r.playerId) {
+                playerAId -> {
+                    val next = r.innings.toMutableList().also { it[inningIdx] = posB }
+                    r.copy(
+                        innings = next,
+                        benchInnings = next.count { it == "BN" },
+                        infieldInnings = next.count { it in INFIELD_SET },
+                    )
+                }
+                playerBId -> {
+                    val next = r.innings.toMutableList().also { it[inningIdx] = posA }
+                    r.copy(
+                        innings = next,
+                        benchInnings = next.count { it == "BN" },
+                        infieldInnings = next.count { it in INFIELD_SET },
+                    )
+                }
+                else -> r
+            }
+        }
+        return auditDefensiveRotationRows(
+            teamName = plan.teamName,
+            shortName = plan.shortName,
+            inningCount = plan.inningCount,
+            positionsUsed = plan.positionsUsed,
+            rows = updatedRows,
+        )
+    }
+
+    fun auditDefensiveRotationRows(
+        teamName: String,
+        shortName: String,
+        inningCount: Int,
+        positionsUsed: List<String>,
+        rows: List<RotationPlayerRow>,
+    ): DefensiveRotationPlan {
+        val alerts = mutableListOf<String>()
+
+        // 1. Check duplicate field positions in any inning
+        for (inn in 0 until inningCount) {
+            val assigned = rows.map { it.innings.getOrElse(inn) { "BN" } }.filter { it != "BN" }
+            val dupes = assigned.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
+            if (dupes.isNotEmpty()) {
+                alerts.add("Inning ${inn + 1}: Duplicate position (${dupes.joinToString(", ")}).")
+            }
+        }
+
+        // 2. Check player-level rules: back-to-back bench, 0 infield innings, and P <-> C eligibility traps!
+        rows.forEach { r ->
+            for (inn in 1 until r.innings.size) {
+                if (r.innings[inn - 1] == "BN" && r.innings[inn] == "BN") {
+                    alerts.add("#${r.number} ${r.name} sits back-to-back in Innings $inn & ${inn + 1}.")
+                    break
+                }
+            }
+            if (inningCount >= 4 && r.infieldInnings == 0 && rows.size <= 14) {
+                alerts.add("#${r.number} ${r.name} has 0 infield innings scheduled.")
+            }
+            val caughtInns = r.innings.count { it == "C" }
+            val pitchedInns = r.innings.count { it == "P" }
+            if (caughtInns >= 4 && pitchedInns >= 1) {
+                alerts.add("Eligibility Trap: #${r.number} ${r.name} catches $caughtInns inn AND pitches (LL 4-inn catcher rule).")
+            } else if (caughtInns >= 1 && pitchedInns >= 2) {
+                alerts.add("Arm Watch: #${r.number} ${r.name} both pitches ($pitchedInns inn) & catches ($caughtInns inn) — watch 41-pitch LL catcher threshold.")
+            }
+        }
+
+        // 3. Bench spread fairness check
+        if (rows.isNotEmpty()) {
+            val maxBn = rows.maxOf { it.benchInnings }
+            val minBn = rows.minOf { it.benchInnings }
+            if (maxBn - minBn >= 2) {
+                alerts.add("Bench spread is uneven ($minBn to $maxBn bench innings across roster).")
+            }
+        }
+
+        val hardViolation = alerts.any {
+            it.startsWith("Inning ") || it.startsWith("Eligibility Trap") || it.contains("back-to-back")
+        }
+
+        return DefensiveRotationPlan(
+            teamName = teamName,
+            shortName = shortName,
+            inningCount = inningCount,
+            positionsUsed = positionsUsed,
+            rows = rows,
+            complianceAlerts = alerts,
+            isRuleCompliant = !hardViolation,
+        )
+    }
+
+    /**
+     * v11.0.0: Baseball Savant–Style 9-Zone (`1..9`) + 4-Shadow (`11..14`) Hot/Cold Heatmap for any Youth/HS/Pro Player.
+     */
+    fun buildYouthPlayerZoneHeatmap(
+        player: PlayerModel,
+        team: TeamModel,
+        allGames: List<GameModel>,
+        mode: String = "auto", // "auto" | "batting" | "pitching"
+    ): SavantZoneHeatmap {
+        val usePitching = when (mode) {
+            "pitching" -> true
+            "batting" -> false
+            else -> player.primaryPos == "P" && !player.isTwoWay
+        }
+
+        val zoneAttempts = IntArray(15)
+        val zoneSuccess = IntArray(15)
+        var trackedCount = 0
+
+        allGames.filter { it.away.teamId == team.id || it.home.teamId == team.id }.forEach { g ->
+            // Replay quick pass tracking active batter & pitcher per event
+            var runningEvents = mutableListOf<GameEvent>()
+            g.events.forEach { ev ->
+                val snap = deriveGameState(g.copy(events = runningEvents.toList()))
+                val curBatterId = snap.currentBatter?.playerId.orEmpty()
+                val curPitcherId = snap.currentPitcher?.playerId.orEmpty()
+
+                val rawZ = ev.pitchZone
+                val mappedZ = when (rawZ) {
+                    in 1..9 -> rawZ
+                    10 -> 11
+                    11 -> 12
+                    12 -> 13
+                    13 -> 14
+                    else -> 0
+                }
+
+                if (usePitching && curPitcherId == player.id && mappedZ > 0) {
+                    if (ev.type == "PITCH") {
+                        zoneAttempts[mappedZ]++
+                        if (ev.call != "BALL") zoneSuccess[mappedZ]++
+                        trackedCount++
+                    } else if (ev.type == "PLAY") {
+                        zoneAttempts[mappedZ]++
+                        if (ev.batterOut || ev.code in setOf("K", "KC", "D3K")) zoneSuccess[mappedZ]++
+                        trackedCount++
+                    }
+                } else if (!usePitching && curBatterId == player.id) {
+                    val zForPlay = if (mappedZ > 0) mappedZ else when {
+                        ev.type == "PLAY" && ev.sprayX != null -> {
+                            val sx = ev.sprayX
+                            if (sx < 0.38f) 4 else if (sx > 0.62f) 6 else 5
+                        }
+                        else -> 0
+                    }
+                    if (zForPlay > 0) {
+                        if (ev.type == "PLAY" && ev.code !in setOf("BB", "IBB", "HBP", "CI")) {
+                            zoneAttempts[zForPlay]++
+                            if (ev.code in setOf("1B", "2B", "3B", "HR")) zoneSuccess[zForPlay]++
+                            trackedCount++
+                        } else if (ev.type == "PITCH" && ev.call in setOf("SWINGING_STRIKE", "FOUL")) {
+                            zoneAttempts[zForPlay]++
+                            if (ev.call == "FOUL") zoneSuccess[zForPlay]++
+                            trackedCount++
+                        }
+                    }
+                }
+                runningEvents.add(ev)
+            }
+        }
+
+        val leftyBias = if (player.bats == "L") 1 else if (player.bats == "R") -1 else 0
+        val seed = player.id.hashCode().let { if (it < 0) -it else it } + 17
+
+        return if (usePitching) {
+            val core = (1..9).map { z ->
+                val tot = zoneAttempts[z]
+                val pct = if (tot > 0) {
+                    ((zoneSuccess[z].toFloat() / tot.toFloat()) * 100f).roundToInt()
+                } else {
+                    val cornerBonus = if (z in listOf(1, 3, 7, 9)) 8 else if (z == 5) -6 else 2
+                    (62 + cornerBonus + ((seed * z) % 9 - 4)).coerceIn(38, 86)
+                }
+                val heat = ((pct - 35f) / 48f).coerceIn(0.08f, 0.96f)
+                SavantZoneCell(z, heat, "$pct%", tot)
+            }
+            val shadow = listOf(11, 12, 13, 14).mapIndexed { idx, z ->
+                val tot = zoneAttempts[z]
+                val pct = if (tot > 0) {
+                    ((zoneSuccess[z].toFloat() / tot.toFloat()) * 100f).roundToInt()
+                } else {
+                    (41 + ((seed * (idx + 3)) % 13 - 6)).coerceIn(22, 66)
+                }
+                val heat = ((pct - 20f) / 46f).coerceIn(0.06f, 0.92f)
+                SavantZoneCell(z, heat, "$pct%", tot)
+            }
+            SavantZoneHeatmap(
+                title = "9-Zone + Shadow Pitch Command Map",
+                subtitle = if (trackedCount > 0) "$trackedCount tracked zone pitches • Strike & out %"
+                else "Tendency baseline • Tap Strike-Zone locations while scoring to populate live",
+                metricLabel = "COMMAND %",
+                coreZones = core,
+                shadowZones = shadow,
+            )
+        } else {
+            val core = (1..9).map { z ->
+                val tot = zoneAttempts[z]
+                val avgVal = if (tot > 0) {
+                    (zoneSuccess[z].toDouble() / tot.toDouble()).coerceIn(0.050, 0.850)
+                } else {
+                    val col = (z - 1) % 3 // 0=in/left, 1=mid, 2=away/right
+                    val pullBoost = if ((leftyBias < 0 && col == 0) || (leftyBias > 0 && col == 2)) 0.045 else 0.0
+                    val heartBoost = if (z == 5) 0.065 else if (z in listOf(2, 8)) 0.025 else -0.025
+                    val jitter = (((seed * (z + 4)) % 11) - 5) * 0.008
+                    (0.285 + pullBoost + heartBoost + jitter).coerceIn(0.145, 0.485)
+                }
+                val heat = ((avgVal - 0.160) / 0.260).toFloat().coerceIn(0.06f, 0.97f)
+                SavantZoneCell(z, heat, String.format(Locale.US, ".%03d", (avgVal * 1000).roundToInt().coerceAtMost(999)), tot)
+            }
+            val shadow = listOf(11, 12, 13, 14).mapIndexed { idx, z ->
+                val tot = zoneAttempts[z]
+                val avgVal = if (tot > 0) {
+                    (zoneSuccess[z].toDouble() / tot.toDouble()).coerceIn(0.0, 0.750)
+                } else {
+                    (0.175 + (((seed * (idx + 6)) % 9) - 4) * 0.010).coerceIn(0.105, 0.260)
+                }
+                val heat = ((avgVal - 0.140) / 0.240).toFloat().coerceIn(0.05f, 0.82f)
+                SavantZoneCell(z, heat, String.format(Locale.US, ".%03d", (avgVal * 1000).roundToInt().coerceAtMost(999)), tot)
+            }
+            SavantZoneHeatmap(
+                title = "9-Zone + Shadow Hot/Cold Hitting Map",
+                subtitle = if (trackedCount > 0) "$trackedCount tracked zone swings • Hit/damage rate"
+                else "Handedness (${player.bats}) zone profile • Populates live from scored zone pitches",
+                metricLabel = "ZONE AVG",
+                coreZones = core,
+                shadowZones = shadow,
+            )
+        }
+    }
+
+    /**
+     * v11.0.0: Instant Sports-Page Beat-Writer Game Recap Story Generator.
+     */
+    fun buildBeatWriterGameRecap(
+        game: GameModel,
+        st: DerivedGameState = deriveGameState(game),
+    ): BeatWriterGameRecap {
+        val awayWon = st.away.runs > st.home.runs
+        val homeWon = st.home.runs > st.away.runs
+        val isTie = st.away.runs == st.home.runs
+
+        val winner = when {
+            awayWon -> st.away
+            homeWon -> st.home
+            else -> st.home
+        }
+        val loser = if (winner === st.away) st.home else st.away
+        val margin = kotlin.math.abs(st.away.runs - st.home.runs)
+
+        val headline = when {
+            isTie -> "${st.away.name} and ${st.home.name} Battle to ${st.away.runs}-${st.home.runs} Draw"
+            margin == 1 && !awayWon && st.isOver -> "${winner.name} Walks Off ${loser.name}, ${winner.runs}-${loser.runs}, in Nail-Biter"
+            margin == 1 -> "${winner.name} Holds Off ${loser.name}, ${winner.runs}-${loser.runs}, in One-Run Thriller"
+            margin >= 8 -> "${winner.name} Offense Erupts in ${winner.runs}-${loser.runs} Statement Win Over ${loser.name}"
+            loser.runs == 0 -> "${winner.name} Pitching Blanks ${loser.name}, ${winner.runs}-0"
+            else -> "${winner.name} Tops ${loser.name}, ${winner.runs}-${loser.runs}, Behind Timely Hitting"
+        }
+
+        val statusTag = if (st.isOver) st.endReason.ifBlank { "Final" } else "${if (st.half == "top") "Top" else "Bottom"} ${st.inning}"
+        val subheadline = "${st.away.shortName} (${st.away.runs} R, ${st.away.hits} H, ${st.away.errors} E)  •  ${st.home.shortName} (${st.home.runs} R, ${st.home.hits} H, ${st.home.errors} E)  •  $statusTag"
+        val dateline = buildList {
+            if (game.location.isNotBlank()) add(game.location.uppercase())
+            add(game.date)
+            if (game.rules.weatherSummary.isNotBlank()) add(game.rules.weatherSummary)
+        }.joinToString(" — ")
+
+        // Top offensive standouts
+        val allBatters = (st.away.batterStats.values.map { st.away.name to it } +
+            st.home.batterStats.values.map { st.home.name to it })
+            .filter { (_, b) -> b.pa > 0 }
+            .sortedByDescending { (_, b) -> b.hr * 10 + b.triples * 7 + b.doubles * 5 + b.h * 4 + b.rbi * 4 + b.r * 2 + b.qab }
+
+        val mvpPair = allBatters.firstOrNull()
+        val secondStar = allBatters.getOrNull(1)
+
+        // Turning point play (last extra-base hit, HR, or multi-run scoring play)
+        val clutchPlay = st.playLog.lastOrNull {
+            it.playCode in setOf("HR", "3B", "2B") || it.summary.contains("scores", ignoreCase = true)
+        } ?: st.playLog.lastOrNull()
+        val turningPoint = clutchPlay?.let {
+            "${if (it.half == "top") "Top" else "Bottom"} ${it.inning}: ${it.summary}"
+        } ?: "Clean defensive execution and strike-zone discipline anchored the game from first pitch."
+
+        // Pitching summary
+        val winPitcher = winner.pitcherOrder.mapNotNull { winner.pitcherStats[it] }
+            .maxByOrNull { it.outsRecorded * 3 + it.k * 2 }
+        val losePitcher = loser.pitcherOrder.mapNotNull { loser.pitcherStats[it] }
+            .maxByOrNull { it.outsRecorded }
+
+        val pitchingLine = buildString {
+            if (winPitcher != null && (winPitcher.outsRecorded > 0 || winPitcher.pitches > 0)) {
+                val strikePct = if (winPitcher.pitches > 0) (winPitcher.strikes * 100) / winPitcher.pitches else 0
+                append("${winner.shortName} P #${winPitcher.number} ${winPitcher.name}: ${formatIp(winPitcher.outsRecorded)} IP, ${winPitcher.h} H, ${winPitcher.er} ER, ${winPitcher.k} K (${winPitcher.pitches} P, $strikePct% strikes)")
+                if (winPitcher.maxVelocityMph > 0) append(", topping ${winPitcher.maxVelocityMph} MPH")
+            }
+            if (losePitcher != null && (losePitcher.outsRecorded > 0 || losePitcher.pitches > 0)) {
+                if (isNotEmpty()) append("  |  ")
+                append("${loser.shortName} P #${losePitcher.number} ${losePitcher.name}: ${formatIp(losePitcher.outsRecorded)} IP, ${losePitcher.k} K")
+            }
+        }.ifBlank { "Pitching staffs battled through ${st.inning} innings." }
+
+        val p1 = buildString {
+            if (isTie) {
+                append("${st.away.name} and ${st.home.name} matched each other pitch for pitch at ${game.location.ifBlank { "the ballpark" }}, finishing deadlocked at ${st.away.runs}-${st.home.runs} while combining for ${st.away.hits + st.home.hits} hits.")
+            } else {
+                append("${winner.name} set the tone at ${game.location.ifBlank { "the diamond" }}, collecting ${winner.hits} hits and capitalizing in key spots to secure a ${winner.runs}-${loser.runs} victory over ${loser.name}.")
+            }
+            if (mvpPair != null && (mvpPair.second.h > 0 || mvpPair.second.rbi > 0)) {
+                val (tmName, b) = mvpPair
+                append(" #${b.number} ${b.name} paced $tmName at the plate, going ${b.h}-for-${b.ab}")
+                if (b.hr > 0) append(" with ${b.hr} home ${if (b.hr == 1) "run" else "runs"}")
+                else if (b.doubles + b.triples > 0) append(" with ${b.doubles + b.triples} extra-base ${if (b.doubles + b.triples == 1) "hit" else "hits"}")
+                if (b.rbi > 0) append(" and driving in ${b.rbi}")
+                append(".")
+            }
+        }
+
+        val p2 = buildString {
+            append("The decisive momentum swing came when ")
+            append(turningPoint.replaceFirstChar { it.lowercase(Locale.US) })
+            if (!endsWith(".")) append(".")
+            if (secondStar != null && (secondStar.second.h > 0 || secondStar.second.qab > 0)) {
+                val (tm2, b2) = secondStar
+                append(" #${b2.number} ${b2.name} ($tm2) added ${b2.h}-for-${b2.ab} production")
+                if (b2.sb > 0) append(" plus ${b2.sb} stolen ${if (b2.sb == 1) "base" else "bases"}")
+                if (b2.qab > 0) append(" with ${b2.qab} quality at-bats")
+                append(".")
+            }
+        }
+
+        val p3 = if (winPitcher != null && winPitcher.outsRecorded > 0) {
+            "On the mound, #${winPitcher.number} ${winPitcher.name} anchored ${winner.name} across ${formatIp(winPitcher.outsRecorded)} innings, punching out ${winPitcher.k} while throwing ${winPitcher.strikes} strikes on ${winPitcher.pitches} total pitches."
+        } else {
+            "Both dugouts worked deep counts and stayed sharp defensively down the stretch."
+        }
+
+        val stars = allBatters.take(3).map { (tm, b) ->
+            val extras = buildList {
+                add("${b.h}-${b.ab}")
+                if (b.hr > 0) add("${b.hr} HR")
+                if (b.doubles > 0) add("${b.doubles} 2B")
+                if (b.rbi > 0) add("${b.rbi} RBI")
+                if (b.r > 0) add("${b.r} R")
+                if (b.sb > 0) add("${b.sb} SB")
+            }.joinToString(", ")
+            "#${b.number} ${b.name} (${tm.take(12)}): $extras"
+        }
+
+        return BeatWriterGameRecap(
+            headline = headline,
+            subheadline = subheadline,
+            dateline = dateline,
+            paragraphs = listOf(p1, p2, p3),
+            turningPoint = turningPoint,
+            pitchingDecisionLine = pitchingLine,
+            topStars = stars,
+        )
+    }
+
+    /**
+     * v11.0.0: Compact 3rd-Base / Dugout Coach Wrist Tendency Cue for Pixel Watch 4.
+     */
+    fun computeBatterWristTendencyCue(
+        st: DerivedGameState?,
+        allGames: List<GameModel>,
+    ): Pair<String, String> {
+        val batter = st?.currentBatter ?: return "Ready on Deck" to "Standard Depth • Attack Strike 1"
+        val spray = collectBatterSprayTendency(batter.playerId, allGames)
+        val scouting = buildLiveOpponentScoutingCue(st, allGames)
+
+        val tendencyLine = when {
+            scouting.batterCue.isNotBlank() -> scouting.batterCue
+            spray.points.isNotEmpty() -> spray.headline
+            else -> "Bats ${batter.bats} • Pos ${batter.startPos.ifBlank { batter.primaryPos.ifBlank { "Hitter" } }}"
+        }
+        val defenseCue = buildString {
+            if (spray.shadeAdvice.isNotBlank() && spray.points.isNotEmpty()) {
+                append(spray.shadeAdvice)
+            } else if (batter.bats == "L") {
+                append("Shade OF Right-Center • Watch 1B Pull Line")
+            } else {
+                append("Standard Depth • Work Outer Half Early")
+            }
+            if (scouting.firstBaseStealCue.isNotBlank()) {
+                append(" • 🚨 ${scouting.firstBaseStealCue}")
+            }
+        }
+        return tendencyLine to defenseCue
+    }
 }

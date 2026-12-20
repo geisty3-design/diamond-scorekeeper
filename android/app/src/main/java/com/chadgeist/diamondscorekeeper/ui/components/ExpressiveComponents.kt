@@ -1,5 +1,7 @@
 package com.chadgeist.diamondscorekeeper.ui.components
 
+import android.graphics.Paint as NativePaint
+import android.graphics.Typeface as NativeTypeface
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -71,6 +73,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -85,6 +89,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.chadgeist.diamondscorekeeper.R
+import com.chadgeist.diamondscorekeeper.domain.SavantZoneCell
+import com.chadgeist.diamondscorekeeper.domain.SavantZoneHeatmap
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold500
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf700
@@ -901,5 +907,244 @@ fun StatusCapsule(
             fontWeight = FontWeight.Bold,
             maxLines = 1,
         )
+    }
+}
+
+private fun savantColorForHeat(heat: Float): Color {
+    val h = heat.coerceIn(0f, 1f)
+    val coldBlue = Color(0xFF1D4ED8)
+    val coolSky = Color(0xFF38BDF8)
+    val neutralSlate = Color(0xFF334155)
+    val warmCoral = Color(0xFFF97316)
+    val hotCrimson = Color(0xFFDC2626)
+    return when {
+        h < 0.25f -> lerp(coldBlue, coolSky, h / 0.25f)
+        h < 0.50f -> lerp(coolSky, neutralSlate, (h - 0.25f) / 0.25f)
+        h < 0.75f -> lerp(neutralSlate, warmCoral, (h - 0.50f) / 0.25f)
+        else -> lerp(warmCoral, hotCrimson, (h - 0.75f) / 0.25f)
+    }
+}
+
+/**
+ * Baseball Savant–Style 9-Zone Core Strike Zone + 4 Outer Shadow/Chase L-Quadrants + Home-Plate Pentagon.
+ */
+@Composable
+fun SavantZoneHeatmapCard(
+    heatmap: SavantZoneHeatmap,
+    modifier: Modifier = Modifier,
+) {
+    val valPaint = remember {
+        NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
+            textAlign = NativePaint.Align.CENTER
+            typeface = NativeTypeface.create(NativeTypeface.SANS_SERIF, NativeTypeface.BOLD)
+            textSize = 27f
+            color = android.graphics.Color.WHITE
+            setShadowLayer(4f, 0f, 1f, android.graphics.Color.argb(190, 0, 0, 0))
+        }
+    }
+    val idxPaint = remember {
+        NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
+            textAlign = NativePaint.Align.LEFT
+            typeface = NativeTypeface.create(NativeTypeface.SANS_SERIF, NativeTypeface.BOLD)
+            textSize = 17f
+            color = android.graphics.Color.argb(190, 255, 255, 255)
+        }
+    }
+
+    TonalListTile(modifier = modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = heatmap.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                if (heatmap.subtitle.isNotBlank()) {
+                    Text(
+                        text = heatmap.subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            StatusCapsule(
+                text = heatmap.metricLabel,
+                containerColor = Gold400,
+                contentColor = Turf950,
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(214.dp)
+                    .height(238.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xFF0A1712))
+                    .padding(10.dp),
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height * 0.86f
+                    val outL = w * 0.06f
+                    val outR = w * 0.94f
+                    val outT = h * 0.04f
+                    val outB = h * 0.96f
+                    val midX = (outL + outR) / 2f
+                    val midY = (outT + outB) / 2f
+
+                    val inL = w * 0.22f
+                    val inR = w * 0.78f
+                    val inT = h * 0.20f
+                    val inB = h * 0.80f
+
+                    // 1. Draw 4 Outer L-Shaped Shadow/Chase Quadrants (11=TL, 12=TR, 13=BL, 14=BR)
+                    val sMap = heatmap.shadowZones.associateBy { it.zone }
+                    fun drawLQuad(zoneNum: Int, x0: Float, y0: Float, x1: Float, y1: Float, labelX: Float, labelY: Float) {
+                        val cell = sMap[zoneNum] ?: SavantZoneCell(zoneNum, 0.35f, "—")
+                        drawRect(
+                            color = savantColorForHeat(cell.heat).copy(alpha = 0.72f),
+                            topLeft = Offset(x0, y0),
+                            size = Size(x1 - x0, y1 - y0),
+                        )
+                        drawRect(
+                            color = Color.White.copy(alpha = 0.25f),
+                            topLeft = Offset(x0, y0),
+                            size = Size(x1 - x0, y1 - y0),
+                            style = Stroke(width = 1.5f),
+                        )
+                        val oldSize = valPaint.textSize
+                        valPaint.textSize = 21f
+                        drawContext.canvas.nativeCanvas.drawText(cell.valueLabel, labelX, labelY, valPaint)
+                        valPaint.textSize = oldSize
+                    }
+
+                    drawLQuad(11, outL, outT, midX, midY, (outL + inL) * 0.52f + 16f, (outT + inT) * 0.5f + 8f)
+                    drawLQuad(12, midX, outT, outR, midY, (inR + outR) * 0.48f - 16f, (outT + inT) * 0.5f + 8f)
+                    drawLQuad(13, outL, midY, midX, outB, (outL + inL) * 0.52f + 16f, (inB + outB) * 0.5f + 7f)
+                    drawLQuad(14, midX, midY, outR, outB, (inR + outR) * 0.48f - 16f, (inB + outB) * 0.5f + 7f)
+
+                    // 2. Draw 3x3 Core Strike Zone Cells (Zones 1..9) on top of outer quadrants
+                    val cellW = (inR - inL) / 3f
+                    val cellH = (inB - inT) / 3f
+                    val cMap = heatmap.coreZones.associateBy { it.zone }
+
+                    for (z in 1..9) {
+                        val col = (z - 1) % 3
+                        val row = (z - 1) / 3
+                        val left = inL + col * cellW
+                        val top = inT + row * cellH
+                        val cell = cMap[z] ?: SavantZoneCell(z, 0.5f, "—")
+
+                        drawRect(
+                            color = savantColorForHeat(cell.heat),
+                            topLeft = Offset(left, top),
+                            size = Size(cellW, cellH),
+                        )
+                        drawRect(
+                            color = Color.White.copy(alpha = 0.72f),
+                            topLeft = Offset(left, top),
+                            size = Size(cellW, cellH),
+                            style = Stroke(width = 1.8f),
+                        )
+                        drawContext.canvas.nativeCanvas.drawText(
+                            z.toString(),
+                            left + 5f,
+                            top + 15f,
+                            idxPaint,
+                        )
+                        drawContext.canvas.nativeCanvas.drawText(
+                            cell.valueLabel,
+                            left + cellW * 0.5f,
+                            top + cellH * 0.64f,
+                            valPaint,
+                        )
+                    }
+
+                    // Crisp white Strike Zone outer frame
+                    drawRect(
+                        color = Color.White,
+                        topLeft = Offset(inL, inT),
+                        size = Size(inR - inL, inB - inT),
+                        style = Stroke(width = 3.2f),
+                    )
+
+                    // 3. Home-Plate Pentagon below strike zone (Catcher's perspective)
+                    val plateTop = size.height * 0.88f
+                    val plateMid = size.height * 0.93f
+                    val plateTip = size.height * 0.99f
+                    val pHalf = (inR - inL) * 0.34f
+                    val platePath = Path().apply {
+                        moveTo(midX - pHalf, plateTop)
+                        lineTo(midX + pHalf, plateTop)
+                        lineTo(midX + pHalf, plateMid)
+                        lineTo(midX, plateTip)
+                        lineTo(midX - pHalf, plateMid)
+                        close()
+                    }
+                    drawPath(platePath, Color.White.copy(alpha = 0.92f))
+                }
+            }
+
+            // Legend & Hot/Cold Callout Column
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "SAVANT SCALE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Gold400,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                listOf(
+                    1.0f to "🔥 Elite / Hot Zone",
+                    0.75f to "🟠 Damage / Advantage",
+                    0.50f to "⚪ League Neutral",
+                    0.22f to "🔵 Cold / Pitcher Win",
+                    0.0f to "❄️ Ice / Whiff Zone",
+                ).forEach { (hv, lbl) ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(savantColorForHeat(hv)),
+                        )
+                        Text(
+                            text = lbl,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                val hottest = heatmap.coreZones.maxByOrNull { it.heat }
+                val coldest = heatmap.coreZones.minByOrNull { it.heat }
+                if (hottest != null && coldest != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Best: Z${hottest.zone} (${hottest.valueLabel})\nAttack: Z${coldest.zone} (${coldest.valueLabel})",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
     }
 }

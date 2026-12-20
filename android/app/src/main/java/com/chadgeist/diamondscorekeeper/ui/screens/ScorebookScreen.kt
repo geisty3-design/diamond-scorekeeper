@@ -56,9 +56,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
+import com.chadgeist.diamondscorekeeper.domain.PlayerModel
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.domain.ScorebookCell
 import com.chadgeist.diamondscorekeeper.domain.SideDerivedState
+import com.chadgeist.diamondscorekeeper.domain.TeamModel
 import com.chadgeist.diamondscorekeeper.ui.DiamondTab
 import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
 import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
@@ -69,6 +71,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
 import com.chadgeist.diamondscorekeeper.ui.components.RadialStatGauge
+import com.chadgeist.diamondscorekeeper.ui.components.SavantZoneHeatmapCard
 import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
 import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
 import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
@@ -217,8 +220,9 @@ fun ScorebookScreen(
             options = listOf(
                 "paper" to "Book",
                 "box" to "Box",
+                "zones" to "9-Zone",
                 "awards" to "Awards",
-                "recap" to "Recap",
+                "recap" to "Story",
             ),
             selected = subTab,
             onSelect = { subTab = it },
@@ -350,41 +354,175 @@ fun ScorebookScreen(
                 }
             }
 
+            "zones" -> {
+                val activeSide = if (sideTab == "away") st.away else st.home
+                SegmentedPillRow(
+                    options = listOf(
+                        "away" to st.away.shortName,
+                        "home" to st.home.shortName,
+                    ),
+                    selected = sideTab,
+                    onSelect = { sideTab = it },
+                )
+                var selectedZonePid by remember(sideTab, activeSide.lineup) {
+                    mutableStateOf(activeSide.lineup.firstOrNull()?.playerId.orEmpty())
+                }
+                var zoneRole by remember { mutableStateOf("batting") }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    activeSide.lineup.forEach { sl ->
+                        val active = sl.playerId == selectedZonePid
+                        SmallActionPill(
+                            text = "#${sl.number} ${sl.name.substringAfterLast(' ')}",
+                            containerColor = if (active) Gold400 else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = if (active) Turf950 else MaterialTheme.colorScheme.onSurface,
+                            onClick = { selectedZonePid = sl.playerId },
+                        )
+                    }
+                }
+                SegmentedPillRow(
+                    options = listOf("batting" to "Hitting Zones", "pitching" to "Pitching Zones"),
+                    selected = zoneRole,
+                    onSelect = { zoneRole = it },
+                )
+                val targetSlot = activeSide.findPlayer(selectedZonePid) ?: activeSide.lineup.firstOrNull()
+                if (targetSlot != null) {
+                    val tempPlayer = PlayerModel(
+                        id = targetSlot.playerId,
+                        number = targetSlot.number,
+                        name = targetSlot.name,
+                        age = targetSlot.age,
+                        bats = targetSlot.bats,
+                        throwsHand = targetSlot.throwsHand,
+                        primaryPos = targetSlot.primaryPos,
+                    )
+                    val tempTeam = TeamModel(
+                        id = activeSide.teamId ?: "game_side",
+                        name = activeSide.name,
+                        shortName = activeSide.shortName,
+                        colorHex = activeSide.colorHex,
+                    )
+                    val hm = remember(targetSlot.playerId, zoneRole, game) {
+                        ScoreEngine.buildYouthPlayerZoneHeatmap(tempPlayer, tempTeam, listOf(game), zoneRole)
+                    }
+                    SavantZoneHeatmapCard(heatmap = hm)
+                }
+            }
+
             "recap" -> {
-                val recap = remember(game, st) { ScoreEngine.formatBandRecap(game, st) }
+                val beatStory = remember(game, st) { ScoreEngine.buildBeatWriterGameRecap(game, st) }
+                val bandRecap = remember(game, st) { ScoreEngine.formatBandRecap(game, st) }
+                val fullBeatArticle = remember(beatStory) {
+                    buildString {
+                        appendLine("📰 ${beatStory.headline}")
+                        appendLine(beatStory.dateline)
+                        appendLine()
+                        beatStory.paragraphs.forEach { p ->
+                            appendLine(p)
+                            appendLine()
+                        }
+                        if (beatStory.topStars.isNotEmpty()) {
+                            appendLine("⭐ Three Stars:")
+                            beatStory.topStars.forEach { s -> appendLine("• $s") }
+                        }
+                    }.trim()
+                }
+
+                // 1. Sports-Page Beat-Writer Newspaper Article Card + Final Score Graphic Share
+                ExpressiveHeroCard(useMacroBaseballPhoto = true) {
+                    StatusCapsule(text = "DIAMOND SPORTS DESK • BEAT STORY", containerColor = Gold400, contentColor = Turf950)
+                    Text(
+                        text = beatStory.headline,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Text(
+                        text = beatStory.dateline,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Turf100,
+                    )
+                    ExpressivePrimaryButton(
+                        text = "Share Story + Final Score Graphic (.PNG)",
+                        icon = Icons.Rounded.PhotoCamera,
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            HighlightCardExporter.generateAndShareSportsPageBundle(context, game)
+                                .onFailure { vm.showToast("Graphic error: ${it.message}") }
+                        },
+                    )
+                }
+
                 BentoCard {
-                    Text("BAND & Parent Group Recap", style = MaterialTheme.typography.titleMedium)
+                    beatStory.paragraphs.forEach { para ->
+                        Text(
+                            text = para,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    TonalListTile {
+                        Text("TURNING POINT", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.ExtraBold)
+                        Text(beatStory.turningPoint, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(4.dp))
+                        Text("PITCHING LINE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.ExtraBold)
+                        Text(beatStory.pitchingDecisionLine, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ExpressivePrimaryButton(
+                            text = "Text Story",
+                            icon = Icons.Rounded.Share,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, fullBeatArticle)
+                                }
+                                context.startActivity(Intent.createChooser(send, "Share Beat-Writer Game Story"))
+                            },
+                        )
+                        SmallActionPill(
+                            text = "Copy Story",
+                            icon = Icons.Rounded.ContentCopy,
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("Sports-Page Story", fullBeatArticle))
+                                vm.showToast("Sports-page story copied!")
+                            },
+                        )
+                    }
+                }
+
+                // 2. Quick Bullet BAND Recap
+                BentoCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Quick BAND Box Summary", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                        SmallActionPill(
+                            text = "Copy Box",
+                            icon = Icons.Rounded.ContentCopy,
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("Game Recap", bandRecap))
+                                vm.showToast("BAND summary copied!")
+                            },
+                        )
+                    }
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = recap,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(14.dp),
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ExpressivePrimaryButton(
-                            text = "Share to BAND / Messages",
-                            icon = Icons.Rounded.Share,
-                            onClick = {
-                                val send = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, recap)
-                                }
-                                context.startActivity(Intent.createChooser(send, "Share Game Recap"))
-                            },
-                        )
-                        SmallActionPill(
-                            text = "Copy",
-                            icon = Icons.Rounded.ContentCopy,
-                            onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("Game Recap", recap))
-                                vm.showToast("Recap copied!")
-                            },
+                            text = bandRecap,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp),
                         )
                     }
                 }
@@ -401,6 +539,21 @@ fun ScorebookScreen(
             subtitle = "${st.away.name} at ${st.home.name} • ${game.date}",
             onDismiss = { showExportsSheet = false },
         ) {
+            TonalListTile(
+                onClick = {
+                    showExportsSheet = false
+                    HighlightCardExporter.generateAndShareSportsPageBundle(context, game)
+                        .onFailure { vm.showToast("Story bundle error: ${it.message}") }
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.PhotoCamera, contentDescription = null, tint = Gold400)
+                    Column {
+                        Text("Sports-Page Story + Final Line-Score Graphic (.PNG)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                        Text("Shares both the beat-writer newspaper article and 1080×1350 line-score graphic", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             TonalListTile(
                 onClick = {
                     showExportsSheet = false

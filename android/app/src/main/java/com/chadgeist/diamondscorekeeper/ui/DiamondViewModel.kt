@@ -32,6 +32,7 @@ import com.chadgeist.diamondscorekeeper.network.BallparkWeatherSnapshot
 import com.chadgeist.diamondscorekeeper.network.MlbDirectoryClub
 import com.chadgeist.diamondscorekeeper.network.MlbStatsClient
 import com.chadgeist.diamondscorekeeper.network.ProDivisionStandings
+import com.chadgeist.diamondscorekeeper.network.ProFarmStandoutPlayer
 import com.chadgeist.diamondscorekeeper.network.ProGameCenterDetail
 import com.chadgeist.diamondscorekeeper.network.ProPlayerProfileDetail
 import com.chadgeist.diamondscorekeeper.network.ProStatLeaderCategory
@@ -139,6 +140,10 @@ data class DiamondUiState(
     val activeProPlayerProfile: ProPlayerProfileDetail? = null,
     val isLoadingProPlayerProfile: Boolean = false,
     val pinnedProGamePk: Long = 0L,
+    // v11.0.0: MLB Organization Farm-System Radar (MLB -> AAA -> AA -> A+ -> A)
+    val selectedFarmOrgId: Int = 143, // Default: Philadelphia Phillies (143), 1-tap switchable to Pirates (134) & all 30 orgs
+    val farmStandouts: List<ProFarmStandoutPlayer> = emptyList(),
+    val isLoadingFarmStandouts: Boolean = false,
     val paAnnouncerEnabled: Boolean = false,
     val djAutoWalkupEnabled: Boolean = true,
     val liveCastEnabled: Boolean = false,
@@ -430,6 +435,8 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         scheduleStatusNote = note,
                     )
                 }
+                WearSyncBridge.updateCachedProSlate(list, _state.value.favoriteMlbIds)
+                WearSyncBridge.pushGameStateToWatch(getApplication(), _state.value.activeDerived, _state.value.pitchRules, _state.value.games)
             }.onFailure { err ->
                 _state.update {
                     it.copy(
@@ -465,6 +472,33 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                     proStatLeaders = leaders,
                     proTransactions = tx,
                     isLoadingProHubExtras = false,
+                )
+            }
+        }
+    }
+
+    fun loadFarmSystemRadar(parentOrgId: Int = _state.value.selectedFarmOrgId, force: Boolean = false) {
+        val st = _state.value
+        if (st.isLoadingFarmStandouts && st.selectedFarmOrgId == parentOrgId && !force) return
+        _state.update {
+            it.copy(
+                selectedFarmOrgId = parentOrgId,
+                isLoadingFarmStandouts = true,
+            )
+        }
+        viewModelScope.launch {
+            val (fullDir, standouts) = withContext(Dispatchers.IO) {
+                val dir = _state.value.mlbDirectory.takeIf { it.size > 30 }
+                    ?: MlbStatsClient.fetchClubDirectory().getOrElse { _state.value.mlbDirectory }
+                val affiliates = dir.filter { it.parentOrgId == parentOrgId && it.mlbId != parentOrgId }
+                val hot = MlbStatsClient.fetchFarmSystemStandouts(affiliates).getOrDefault(emptyList())
+                dir to hot
+            }
+            _state.update {
+                it.copy(
+                    mlbDirectory = fullDir,
+                    farmStandouts = standouts,
+                    isLoadingFarmStandouts = false,
                 )
             }
         }
@@ -1372,29 +1406,31 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         val batterChanged = !derived.isOver &&
             (prevDerived.currentBatter?.playerId != derived.currentBatter?.playerId || prevDerived.offenseKey != derived.offenseKey)
 
-        // Ballpark DJ: Auto-fire Home Run Foghorn on HR, or play incoming batter's walk-up song!
+        // Ballpark DJ + Auto-Ducking PA Announcer (Full BallparkDJ Dugout Speaker Experience!)
         if (event.type == "PLAY" && event.code == "HR" && _state.value.djAutoWalkupEnabled) {
             BallparkDjController.playStinger(getApplication(), "hr_horn", "🚨 HOME RUN!")
-        } else if (batterChanged && _state.value.djAutoWalkupEnabled) {
-            derived.currentBatter?.let { nextBatter ->
-                if (nextBatter.walkupTheme.isNotBlank()) {
-                    BallparkDjController.playBatterWalkup(getApplication(), nextBatter)
+        } else if (batterChanged) {
+            val nextBatter = derived.currentBatter
+            if (nextBatter != null) {
+                when {
+                    _state.value.djAutoWalkupEnabled && _state.value.paAnnouncerEnabled && nextBatter.walkupTheme.isNotBlank() -> {
+                        BallparkDjController.playFullWalkupWithPaIntro(getApplication(), derived.offense.name, nextBatter)
+                    }
+                    _state.value.djAutoWalkupEnabled && nextBatter.walkupTheme.isNotBlank() -> {
+                        BallparkDjController.playBatterWalkup(getApplication(), nextBatter)
+                    }
+                    _state.value.paAnnouncerEnabled -> {
+                        BallparkAudioController.announceBatter(getApplication(), derived.offense.name, nextBatter)
+                    }
                 }
             }
         }
 
-        // Stadium PA Announcer when a new batter steps into the box or a game goes Final
-        if (_state.value.paAnnouncerEnabled) {
-            if (!wasAlreadyOver && derived.isOver) {
-                BallparkAudioController.speak(
-                    getApplication(),
-                    "Ballgame! Final score, ${derived.away.name} ${derived.away.runs}, ${derived.home.name} ${derived.home.runs}.",
-                )
-            } else if (batterChanged) {
-                derived.currentBatter?.let { nextBatter ->
-                    BallparkAudioController.announceBatter(getApplication(), derived.offense.name, nextBatter)
-                }
-            }
+        if (_state.value.paAnnouncerEnabled && !wasAlreadyOver && derived.isOver) {
+            BallparkAudioController.speak(
+                getApplication(),
+                "Ballgame! Final score, ${derived.away.name} ${derived.away.runs}, ${derived.home.name} ${derived.home.runs}.",
+            )
         }
 
         // Autopilot 3: End-of-Game Autopilot Package (PDF Scorebook + Rolling Backup + BAND Recap & Rest Alerts)
@@ -1524,7 +1560,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             dao.upsertGame(GameEntity.fromModel(updated))
         }
         LiveScoreNotifier.update(getApplication(), derived)
-        WearSyncBridge.pushGameStateToWatch(getApplication(), derived, _state.value.pitchRules)
+        WearSyncBridge.pushGameStateToWatch(getApplication(), derived, _state.value.pitchRules, _state.value.games)
         if (_state.value.liveCastEnabled) {
             GamedayCastPublisher.publishSnapshotAsync(updated, derived)
         }

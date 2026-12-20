@@ -15,6 +15,8 @@ data class PlayerModel(
     val isTwoWay: Boolean = false,
     val walkupTheme: String = "", // "", "charge", "organ_rally", "hype_beat", "walkup_brass", "power_chime", "custom"
     val walkupUri: String = "",
+    val walkupStartSec: Int = 0,
+    val walkupDurationSec: Int = 12,
     // v8.0.0: Photographic Portrait & Combine / Showcase Split Personal Bests
     val photoUri: String = "",
     val bestHomeToFirstSec: Double = 0.0,
@@ -33,6 +35,8 @@ data class PlayerModel(
         put("isTwoWay", isTwoWay)
         if (walkupTheme.isNotEmpty()) put("walkupTheme", walkupTheme)
         if (walkupUri.isNotEmpty()) put("walkupUri", walkupUri)
+        if (walkupStartSec > 0) put("walkupStartSec", walkupStartSec)
+        if (walkupDurationSec != 12) put("walkupDurationSec", walkupDurationSec)
         if (photoUri.isNotEmpty()) put("photoUri", photoUri)
         if (bestHomeToFirstSec > 0.0) put("bestHomeToFirstSec", bestHomeToFirstSec)
         if (bestPopTimeSec > 0.0) put("bestPopTimeSec", bestPopTimeSec)
@@ -52,6 +56,8 @@ data class PlayerModel(
             isTwoWay = o.optBoolean("isTwoWay", false),
             walkupTheme = o.optString("walkupTheme", ""),
             walkupUri = o.optString("walkupUri", ""),
+            walkupStartSec = o.optInt("walkupStartSec", 0),
+            walkupDurationSec = o.optInt("walkupDurationSec", 12).coerceIn(6, 25),
             photoUri = o.optString("photoUri", ""),
             bestHomeToFirstSec = o.optDouble("bestHomeToFirstSec", 0.0),
             bestPopTimeSec = o.optDouble("bestPopTimeSec", 0.0),
@@ -226,6 +232,8 @@ data class LineupSlot(
     val isTwoWay: Boolean = false,
     val walkupTheme: String = "",
     val walkupUri: String = "",
+    val walkupStartSec: Int = 0,
+    val walkupDurationSec: Int = 12,
     val photoUri: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
@@ -241,6 +249,8 @@ data class LineupSlot(
         put("isTwoWay", isTwoWay)
         if (walkupTheme.isNotEmpty()) put("walkupTheme", walkupTheme)
         if (walkupUri.isNotEmpty()) put("walkupUri", walkupUri)
+        if (walkupStartSec > 0) put("walkupStartSec", walkupStartSec)
+        if (walkupDurationSec != 12) put("walkupDurationSec", walkupDurationSec)
         if (photoUri.isNotEmpty()) put("photoUri", photoUri)
     }
 
@@ -258,6 +268,8 @@ data class LineupSlot(
             isTwoWay = o.optBoolean("isTwoWay", false),
             walkupTheme = o.optString("walkupTheme", ""),
             walkupUri = o.optString("walkupUri", ""),
+            walkupStartSec = o.optInt("walkupStartSec", 0),
+            walkupDurationSec = o.optInt("walkupDurationSec", 12).coerceIn(6, 25),
             photoUri = o.optString("photoUri", ""),
         )
 
@@ -274,6 +286,8 @@ data class LineupSlot(
             isTwoWay = p.isTwoWay,
             walkupTheme = p.walkupTheme,
             walkupUri = p.walkupUri,
+            walkupStartSec = p.walkupStartSec,
+            walkupDurationSec = p.walkupDurationSec,
             photoUri = p.photoUri,
         )
     }
@@ -1079,4 +1093,53 @@ data class WeekendArmPlanProjection(
     val restDaysTriggered: Int,
     val nextEligibleDate: String,
     val conflictWarning: String = "",
+)
+
+// =============================================================================
+// v11.0.0: SAVANT 9-ZONE + SHADOW HEATMAPS, 6-INNING ROTATION & BEAT-WRITER RECAP
+// =============================================================================
+
+data class SavantZoneCell(
+    val zone: Int,           // 1..9 core strike zone; 11=Top-Left, 12=Top-Right, 13=Bot-Left, 14=Bot-Right shadow/chase
+    val heat: Float,         // 0.0f (ice-blue cold) .. 0.5f (neutral) .. 1.0f (crimson hot)
+    val valueLabel: String,  // e.g. ".412", "68%", "1.050"
+    val sampleCount: Int = 0,
+)
+
+data class SavantZoneHeatmap(
+    val title: String,
+    val subtitle: String,
+    val metricLabel: String,
+    val coreZones: List<SavantZoneCell>,   // size 9 (zones 1..9)
+    val shadowZones: List<SavantZoneCell>, // size 4 (zones 11, 12, 13, 14)
+)
+
+data class RotationPlayerRow(
+    val playerId: String,
+    val number: String,
+    val name: String,
+    val primaryPos: String,
+    val innings: List<String>, // e.g. ["SS", "P", "1B", "BN", "CF", "3B"]
+    val benchInnings: Int,
+    val infieldInnings: Int,
+)
+
+data class DefensiveRotationPlan(
+    val teamName: String,
+    val shortName: String,
+    val inningCount: Int,
+    val positionsUsed: List<String>,
+    val rows: List<RotationPlayerRow>,
+    val complianceAlerts: List<String>,
+    val isRuleCompliant: Boolean,
+)
+
+data class BeatWriterGameRecap(
+    val headline: String,
+    val subheadline: String,
+    val dateline: String,
+    val paragraphs: List<String>,
+    val turningPoint: String,
+    val pitchingDecisionLine: String,
+    val topStars: List<String>,
 )

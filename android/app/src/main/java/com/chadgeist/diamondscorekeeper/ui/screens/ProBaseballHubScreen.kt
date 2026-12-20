@@ -2,6 +2,9 @@ package com.chadgeist.diamondscorekeeper.ui.screens
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.net.Uri
+import android.widget.MediaController
+import android.widget.VideoView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -33,8 +36,10 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.SportsBaseball
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -60,21 +65,28 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.chadgeist.diamondscorekeeper.R
 import com.chadgeist.diamondscorekeeper.domain.PaPitchDot
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
+import com.chadgeist.diamondscorekeeper.network.MlbDirectoryClub
 import com.chadgeist.diamondscorekeeper.network.ProDivisionStandings
+import com.chadgeist.diamondscorekeeper.network.ProFarmStandoutPlayer
 import com.chadgeist.diamondscorekeeper.network.ProGameCenterDetail
 import com.chadgeist.diamondscorekeeper.network.ProPlayerProfileDetail
 import com.chadgeist.diamondscorekeeper.network.ProStandingTeamRow
 import com.chadgeist.diamondscorekeeper.network.ProStatLeaderCategory
 import com.chadgeist.diamondscorekeeper.network.ProTransactionItem
+import com.chadgeist.diamondscorekeeper.network.ProVideoHighlight
 import com.chadgeist.diamondscorekeeper.network.ScheduledProGame
 import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
 import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
@@ -85,6 +97,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
+import com.chadgeist.diamondscorekeeper.ui.components.SavantZoneHeatmapCard
 import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
 import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
 import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
@@ -246,11 +259,17 @@ fun ProBaseballHubScreen(
                 options = listOf(
                     "scores" to "Scores",
                     "standings" to "Standings",
+                    "farm" to "Farm",
                     "leaders" to "Leaders",
                     "wire" to "Wire",
                 ),
                 selected = hubTab,
-                onSelect = { hubTab = it },
+                onSelect = {
+                    hubTab = it
+                    if (it == "farm") {
+                        vm.loadFarmSystemRadar(state.selectedFarmOrgId, force = false)
+                    }
+                },
             )
         }
 
@@ -270,6 +289,11 @@ fun ProBaseballHubScreen(
                 isLoading = state.isLoadingProHubExtras,
                 filter = standingsFilter,
                 onSelectFilter = { standingsFilter = it },
+            )
+
+            "farm" -> ProFarmSystemRadarBody(
+                state = state,
+                vm = vm,
             )
 
             "leaders" -> ProLeadersTabBody(
@@ -1063,6 +1087,264 @@ private fun ProTransactionsWireBody(
 }
 
 @Composable
+private fun ProFarmSystemRadarBody(
+    state: DiamondUiState,
+    vm: DiamondViewModel,
+) {
+    LaunchedEffect(state.selectedFarmOrgId) {
+        if (state.mlbDirectory.size <= 30 || (state.farmStandouts.isEmpty() && !state.isLoadingFarmStandouts)) {
+            vm.loadFarmSystemRadar(state.selectedFarmOrgId, force = false)
+        }
+    }
+
+    val mlbParents = remember(state.mlbDirectory, state.favoriteMlbIds) {
+        state.mlbDirectory
+            .filter { it.levelCode == "MLB" }
+            .sortedWith(
+                compareByDescending<MlbDirectoryClub> { it.mlbId in state.favoriteMlbIds }
+                    .thenBy { it.name }
+            )
+    }
+    val selectedParent = mlbParents.find { it.mlbId == state.selectedFarmOrgId } ?: mlbParents.firstOrNull()
+
+    val levelRank = mapOf("MLB" to 0, "AAA" to 1, "AA" to 2, "A+" to 3, "A" to 4)
+    val orgTree = remember(state.mlbDirectory, state.selectedFarmOrgId) {
+        state.mlbDirectory
+            .filter { it.mlbId == state.selectedFarmOrgId || it.parentOrgId == state.selectedFarmOrgId }
+            .sortedBy { levelRank[it.levelCode] ?: 9 }
+    }
+
+    // 1. MLB Organization Selector Strip (Starred Orgs pinned first: Phillies, Pirates, etc.)
+    Text(
+        text = "Select MLB Organization Pyramid",
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.ExtraBold,
+    )
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        mlbParents.forEach { org ->
+            val selected = org.mlbId == state.selectedFarmOrgId
+            val isStar = org.mlbId in state.favoriteMlbIds
+            FilterChip(
+                selected = selected,
+                onClick = { vm.loadFarmSystemRadar(org.mlbId, force = true) },
+                label = {
+                    Text(
+                        text = if (isStar) "★ ${org.abbreviation}" else org.abbreviation,
+                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                    )
+                },
+            )
+        }
+    }
+
+    // 2. Full 5-Tier MLB -> AAA -> AA -> A+ -> A Affiliate Live Score Pyramid
+    ExpressiveHeroCard(useMacroBaseballPhoto = true) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                StatusCapsule(
+                    text = "MLB → AAA → AA → A+ → A RADAR",
+                    containerColor = Gold400,
+                    contentColor = Turf950,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = selectedParent?.name ?: "Farm System",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                    text = "${orgTree.size} active affiliates • Tap any game for Statcast Box Score",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Turf100,
+                )
+            }
+            if (selectedParent != null) {
+                TeamCrestBadge(
+                    shortName = selectedParent.abbreviation,
+                    colorHex = selectedParent.colorHex,
+                    size = 46.dp,
+                )
+            }
+        }
+    }
+
+    BentoCard(contentPadding = PaddingValues(14.dp)) {
+        Text(
+            text = "ORG AFFILIATE SCOREBOARD (${state.scheduleDate})",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.ExtraBold,
+        )
+        if (orgTree.size <= 1 && state.isLoadingFarmStandouts) {
+            Box(modifier = Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            orgTree.forEach { club ->
+                val gameToday = state.scheduledProGames.find {
+                    it.awayMlbId == club.mlbId || it.homeMlbId == club.mlbId
+                }
+                val isFav = club.mlbId in state.favoriteMlbIds
+                TonalListTile(
+                    onClick = if (gameToday != null) ({ vm.openProGameCenter(gameToday.gamePk) }) else null,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            StatusCapsule(
+                                text = club.levelCode,
+                                containerColor = when (club.levelCode) {
+                                    "MLB" -> Gold400
+                                    "AAA" -> BallEmerald
+                                    "AA" -> ProSapphire
+                                    else -> MaterialTheme.colorScheme.secondaryContainer
+                                },
+                                contentColor = if (club.levelCode in listOf("MLB", "AAA")) Turf950 else Color.White,
+                            )
+                            TeamCrestBadge(shortName = club.abbreviation, colorHex = club.colorHex, size = 30.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = club.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val sub = if (gameToday != null) {
+                                    val opp = if (gameToday.awayMlbId == club.mlbId) "@ ${gameToday.homeAbbr}" else "vs ${gameToday.awayAbbr}"
+                                    val scoreLine = if (gameToday.isLive || gameToday.isFinal) {
+                                        val myR = if (gameToday.awayMlbId == club.mlbId) gameToday.awayScore else gameToday.homeScore
+                                        val opR = if (gameToday.awayMlbId == club.mlbId) gameToday.homeScore else gameToday.awayScore
+                                        val tag = if (gameToday.isFinal) (if (myR > opR) "W" else if (myR < opR) "L" else "F") else "LIVE"
+                                        "$tag $myR-$opR ($opp) • ${gameToday.statusText}"
+                                    } else {
+                                        "$opp • ${gameToday.startTimeLocal.ifBlank { gameToday.statusText }}"
+                                    }
+                                    scoreLine
+                                } else {
+                                    "Off Day / No Game Scheduled on ${state.scheduleDate}"
+                                }
+                                Text(
+                                    text = sub,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (gameToday?.isLive == true) BallEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (gameToday != null) FontWeight.Bold else FontWeight.Normal,
+                                )
+                            }
+                        }
+                        IconButton(onClick = { vm.toggleFavoriteMlbClub(club.mlbId) }) {
+                            Icon(
+                                imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                contentDescription = "Star Affiliate",
+                                tint = if (isFav) Gold400 else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Hot Farm Standouts & Call-Up Watch (Hydrated AAA / AA / A+ Roster Leaders)
+    BentoCard(contentPadding = PaddingValues(14.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "FARM CALL-UP RADAR & HOT PROSPECTS",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                    text = "Top minor-league performers across AAA, AA & High-A",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            SmallActionPill(
+                text = if (state.isLoadingFarmStandouts) "..." else "↻ Sync",
+                onClick = { vm.loadFarmSystemRadar(state.selectedFarmOrgId, force = true) },
+            )
+        }
+
+        if (state.isLoadingFarmStandouts && state.farmStandouts.isEmpty()) {
+            Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else if (state.farmStandouts.isEmpty()) {
+            Text(
+                text = "Tap Sync when online to pull live AAA/AA prospect stat lines.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            state.farmStandouts.forEach { prospect ->
+                TonalListTile(onClick = { vm.openProPlayerProfile(prospect.mlbPersonId) }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PlayerPortraitAvatar(
+                            playerId = "mlb_pl_${prospect.mlbPersonId}",
+                            number = "",
+                            teamColorHex = prospect.colorHex,
+                            size = 48.dp,
+                            cornerRadius = 14.dp,
+                            showNumberPill = false,
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                StatusCapsule(
+                                    text = "${prospect.affiliateAbbr} • ${prospect.levelCode}",
+                                    containerColor = Gold400,
+                                    contentColor = Turf950,
+                                )
+                                Text(
+                                    text = "${prospect.fullName} (${prospect.pos})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = prospect.statLine,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ProGameCenterSheet(
     detail: ProGameCenterDetail,
     isRefreshing: Boolean,
@@ -1071,7 +1353,11 @@ private fun ProGameCenterSheet(
     onTapPlayer: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var subTab by remember { mutableStateOf("plays") } // "plays" | "away" | "home"
+    var subTab by remember { mutableStateOf("plays") } // "plays" | "videos" | "zones" | "away" | "home"
+    var activeVideo by remember(detail.gamePk, detail.highlights) {
+        mutableStateOf(detail.highlights.firstOrNull { it.isCondensedOrRecap } ?: detail.highlights.firstOrNull())
+    }
+    var autoPlayClicked by remember { mutableStateOf(false) }
 
     ProBottomSheet(
         title = "${detail.awayAbbr} ${detail.awayRuns} — ${detail.homeAbbr} ${detail.homeRuns}",
@@ -1217,18 +1503,139 @@ private fun ProGameCenterSheet(
             }
         }
 
-        // 3. Scoring Plays vs Away Box vs Home Box
+        // 2b. Featured Ad-Free MLB HD Highlight / Condensed Game Quick-Launch Banner
+        if (detail.highlights.isNotEmpty() && subTab != "videos") {
+            val topClip = detail.highlights.firstOrNull { it.isCondensedOrRecap } ?: detail.highlights.first()
+            TonalListTile(
+                containerColor = Turf900,
+                onClick = {
+                    activeVideo = topClip
+                    autoPlayClicked = true
+                    subTab = "videos"
+                },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SmartDisplay,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(32.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        StatusCapsule(
+                            text = "AD-FREE HD VIDEO • ${detail.highlights.size} CLIPS",
+                            containerColor = Gold400,
+                            contentColor = Turf950,
+                        )
+                        Text(
+                            text = topClip.headline,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    StatusCapsule(
+                        text = if (topClip.duration.isNotBlank()) "▶ ${topClip.duration}" else "▶ Watch",
+                        containerColor = BallEmerald,
+                        contentColor = Turf950,
+                    )
+                }
+            }
+        }
+
+        // 3. Scoring Plays vs Ad-Free Videos vs Savant 9-Zone vs Away/Home Box
+        val tabOptions = buildList {
+            add("plays" to "Plays (${detail.scoringPlays.size})")
+            if (detail.highlights.isNotEmpty()) {
+                add("videos" to "HD Video (${detail.highlights.size})")
+            }
+            if (detail.gameZoneHeatmap != null) {
+                add("zones" to "9-Zone")
+            }
+            add("away" to detail.awayAbbr)
+            add("home" to detail.homeAbbr)
+        }
         SegmentedPillRow(
-            options = listOf(
-                "plays" to "Scoring (${detail.scoringPlays.size})",
-                "away" to "${detail.awayAbbr} Box",
-                "home" to "${detail.homeAbbr} Box",
-            ),
+            options = tabOptions,
             selected = subTab,
             onSelect = { subTab = it },
         )
 
         when (subTab) {
+            "videos" -> {
+                val clip = activeVideo ?: detail.highlights.firstOrNull()
+                if (clip != null) {
+                    ProAdFreeVideoTheaterCard(
+                        clip = clip,
+                        startImmediately = autoPlayClicked,
+                    )
+                }
+                detail.highlights.forEach { hl ->
+                    val isPlayingThis = hl.id == clip?.id
+                    TonalListTile(
+                        containerColor = if (isPlayingThis) Gold400.copy(alpha = 0.20f) else MaterialTheme.colorScheme.surfaceContainer,
+                        onClick = {
+                            activeVideo = hl
+                            autoPlayClicked = true
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (hl.thumbnailUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(LocalContext.current)
+                                        .data(hl.thumbnailUrl)
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = hl.headline,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .width(88.dp)
+                                        .height(52.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Turf950),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (hl.isCondensedOrRecap) {
+                                        StatusCapsule(text = "RECAP", containerColor = Gold400, contentColor = Turf950)
+                                    }
+                                    if (hl.duration.isNotBlank()) {
+                                        Text(hl.duration, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                }
+                                Text(
+                                    text = hl.headline,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            "zones" -> {
+                detail.gameZoneHeatmap?.let { hm ->
+                    SavantZoneHeatmapCard(heatmap = hm)
+                }
+            }
+
             "plays" -> {
                 if (detail.scoringPlays.isEmpty()) {
                     Text("No runs scored yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1475,6 +1882,125 @@ private fun ProPlayerProfileSheet(
                 if (profile.careerPitchingSummary.isNotBlank()) {
                     Text(profile.careerPitchingSummary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
+        }
+
+        // v11.0.0: Savant 9-Zone + Shadow Hot/Cold Heatmap
+        profile.zoneHeatmap?.let { hm ->
+            SavantZoneHeatmapCard(heatmap = hm)
+        }
+    }
+}
+
+@Composable
+private fun ProAdFreeVideoTheaterCard(
+    clip: ProVideoHighlight,
+    startImmediately: Boolean,
+) {
+    var playing by remember(clip.mp4Url) { mutableStateOf(startImmediately) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color.Black)
+            .border(1.dp, Gold400.copy(alpha = 0.55f), RoundedCornerShape(20.dp)),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(212.dp)
+                .background(Color.Black),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (playing) {
+                AndroidView(
+                    factory = { ctx ->
+                        VideoView(ctx).apply {
+                            val mc = MediaController(ctx)
+                            mc.setAnchorView(this)
+                            setMediaController(mc)
+                            setVideoURI(Uri.parse(clip.mp4Url))
+                            setOnPreparedListener { mp ->
+                                mp.isLooping = false
+                                start()
+                            }
+                        }
+                    },
+                    update = { vv ->
+                        if (vv.tag != clip.mp4Url) {
+                            vv.tag = clip.mp4Url
+                            vv.setVideoURI(Uri.parse(clip.mp4Url))
+                            vv.start()
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                if (clip.thumbnailUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data(clip.thumbnailUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = clip.headline,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = Gold400,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { playing = true },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Turf950)
+                        Text(
+                            text = "Play Ad-Free HD${if (clip.duration.isNotBlank()) " (${clip.duration})" else ""}",
+                            color = Turf950,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                    }
+                }
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Turf950)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusCapsule(text = "ZERO PRE-ROLL ADS", containerColor = BallEmerald, contentColor = Turf950)
+                if (clip.isCondensedOrRecap) {
+                    StatusCapsule(text = "CONDENSED / RECAP", containerColor = Gold400, contentColor = Turf950)
+                }
+            }
+            Text(
+                text = clip.headline,
+                style = MaterialTheme.typography.titleSmall,
+                color = Color.White,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            if (clip.blurb.isNotBlank()) {
+                Text(
+                    text = clip.blurb,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Turf100,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

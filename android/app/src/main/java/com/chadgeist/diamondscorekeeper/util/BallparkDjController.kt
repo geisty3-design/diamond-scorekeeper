@@ -81,6 +81,8 @@ object BallparkDjController {
                 context = context,
                 uriStr = batter.walkupUri,
                 label = "Walk-Up: #${batter.number} ${batter.name}",
+                startSec = batter.walkupStartSec,
+                maxSeconds = batter.walkupDurationSec.coerceIn(6, 25),
             )
         } else {
             val cleanKey = if (theme == "custom") "hype_beat" else theme
@@ -88,11 +90,33 @@ object BallparkDjController {
         }
     }
 
+    /**
+     * Full BallparkDJ Bluetooth Dugout Experience:
+     * Drops the custom MP3 at the player's chorus start timestamp, lets the intro hit for 1.5s,
+     * auto-ducks music volume to 22% while the Stadium PA Announcer calls the batter, then swells & fades out.
+     */
+    fun playFullWalkupWithPaIntro(
+        context: Context,
+        teamName: String,
+        batter: LineupSlot,
+    ) {
+        if (batter.walkupTheme.isNotBlank()) {
+            playBatterWalkup(context, batter)
+            scope.launch {
+                delay(1450L)
+                BallparkAudioController.announceBatter(context, teamName, batter)
+            }
+        } else {
+            BallparkAudioController.announceBatter(context, teamName, batter)
+        }
+    }
+
     fun playCustomUriClip(
         context: Context,
         uriStr: String,
         label: String = "Custom Walk-Up Clip",
-        maxSeconds: Int = 10,
+        startSec: Int = 0,
+        maxSeconds: Int = 12,
     ) {
         stopImmediate()
         playbackJob = scope.launch {
@@ -108,14 +132,23 @@ object BallparkDjController {
                     setDataSource(context.applicationContext, uri)
                     prepare()
                 }
+                val durationMs = mp.duration.coerceAtLeast(0)
+                val startMs = (startSec.coerceAtLeast(0) * 1000).let { req ->
+                    if (durationMs > 3000 && req >= durationMs - 2000) 0 else req
+                }
+                if (startMs > 0) {
+                    runCatching { mp.seekTo(startMs) }
+                }
                 activePlayer = mp
                 masterGain = 1.0f
                 applyCurrentVolume()
-                _nowPlaying.value = label
+                val stamp = "%d:%02d".format(startMs / 60000, (startMs / 1000) % 60)
+                _nowPlaying.value = if (startMs > 0) "$label (@$stamp)" else label
                 _isPlaying.value = true
                 mp.start()
 
-                val holdMs = (maxSeconds * 1000L - 1400L).coerceAtLeast(1500L)
+                val fadeReserveMs = 2200L
+                val holdMs = (maxSeconds.coerceIn(6, 25) * 1000L - fadeReserveMs).coerceAtLeast(1800L)
                 var elapsed = 0L
                 while (elapsed < holdMs && mp.isPlaying) {
                     delay(120L)
@@ -194,9 +227,10 @@ object BallparkDjController {
     }
 
     private suspend fun fadeOutAndStopInternal() {
-        val steps = 10
+        val steps = 20
         for (i in steps downTo 1) {
-            masterGain = i / steps.toFloat()
+            val ratio = i / steps.toFloat()
+            masterGain = ratio * ratio // Smooth perceptual audio curve
             applyCurrentVolume()
             delay(110L)
         }

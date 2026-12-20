@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WbSunny
@@ -66,6 +67,7 @@ import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
 import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
 import com.chadgeist.diamondscorekeeper.ui.components.DatePickerPillField
+import com.chadgeist.diamondscorekeeper.ui.components.DefensiveRotationSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
@@ -98,6 +100,7 @@ fun NewGameScreen(
     }
     var showRuleOverrides by remember { mutableStateOf(false) }
     var showOcrScannerSheet by remember { mutableStateOf(false) }
+    var showDefenseRotationSheet by remember { mutableStateOf(false) }
 
     var dateStr by remember { mutableStateOf(ScoreEngine.todayIso()) }
     var location by remember { mutableStateOf("Field 1") }
@@ -592,14 +595,29 @@ fun NewGameScreen(
                 }
             }
 
-            SegmentedPillRow(
-                options = listOf(
-                    "away" to (awaySetup?.shortName ?: "AWAY"),
-                    "home" to (homeSetup?.shortName ?: "HOME"),
-                ),
-                selected = editingLineupSide,
-                onSelect = { editingLineupSide = it },
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SegmentedPillRow(
+                    options = listOf(
+                        "away" to (awaySetup?.shortName ?: "AWAY"),
+                        "home" to (homeSetup?.shortName ?: "HOME"),
+                    ),
+                    selected = editingLineupSide,
+                    onSelect = { editingLineupSide = it },
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                SmallActionPill(
+                    text = "6-Inn + Fence PDF",
+                    icon = Icons.Rounded.PictureAsPdf,
+                    containerColor = Gold400,
+                    contentColor = Turf950,
+                    onClick = { showDefenseRotationSheet = true },
+                )
+            }
 
             val activeSetup = if (editingLineupSide == "away") awaySetup else homeSetup
             val activeTeamColor = if (editingLineupSide == "away") {
@@ -712,6 +730,35 @@ fun NewGameScreen(
         )
 
         Spacer(Modifier.height(86.dp))
+    }
+
+    if (showDefenseRotationSheet) {
+        val rotTeam = if (editingLineupSide == "away") awayTeam else homeTeam
+        val rotSp = if (editingLineupSide == "away") awaySpId else homeSpId
+        if (rotTeam != null) {
+            DefensiveRotationSheet(
+                team = rotTeam,
+                initialInnings = rules.innings.coerceIn(4, 9),
+                initialFourOutfielders = rules.fourOutfielders,
+                startingPitcherId = rotSp,
+                gameMetaLabel = "$dateStr • $location",
+                onApplyInningOneDefense = { posToPlayerId ->
+                    val targetSetup = if (editingLineupSide == "away") awaySetup else homeSetup
+                    if (targetSetup != null) {
+                        val playerToPos = posToPlayerId.entries.associate { (pos, pid) -> pid to pos }
+                        val newLineup = targetSetup.lineup.map { sl ->
+                            sl.copy(startPos = playerToPos[sl.playerId] ?: "BN")
+                        }
+                        val updated = targetSetup.copy(
+                            lineup = newLineup,
+                            defense = posToPlayerId,
+                        )
+                        if (editingLineupSide == "away") awaySetup = updated else homeSetup = updated
+                    }
+                },
+                onDismiss = { showDefenseRotationSheet = false },
+            )
+        }
     }
 
     if (showOcrScannerSheet) {

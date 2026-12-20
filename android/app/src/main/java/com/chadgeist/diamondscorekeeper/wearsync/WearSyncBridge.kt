@@ -4,9 +4,12 @@ import android.content.Context
 import com.chadgeist.diamondscorekeeper.data.DiamondDatabase
 import com.chadgeist.diamondscorekeeper.data.PitchRulesJson
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
+import com.chadgeist.diamondscorekeeper.domain.GameModel
 import com.chadgeist.diamondscorekeeper.domain.PitchRulesConfig
 import com.chadgeist.diamondscorekeeper.domain.Presets
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
+import com.chadgeist.diamondscorekeeper.network.MlbStatsClient
+import com.chadgeist.diamondscorekeeper.network.ScheduledProGame
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import kotlinx.coroutines.CoroutineScope
@@ -14,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import org.json.JSONArray
 import org.json.JSONObject
 
 object WearSyncBridge {
@@ -23,15 +27,27 @@ object WearSyncBridge {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    @Volatile
+    private var cachedProSlate: List<ScheduledProGame> = emptyList()
+
+    @Volatile
+    private var cachedFavoriteIds: Set<Int> = MlbStatsClient.DEFAULT_FAVORITE_CLUB_IDS
+
+    fun updateCachedProSlate(games: List<ScheduledProGame>, favoriteIds: Set<Int>) {
+        cachedProSlate = games
+        cachedFavoriteIds = favoriteIds
+    }
+
     fun pushGameStateToWatch(
         context: Context,
         st: DerivedGameState?,
         pitchRules: PitchRulesConfig = Presets.DEFAULT_PITCH_RULES,
+        allGames: List<GameModel> = emptyList(),
     ) {
         val appCtx = context.applicationContext
         scope.launch {
             runCatching {
-                val payloadStr = encodeStateJson(st, pitchRules)
+                val payloadStr = encodeStateJson(st, pitchRules, allGames)
                 val bytes = payloadStr.toByteArray(Charsets.UTF_8)
 
                 // 1. Persist in Wearable DataClient so watch & tile read latest state upon wake
@@ -58,23 +74,79 @@ object WearSyncBridge {
             .map { it.displayName }
     }.getOrDefault(emptyList())
 
-    suspend fun pushLatestDatabaseGameToWatch(context: Context) {
+    suspend fun pushLatestDatabaseGameToWatch(context: Context, refreshProIfEmpty: Boolean = false) {
         val dao = DiamondDatabase.get(context).dao()
         val activeId = dao.getSetting("active_game_id")
         val pitchRules = PitchRulesJson.decode(dao.getSetting("pitch_rules_json"))
+        val favRaw = dao.getSetting("favorite_mlb_ids")
+        val favIds = favRaw?.split(",")?.mapNotNull { it.trim().toIntOrNull() }?.toSet()
+            ?.takeIf { it.isNotEmpty() } ?: MlbStatsClient.DEFAULT_FAVORITE_CLUB_IDS
+        cachedFavoriteIds = favIds
+
+        if (refreshProIfEmpty || cachedProSlate.isEmpty()) {
+            runCatching {
+                var slate = MlbStatsClient.fetchScheduleForDate(ScoreEngine.todayIso(), favIds).getOrDefault(emptyList())
+                if (slate.isEmpty()) {
+                    // Fallback to classic 15-game MLB regular-season finale slate during offseason off-days
+                    slate = MlbStatsClient.fetchScheduleForDate("2025-09-28", favIds).getOrDefault(emptyList())
+                }
+                if (slate.isNotEmpty()) {
+                    cachedProSlate = slate
+                }
+            }
+        }
+
         val games = dao.getAllGames().map { it.toModel() }
         val active = games.find { it.id == activeId } ?: games.firstOrNull()
         val derived = active?.let { ScoreEngine.deriveGameState(it) }
-        pushGameStateToWatch(context, derived, pitchRules)
+        pushGameStateToWatch(context, derived, pitchRules, games)
+    }
+
+    private fun buildProTickerArray(): JSONArray {
+        val favs = cachedFavoriteIds
+        val sorted = cachedProSlate.sortedWith(
+            compareByDescending<ScheduledProGame> { it.awayMlbId in favs || it.homeMlbId in favs }
+                .thenByDescending { it.isLive }
+                .thenBy { if (it.levelCode == "MLB") 0 else 1 }
+        ).take(8)
+
+        return JSONArray().apply {
+            sorted.forEach { g ->
+                val isStar = g.awayMlbId in favs || g.homeMlbId in favs
+                val stText = when {
+                    g.isLive && g.currentInning > 0 -> "${if (g.inningHalf.startsWith("T", true)) "▲" else "▼"}${g.currentInning} (${g.outs}O)"
+                    g.isFinal -> "FINAL"
+                    else -> g.startTimeLocal.ifBlank { g.statusText }.take(10)
+                }
+                put(
+                    JSONObject().apply {
+                        put("away", g.awayAbbr)
+                        put("aR", g.awayScore)
+                        put("home", g.homeAbbr)
+                        put("hR", g.homeScore)
+                        put("st", stText)
+                        put("lvl", g.levelCode)
+                        put("live", g.isLive)
+                        put("star", isStar)
+                        put("b1", g.onFirst)
+                        put("b2", g.onSecond)
+                        put("b3", g.onThird)
+                    }
+                )
+            }
+        }
     }
 
     fun encodeStateJson(
         st: DerivedGameState?,
         pitchRules: PitchRulesConfig,
+        allGames: List<GameModel> = emptyList(),
     ): String {
+        val proArr = buildProTickerArray()
         if (st == null) {
             return JSONObject().apply {
                 put("hasActiveGame", false)
+                put("proTicker", proArr)
             }.toString()
         }
 
@@ -91,6 +163,7 @@ object WearSyncBridge {
 
         val anyRunners = st.bases.values.any { it != null }
         val clockSec = if (anyRunners) st.rules.pitchClockRunnersSec else st.rules.pitchClockEmptySec
+        val (batterTendency, defenseShiftCue) = ScoreEngine.computeBatterWristTendencyCue(st, allGames)
 
         return JSONObject().apply {
             put("hasActiveGame", true)
@@ -131,6 +204,9 @@ object WearSyncBridge {
             put("homeWp", st.homeWinProbPct)
             put("isClutch", st.isHighLeverage)
             put("lastPlay", st.playLog.lastOrNull()?.summary ?: "Ready for first pitch")
+            put("batterTendency", batterTendency)
+            put("defenseShiftCue", defenseShiftCue)
+            put("proTicker", proArr)
         }.toString()
     }
 }
