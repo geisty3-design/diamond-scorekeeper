@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PhotoCamera
@@ -48,7 +49,9 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SportsBaseball
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
@@ -91,9 +94,11 @@ import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
 import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
 import com.chadgeist.diamondscorekeeper.ui.components.AnimatedScoreNumber
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
+import com.chadgeist.diamondscorekeeper.ui.components.BullpenAndPracticeLabSheet
 import com.chadgeist.diamondscorekeeper.ui.components.DatePickerPillField
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
+import com.chadgeist.diamondscorekeeper.ui.components.FieldOpsToolkitSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
@@ -111,6 +116,7 @@ import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
 import com.chadgeist.diamondscorekeeper.util.CommandCenterBridge
 import com.chadgeist.diamondscorekeeper.util.CsvStatsExporter
+import com.chadgeist.diamondscorekeeper.util.GameHandoffManager
 import com.chadgeist.diamondscorekeeper.util.GamedayCastPublisher
 import com.chadgeist.diamondscorekeeper.util.HighlightCardExporter
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
@@ -132,6 +138,10 @@ fun GamesHomeScreen(
     var showPitchRulesSheet by remember { mutableStateOf(false) }
     var editingScheduleEvent by remember { mutableStateOf<ScheduledTeamEvent?>(null) }
     var rsvpScheduleEvent by remember { mutableStateOf<ScheduledTeamEvent?>(null) }
+    var showFieldOpsSheet by remember { mutableStateOf(false) }
+    var fieldOpsInitialTab by remember { mutableStateOf("rules") }
+    var showBullpenPracticeSheet by remember { mutableStateOf(false) }
+    var bullpenInitialTab by remember { mutableStateOf("bullpen") }
     var selectedSeasonTag by remember { mutableStateOf("") }
     var hubViewMode by remember { mutableStateOf("games") } // "games" | "standings" | "bracket" | "planner"
 
@@ -180,6 +190,19 @@ fun GamesHomeScreen(
                 if (raw.isNotBlank()) vm.importBackupJson(raw)
             }.onFailure { err ->
                 vm.showToast("Import failed: ${err.message}")
+            }
+        }
+    }
+
+    val importHandoffLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                if (raw.isNotBlank()) vm.importOrMergeGameHandoff(raw)
+            }.onFailure { err ->
+                vm.showToast("Handoff import failed: ${err.message}")
             }
         }
     }
@@ -267,6 +290,61 @@ fun GamesHomeScreen(
                     )
                 }
             }
+        }
+
+        // 1b. v12.0.0: Dugout Field Ops, Bullpen/Practice Horn Timer & Scorekeeper Handoff Strip
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SmallActionPill(
+                text = "Rules & Bat Check",
+                icon = Icons.Rounded.Gavel,
+                containerColor = Gold400,
+                contentColor = Turf950,
+                onClick = {
+                    fieldOpsInitialTab = "rules"
+                    showFieldOpsSheet = true
+                },
+            )
+            SmallActionPill(
+                text = "Bullpen & Practice",
+                icon = Icons.Rounded.Timer,
+                containerColor = BallEmerald,
+                contentColor = Turf950,
+                onClick = {
+                    bullpenInitialTab = "bullpen"
+                    showBullpenPracticeSheet = true
+                },
+            )
+            SmallActionPill(
+                text = "Relay Whiteboard",
+                icon = Icons.Rounded.Explore,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                onClick = {
+                    fieldOpsInitialTab = "whiteboard"
+                    showFieldOpsSheet = true
+                },
+            )
+            SmallActionPill(
+                text = "First-Aid & Gear",
+                icon = Icons.Rounded.CheckCircle,
+                onClick = {
+                    fieldOpsInitialTab = "bag"
+                    showFieldOpsSheet = true
+                },
+            )
+            SmallActionPill(
+                text = "Merge Handoff",
+                icon = Icons.Rounded.SwapHoriz,
+                onClick = {
+                    importHandoffLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                },
+            )
         }
 
         // 2. Photographic Matchup Poster Cards Carousel
@@ -836,6 +914,21 @@ fun GamesHomeScreen(
             TonalListTile(
                 onClick = {
                     actionSheetGame = null
+                    val awayTm = state.teams.find { it.id == g.away.teamId }
+                    val homeTm = state.teams.find { it.id == g.home.teamId }
+                    GameHandoffManager.exportAndShareHandoffPacket(context, g, awayTm, homeTm)
+                        .onFailure { vm.showToast("Handoff error: ${it.message}") }
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.SwapHoriz, contentDescription = null, tint = Gold400)
+                    Text("Beam Mid-Game Handoff (.JSON)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+
+            TonalListTile(
+                onClick = {
+                    actionSheetGame = null
                     recapSheetGame = g
                 },
             ) {
@@ -954,6 +1047,28 @@ fun GamesHomeScreen(
                 onDismiss = { rsvpScheduleEvent = null },
             )
         }
+    }
+
+    if (showFieldOpsSheet) {
+        FieldOpsToolkitSheet(
+            initialTab = fieldOpsInitialTab,
+            onDismiss = { showFieldOpsSheet = false },
+        )
+    }
+
+    if (showBullpenPracticeSheet) {
+        BullpenAndPracticeLabSheet(
+            teams = state.teams,
+            games = state.games,
+            bullpenLogs = state.bullpenLogs,
+            practicePlans = state.practicePlans,
+            initialTab = bullpenInitialTab,
+            onSaveBullpen = { vm.saveBullpenSession(it) },
+            onDeleteBullpen = { vm.deleteBullpenSession(it) },
+            onSavePracticePlan = { vm.savePracticePlan(it) },
+            onDeletePracticePlan = { vm.deletePracticePlan(it) },
+            onDismiss = { showBullpenPracticeSheet = false },
+        )
     }
 }
 

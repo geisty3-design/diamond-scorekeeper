@@ -1,0 +1,806 @@
+package com.chadgeist.diamondscorekeeper.ui.components
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Undo
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import com.chadgeist.diamondscorekeeper.domain.BullpenSessionLog
+import com.chadgeist.diamondscorekeeper.domain.GameModel
+import com.chadgeist.diamondscorekeeper.domain.PracticePlanScript
+import com.chadgeist.diamondscorekeeper.domain.PracticeStationBlock
+import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
+import com.chadgeist.diamondscorekeeper.domain.TeamModel
+import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
+import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
+import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
+import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
+import com.chadgeist.diamondscorekeeper.util.BallparkDjController
+import kotlinx.coroutines.delay
+import java.io.File
+import java.io.FileOutputStream
+import java.time.LocalDate
+import kotlin.math.roundToInt
+
+private data class LiveBullpenPitch(
+    val isStrike: Boolean,
+    val pitchType: String,
+    val mph: Int,
+)
+
+/**
+ * v12.0.0: 100% Real-Data Bullpen Session Logger & Timed Practice Plan Builder with Bluetooth Horn Timer:
+ * - Zero pre-seeded sessions or calendar clutter — everything starts clean until you record a real session
+ * - Bullpen pitches track separately from official game ERA/W-L while combining with real 7-day game workload
+ * - Practice station timer automatically fires the stadium horn over a Bluetooth dugout speaker when blocks rotate
+ */
+@Composable
+fun BullpenAndPracticeLabSheet(
+    teams: List<TeamModel>,
+    games: List<GameModel>,
+    bullpenLogs: List<BullpenSessionLog>,
+    practicePlans: List<PracticePlanScript>,
+    initialTab: String = "bullpen", // "bullpen" | "practice"
+    initialTeamId: String = "",
+    onSaveBullpen: (BullpenSessionLog) -> Unit,
+    onDeleteBullpen: (String) -> Unit,
+    onSavePracticePlan: (PracticePlanScript) -> Unit,
+    onDeletePracticePlan: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var tab by remember { mutableStateOf(initialTab) }
+
+    ProBottomSheet(
+        title = "Bullpen & Practice Station Lab",
+        subtitle = "100% Real-Data Bullpen Workload & Bluetooth Horn Practice Timer",
+        onDismiss = onDismiss,
+    ) {
+        SegmentedPillRow(
+            options = listOf(
+                "bullpen" to "Bullpen Logger",
+                "practice" to "Practice Timer",
+            ),
+            selected = tab,
+            onSelect = { tab = it },
+        )
+
+        if (tab == "bullpen") {
+            BullpenLoggerTabBody(
+                teams = teams,
+                games = games,
+                bullpenLogs = bullpenLogs,
+                initialTeamId = initialTeamId,
+                onSaveBullpen = onSaveBullpen,
+                onDeleteBullpen = onDeleteBullpen,
+            )
+        } else {
+            PracticeTimerAndBuilderTabBody(
+                practicePlans = practicePlans,
+                onSavePracticePlan = onSavePracticePlan,
+                onDeletePracticePlan = onDeletePracticePlan,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BullpenLoggerTabBody(
+    teams: List<TeamModel>,
+    games: List<GameModel>,
+    bullpenLogs: List<BullpenSessionLog>,
+    initialTeamId: String,
+    onSaveBullpen: (BullpenSessionLog) -> Unit,
+    onDeleteBullpen: (String) -> Unit,
+) {
+    var selectedTeamId by remember(teams) {
+        mutableStateOf(
+            teams.find { it.id == initialTeamId }?.id
+                ?: teams.firstOrNull { it.mlbId == 0 }?.id
+                ?: teams.firstOrNull()?.id
+                ?: ""
+        )
+    }
+    val activeTeam = teams.find { it.id == selectedTeamId }
+    var selectedPitcherId by remember(activeTeam) {
+        mutableStateOf(
+            activeTeam?.players?.firstOrNull { it.primaryPos == "P" || it.secondaryPos.contains("P") }?.id
+                ?: activeTeam?.players?.firstOrNull()?.id
+                ?: ""
+        )
+    }
+    val activePitcher = activeTeam?.players?.find { it.id == selectedPitcherId }
+
+    var activePitchType by remember {
+        mutableStateOf(if (activeTeam?.sport == "softball") "FAST" else "4SFB")
+    }
+    var moundDistFt by remember(activeTeam) {
+        mutableIntStateOf(if (activeTeam?.sport == "softball") 43 else if (activeTeam?.mlbId ?: 0 > 0) 60 else 46)
+    }
+    var radarReleaseNano by remember { mutableLongStateOf(0L) }
+    var lastRadarMph by remember { mutableIntStateOf(0) }
+    var sessionNotes by remember { mutableStateOf("") }
+    val livePitches = remember { mutableStateListOf<LiveBullpenPitch>() }
+
+    // Club & Pitcher selector
+    if (teams.isNotEmpty()) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            teams.forEach { tm ->
+                FilterChip(
+                    selected = tm.id == selectedTeamId,
+                    onClick = { selectedTeamId = tm.id },
+                    label = { Text(tm.shortName) },
+                )
+            }
+        }
+    }
+
+    if (activeTeam != null && activeTeam.players.isNotEmpty()) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            activeTeam.players.forEach { pl ->
+                FilterChip(
+                    selected = pl.id == selectedPitcherId,
+                    onClick = { selectedPitcherId = pl.id },
+                    label = { Text("#${pl.number} ${pl.name.substringAfterLast(' ')}") },
+                )
+            }
+        }
+    }
+
+    // Compute real 7-day game + bullpen throwing workload for selected pitcher
+    val sevenDayCutoff = remember { LocalDate.now().minusDays(7).toString() }
+    val gamePitches7d = remember(selectedPitcherId, games) {
+        if (selectedPitcherId.isBlank()) 0
+        else games.filter { it.date >= sevenDayCutoff }.sumOf { g ->
+            val st = ScoreEngine.deriveGameState(g)
+            (st.away.pitcherStats[selectedPitcherId]?.pitches ?: 0) +
+                (st.home.pitcherStats[selectedPitcherId]?.pitches ?: 0)
+        }
+    }
+    val bullpenPitches7d = remember(selectedPitcherId, bullpenLogs) {
+        if (selectedPitcherId.isBlank()) 0
+        else bullpenLogs.filter { it.pitcherId == selectedPitcherId && it.date >= sevenDayCutoff }.sumOf { it.pitches }
+    }
+
+    val totalCount = livePitches.size
+    val strikeCount = livePitches.count { it.isStrike }
+    val ballCount = totalCount - strikeCount
+    val strikePct = if (totalCount > 0) (strikeCount * 100) / totalCount else 0
+    val peakMph = livePitches.maxOfOrNull { it.mph } ?: 0
+
+    // Live Bullpen Scoreboard Banner
+    ExpressiveHeroCard(contentPadding = PaddingValues(14.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                StatusCapsule(
+                    text = "PRACTICE BULLPEN • DOES NOT AFFECT GAME ERA",
+                    containerColor = Gold400,
+                    contentColor = Turf950,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = activePitcher?.let { "#${it.number} ${it.name}" } ?: "Select Pitcher",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                    text = "7-Day Real Workload: ${gamePitches7d}G + ${bullpenPitches7d + totalCount}BP = ${gamePitches7d + bullpenPitches7d + totalCount} Pitches",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Turf100,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = "$totalCount P",
+                    fontSize = 28.sp,
+                    color = Gold400,
+                    fontWeight = FontWeight.Black,
+                )
+                Text(
+                    text = "${strikeCount}S - ${ballCount}B ($strikePct%)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = BallEmerald,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+
+    // Pitch Type & Optional Tap-Tap Pocket Radar Row
+    TonalListTile {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val types = if (activeTeam?.sport == "softball") {
+                listOf("FAST", "CHANGE", "DROP", "RISE", "CURVE")
+            } else {
+                listOf("4SFB", "2SFB", "CH", "CB", "SL", "CUT")
+            }
+            types.forEach { pt ->
+                FilterChip(
+                    selected = activePitchType == pt,
+                    onClick = { activePitchType = pt },
+                    label = { Text(pt) },
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(46 to "46ft", 50 to "50ft", 60 to "60.5ft", 43 to "43ft").forEach { (ft, lbl) ->
+                    SmallActionPill(
+                        text = lbl,
+                        containerColor = if (moundDistFt == ft) Gold400 else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = if (moundDistFt == ft) Turf950 else MaterialTheme.colorScheme.onSurface,
+                        onClick = { moundDistFt = ft },
+                    )
+                }
+            }
+            SmallActionPill(
+                text = when {
+                    radarReleaseNano > 0L -> "Tap Glove!"
+                    lastRadarMph > 0 -> "${lastRadarMph} MPH"
+                    else -> "Radar"
+                },
+                icon = Icons.Rounded.Speed,
+                containerColor = if (radarReleaseNano > 0L) OutCrimson else BallEmerald.copy(alpha = 0.25f),
+                contentColor = if (radarReleaseNano > 0L) Color.White else MaterialTheme.colorScheme.onSurface,
+                onClick = {
+                    if (radarReleaseNano == 0L) {
+                        radarReleaseNano = System.nanoTime()
+                    } else {
+                        val sec = (System.nanoTime() - radarReleaseNano) / 1_000_000_000.0
+                        radarReleaseNano = 0L
+                        val exactDist = if (moundDistFt == 60) 60.5 else moundDistFt.toDouble()
+                        if (sec in 0.22..1.60) {
+                            lastRadarMph = ((exactDist / sec) * 0.681818 * 1.07).roundToInt().coerceIn(25, 105)
+                        }
+                    }
+                },
+            )
+        }
+
+        // Big Tactile STRIKE / BALL / UNDO Buttons
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            ExpressivePrimaryButton(
+                text = "STRIKE (+1)",
+                containerColor = Gold400,
+                contentColor = Turf950,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    livePitches.add(LiveBullpenPitch(true, activePitchType, lastRadarMph))
+                    lastRadarMph = 0
+                },
+            )
+            ExpressivePrimaryButton(
+                text = "BALL (+1)",
+                containerColor = BallEmerald,
+                contentColor = Turf950,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    livePitches.add(LiveBullpenPitch(false, activePitchType, lastRadarMph))
+                    lastRadarMph = 0
+                },
+            )
+        }
+
+        ModernTextField(
+            value = sessionNotes,
+            onValueChange = { sessionNotes = it },
+            label = "Coaching notes (optional, e.g. outer-half fastball command)",
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SmallActionPill(
+                text = "Undo",
+                icon = Icons.Rounded.Undo,
+                enabled = livePitches.isNotEmpty(),
+                onClick = { if (livePitches.isNotEmpty()) livePitches.removeAt(livePitches.lastIndex) },
+            )
+            ExpressivePrimaryButton(
+                text = "Save Bullpen Session ($totalCount P)",
+                icon = Icons.Rounded.Check,
+                enabled = activePitcher != null && totalCount > 0,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    val p = activePitcher ?: return@ExpressivePrimaryButton
+                    val tm = activeTeam ?: return@ExpressivePrimaryButton
+                    val mix = livePitches.groupingBy { it.pitchType }.eachCount()
+                        .entries.joinToString(" • ") { "${it.key}: ${it.value}" }
+                    onSaveBullpen(
+                        BullpenSessionLog(
+                            id = "bp_${System.currentTimeMillis()}",
+                            date = ScoreEngine.todayIso(),
+                            teamId = tm.id,
+                            teamShort = tm.shortName,
+                            pitcherId = p.id,
+                            pitcherNumber = p.number,
+                            pitcherName = p.name,
+                            pitches = totalCount,
+                            strikes = strikeCount,
+                            balls = ballCount,
+                            peakMph = peakMph,
+                            pitchMixSummary = mix,
+                            notes = sessionNotes.trim(),
+                        )
+                    )
+                    livePitches.clear()
+                    sessionNotes = ""
+                },
+            )
+        }
+    }
+
+    // Logged Bullpen History (100% Real Recorded Sessions Only)
+    Text("Recorded Bullpen History", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+    if (bullpenLogs.isEmpty()) {
+        TonalListTile {
+            Text(
+                text = "No bullpen sessions logged yet — tap STRIKE / BALL above during your next bullpen to track real arm workload.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    } else {
+        bullpenLogs.forEach { log ->
+            TonalListTile {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${log.date} • [${log.teamShort}] #${log.pitcherNumber} ${log.pitcherName}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        val mphTag = if (log.peakMph > 0) " • Peak ${log.peakMph} MPH" else ""
+                        Text(
+                            text = "${log.pitches} P (${log.strikes}S - ${log.balls}B • ${log.strikePct}% strikes)$mphTag",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (log.pitchMixSummary.isNotBlank()) {
+                            Text(log.pitchMixSummary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (log.notes.isNotBlank()) {
+                            Text(log.notes, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    SmallActionPill(
+                        text = "Del",
+                        icon = Icons.Rounded.Delete,
+                        onClick = { onDeleteBullpen(log.id) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PracticeTimerAndBuilderTabBody(
+    practicePlans: List<PracticePlanScript>,
+    onSavePracticePlan: (PracticePlanScript) -> Unit,
+    onDeletePracticePlan: (String) -> Unit,
+) {
+    val context = LocalContext.current
+
+    // Live Station Countdown State
+    var runningPlan by remember { mutableStateOf<PracticePlanScript?>(null) }
+    var currentBlockIdx by remember { mutableIntStateOf(0) }
+    var remainingSec by remember { mutableIntStateOf(0) }
+    var timerPaused by remember { mutableStateOf(true) }
+
+    LaunchedEffect(runningPlan, currentBlockIdx, timerPaused) {
+        val plan = runningPlan ?: return@LaunchedEffect
+        if (timerPaused || plan.blocks.isEmpty()) return@LaunchedEffect
+        while (!timerPaused && remainingSec > 0) {
+            delay(1000L)
+            remainingSec -= 1
+            if (remainingSec == 0) {
+                // Blast stadium horn over Bluetooth dugout speaker on station rotation!
+                BallparkDjController.playStinger(context, "hr_horn", "🚨 ROTATE STATIONS!")
+                if (currentBlockIdx + 1 < plan.blocks.size) {
+                    currentBlockIdx += 1
+                    remainingSec = plan.blocks[currentBlockIdx].durationMin * 60
+                } else {
+                    timerPaused = true
+                }
+            }
+        }
+    }
+
+    // 1. Live On-Field Bluetooth Horn Countdown Card (when a plan is loaded)
+    runningPlan?.let { active ->
+        val curBlk = active.blocks.getOrNull(currentBlockIdx)
+        val nextBlk = active.blocks.getOrNull(currentBlockIdx + 1)
+        ExpressiveHeroCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusCapsule(
+                    text = "STATION ${currentBlockIdx + 1} OF ${active.blocks.size}",
+                    containerColor = Gold400,
+                    contentColor = Turf950,
+                )
+                SmallActionPill(
+                    text = "🔊 Horn",
+                    containerColor = Color.White.copy(alpha = 0.18f),
+                    contentColor = Color.White,
+                    onClick = { BallparkDjController.playStinger(context, "hr_horn", "🚨 ROTATE STATIONS!") },
+                )
+            }
+            Text(
+                text = curBlk?.title ?: active.title,
+                style = MaterialTheme.typography.titleLarge,
+                color = Color.White,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            Text(
+                text = "%02d:%02d".format(remainingSec / 60, remainingSec % 60),
+                fontSize = 44.sp,
+                color = Gold400,
+                fontWeight = FontWeight.Black,
+            )
+            if (nextBlk != null) {
+                Text(
+                    text = "On Deck: ${nextBlk.title} (${nextBlk.durationMin}m)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Turf100,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmallActionPill(
+                    text = if (timerPaused) "Start Clock" else "Pause",
+                    icon = if (timerPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                    containerColor = BallEmerald,
+                    contentColor = Turf950,
+                    onClick = { timerPaused = !timerPaused },
+                )
+                if (nextBlk != null) {
+                    SmallActionPill(
+                        text = "Next Station",
+                        icon = Icons.Rounded.SkipNext,
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                        onClick = {
+                            BallparkDjController.playStinger(context, "hr_horn", "🚨 ROTATE STATIONS!")
+                            currentBlockIdx += 1
+                            remainingSec = nextBlk.durationMin * 60
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    // 2. Manual Practice Plan Builder
+    var planTitle by remember { mutableStateOf("") }
+    var planDate by remember { mutableStateOf(ScoreEngine.nextOpenPracticeDate(ScoreEngine.todayIso())) }
+    var stationName by remember { mutableStateOf("") }
+    var stationMin by remember { mutableStateOf("15") }
+    var stationFocus by remember { mutableStateOf("") }
+    val draftBlocks = remember { mutableStateListOf<PracticeStationBlock>() }
+
+    val protectedDayNote = remember(planDate) { ScoreEngine.isProtectedScheduleDay(planDate) }
+
+    TonalListTile {
+        Text("Build Custom Practice Script", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+        ModernTextField(
+            value = planTitle,
+            onValueChange = { planTitle = it },
+            label = "Practice Title (e.g. Saturday 90-Min Infield & Situational)",
+            modifier = Modifier.fillMaxWidth(),
+        )
+        DatePickerPillField(
+            label = "Practice Date",
+            dateIso = planDate,
+            onDateSelected = { planDate = it },
+        )
+        if (protectedDayNote != null) {
+            Text(
+                text = "Protected Day Reminder: $protectedDayNote — consider moving to ${ScoreEngine.nextOpenPracticeDate(planDate)}.",
+                style = MaterialTheme.typography.labelSmall,
+                color = OutCrimson,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+
+        // Optional 1-tap drill block adders (only added when explicitly tapped!)
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            listOf(
+                Triple("Dynamic Warmup & Bands", 10, "High knees, hip openers, arm circles"),
+                Triple("Throwing Progression & Long Toss", 12, "4-seam grip, chest-high relay targets"),
+                Triple("3-Station IF / OF / Cage Rotation", 30, "10m per station • Quick horn transitions"),
+                Triple("1st & 3rd + Bunt Coverage Live", 18, "Cut-off communication & P backing up Home"),
+                Triple("2-Out Situational Baserunning", 10, "Home-to-1B & Dirt-Ball Reads"),
+            ).forEach { (t, mins, note) ->
+                SmallActionPill(
+                    text = "+ ${t.take(16)} (${mins}m)",
+                    onClick = {
+                        draftBlocks.add(
+                            PracticeStationBlock("blk_${System.nanoTime()}", t, mins, note)
+                        )
+                    },
+                )
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            ModernTextField(
+                value = stationName,
+                onValueChange = { stationName = it },
+                label = "Custom Station",
+                modifier = Modifier.weight(1.5f),
+            )
+            ModernTextField(
+                value = stationMin,
+                onValueChange = { stationMin = it.filter(Char::isDigit).take(2) },
+                label = "Min",
+                modifier = Modifier.width(68.dp),
+            )
+            SmallActionPill(
+                text = "Add",
+                icon = Icons.Rounded.Add,
+                containerColor = Gold400,
+                contentColor = Turf950,
+                enabled = stationName.isNotBlank(),
+                onClick = {
+                    draftBlocks.add(
+                        PracticeStationBlock(
+                            id = "blk_${System.nanoTime()}",
+                            title = stationName.trim(),
+                            durationMin = (stationMin.toIntOrNull() ?: 12).coerceIn(1, 90),
+                            focusNotes = stationFocus.trim(),
+                        )
+                    )
+                    stationName = ""
+                    stationFocus = ""
+                },
+            )
+        }
+
+        draftBlocks.forEachIndexed { idx, blk ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${idx + 1}. ${blk.title} (${blk.durationMin}m)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                SmallActionPill(text = "×", onClick = { draftBlocks.removeAt(idx) })
+            }
+        }
+
+        ExpressivePrimaryButton(
+            text = "Save Practice Script (${draftBlocks.sumOf { it.durationMin }} Min)",
+            icon = Icons.Rounded.Check,
+            enabled = draftBlocks.isNotEmpty(),
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                val saved = PracticePlanScript(
+                    id = "prac_${System.currentTimeMillis()}",
+                    title = planTitle.trim().ifBlank { "Practice Plan (${draftBlocks.sumOf { it.durationMin }}m)" },
+                    date = planDate,
+                    blocks = draftBlocks.toList(),
+                )
+                onSavePracticePlan(saved)
+                runningPlan = saved
+                currentBlockIdx = 0
+                remainingSec = (saved.blocks.firstOrNull()?.durationMin ?: 10) * 60
+                timerPaused = true
+                draftBlocks.clear()
+                planTitle = ""
+            },
+        )
+    }
+
+    // 3. Saved Practice Plans
+    if (practicePlans.isNotEmpty()) {
+        Text("Saved Practice Plans", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+        practicePlans.forEach { p ->
+            TonalListTile {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(p.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                        Text(
+                            text = "${p.date} • ${p.blocks.size} Stations • ${p.totalMinutes} Min Total",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SmallActionPill(
+                            text = "Timer",
+                            icon = Icons.Rounded.PlayArrow,
+                            containerColor = BallEmerald,
+                            contentColor = Turf950,
+                            onClick = {
+                                runningPlan = p
+                                currentBlockIdx = 0
+                                remainingSec = (p.blocks.firstOrNull()?.durationMin ?: 10) * 60
+                                timerPaused = false
+                            },
+                        )
+                        SmallActionPill(
+                            text = "PDF",
+                            icon = Icons.Rounded.PictureAsPdf,
+                            containerColor = Gold400,
+                            contentColor = Turf950,
+                            onClick = { sharePracticePlanPdf(context, p) },
+                        )
+                        SmallActionPill(
+                            text = "×",
+                            onClick = { onDeletePracticePlan(p.id) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun sharePracticePlanPdf(context: Context, plan: PracticePlanScript) {
+    runCatching {
+        val doc = PdfDocument()
+        val pageInfo = PdfDocument.PageInfo.Builder(612, 792, 1).create()
+        val page = doc.startPage(pageInfo)
+        val c = page.canvas
+        c.drawColor(AndroidColor.WHITE)
+
+        val hdrBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.rgb(11, 38, 27) }
+        c.drawRoundRect(RectF(28f, 24f, 584f, 96f), 12f, 12f, hdrBg)
+
+        val goldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.rgb(243, 190, 88)
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 11f
+        }
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.WHITE
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 20f
+        }
+        c.drawText("ASSISTANT COACH PRACTICE STATION SHEET  •  ${plan.date}", 44f, 48f, goldPaint)
+        c.drawText("${plan.title} (${plan.totalMinutes} Min)", 44f, 76f, titlePaint)
+
+        var y = 132f
+        var elapsed = 0
+        val rowBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.rgb(15, 23, 42)
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 13.5f
+        }
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.rgb(71, 85, 105)
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            textSize = 11.5f
+        }
+
+        plan.blocks.forEachIndexed { idx, blk ->
+            val window = "%02d:%02d – %02d:%02d".format(
+                elapsed / 60,
+                elapsed % 60,
+                (elapsed + blk.durationMin) / 60,
+                (elapsed + blk.durationMin) % 60,
+            )
+            elapsed += blk.durationMin
+
+            c.drawRoundRect(
+                RectF(28f, y - 18f, 584f, y + 36f),
+                10f,
+                10f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.rgb(241, 245, 249) },
+            )
+            c.drawText("STATION ${idx + 1} (${blk.durationMin}m • $window):  ${blk.title}", 42f, y + 2f, rowBold)
+            if (blk.focusNotes.isNotBlank()) {
+                c.drawText("Focus: ${blk.focusNotes}", 42f, y + 22f, subPaint)
+            }
+            y += 66f
+        }
+
+        doc.finishPage(page)
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val outFile = File(dir, "PracticePlan_${plan.date}.pdf")
+        FileOutputStream(outFile).use { doc.writeTo(it) }
+        doc.close()
+
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, plan.title)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(share, "Share Assistant Coach Practice PDF"))
+    }
+}

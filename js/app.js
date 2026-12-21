@@ -16,7 +16,7 @@ const accentBtn = document.getElementById('accent-cycle-btn');
 const updateBtn = document.getElementById('app-update-btn');
 const offlineBadge = document.getElementById('offline-badge');
 
-const APP_VERSION = '11.1.0';
+const APP_VERSION = '12.0.0';
 const GITHUB_REPO = 'geisty3-design/diamond-scorekeeper';
 const COMMAND_CENTER_URL = 'https://geisty3-design.github.io/geist-command-center/';
 const bottomNav = document.getElementById('bottom-nav');

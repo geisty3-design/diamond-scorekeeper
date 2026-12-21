@@ -13,13 +13,17 @@ import androidx.core.content.ContextCompat
 import com.chadgeist.diamondscorekeeper.MainActivity
 import com.chadgeist.diamondscorekeeper.R
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
+import com.chadgeist.diamondscorekeeper.domain.ProAlertPrefs
 import com.chadgeist.diamondscorekeeper.network.ScheduledProGame
 import com.chadgeist.diamondscorekeeper.wearsync.WearSyncBridge
 import com.chadgeist.diamondscorekeeper.widget.DiamondScoreWidgetProvider
+import kotlin.math.abs
 
 object LiveScoreNotifier {
 
     private const val CHANNEL_ID = "diamond_live_score"
+    private const val ALERT_CHANNEL_ID = "diamond_pro_alerts"
+    private const val ALERT_PREFS = "diamond_pro_alert_dedup"
     private const val NOTIF_ID = 4105
     private const val PRO_NOTIF_ID = 4106
 
@@ -150,5 +154,118 @@ object LiveScoreNotifier {
     fun cancelPinnedProGame(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.cancel(PRO_NOTIF_ID)
+    }
+
+    /**
+     * v12.0.0: Zero-Spam Opt-In MLB & MiLB Milestone Alerts for Starred Clubs.
+     * Fires ONLY when [prefs.enabled] is explicitly turned on by the user, and deduplicates each milestone!
+     */
+    fun evaluateOptInProAlerts(
+        context: Context,
+        games: List<ScheduledProGame>,
+        favoriteIds: Set<Int>,
+        prefs: ProAlertPrefs,
+    ) {
+        if (!prefs.enabled) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                return
+            }
+        }
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(ALERT_CHANNEL_ID) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    ALERT_CHANNEL_ID,
+                    "Starred MLB & MiLB Milestones",
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply {
+                    description = "Zero-spam alerts strictly for your starred MLB & MiLB clubs"
+                }
+            )
+        }
+
+        val dedup = context.getSharedPreferences(ALERT_PREFS, Context.MODE_PRIVATE)
+        games.forEach { g ->
+            val isStarred = g.awayMlbId in favoriteIds || g.homeMlbId in favoriteIds
+            if (prefs.firstPitchAndFinal && isStarred) {
+                if (g.isLive && g.currentInning == 1) {
+                    fireOnce(
+                        context = context,
+                        nm = nm,
+                        dedup = dedup,
+                        key = "fp_${g.dateIso}_${g.gamePk}",
+                        notifId = 5000 + (g.gamePk % 400).toInt(),
+                        title = "⚾ First Pitch: ${g.awayAbbr} @ ${g.homeAbbr}",
+                        body = "${g.awayName} at ${g.homeName} is underway (${g.venueName}).",
+                    )
+                } else if (g.isFinal) {
+                    fireOnce(
+                        context = context,
+                        nm = nm,
+                        dedup = dedup,
+                        key = "fin_${g.dateIso}_${g.gamePk}",
+                        notifId = 5400 + (g.gamePk % 400).toInt(),
+                        title = "FINAL: ${g.awayAbbr} ${g.awayScore}, ${g.homeAbbr} ${g.homeScore}",
+                        body = g.decisionSummary.ifBlank { "${g.awayName} at ${g.homeName} (${g.levelCode})" },
+                    )
+                }
+            }
+
+            if (prefs.closeLateGame && isStarred && g.isLive && g.currentInning >= 8 && abs(g.awayScore - g.homeScore) <= 2) {
+                fireOnce(
+                    context = context,
+                    nm = nm,
+                    dedup = dedup,
+                    key = "close_${g.dateIso}_${g.gamePk}",
+                    notifId = 5800 + (g.gamePk % 400).toInt(),
+                    title = "🔥 Close Late: ${g.awayAbbr} ${g.awayScore} — ${g.homeAbbr} ${g.homeScore} (${g.inningHalf} ${g.currentInning})",
+                    body = "Tight late-inning battle at ${g.venueName}.",
+                )
+            }
+
+            if (prefs.noHitterWatch && g.isLive && g.currentInning >= 6 && (g.awayHits == 0 || g.homeHits == 0)) {
+                val noHitSide = if (g.awayHits == 0) "${g.homeAbbr} pitching" else "${g.awayAbbr} pitching"
+                fireOnce(
+                    context = context,
+                    nm = nm,
+                    dedup = dedup,
+                    key = "nohit_${g.dateIso}_${g.gamePk}",
+                    notifId = 6200 + (g.gamePk % 400).toInt(),
+                    title = "🚨 No-Hit Watch (${g.inningHalf} ${g.currentInning}): ${g.awayAbbr} ${g.awayScore} — ${g.homeAbbr} ${g.homeScore}",
+                    body = "$noHitSide has allowed 0 hits through ${g.currentInning - 1}+ innings!",
+                )
+            }
+        }
+    }
+
+    private fun fireOnce(
+        context: Context,
+        nm: NotificationManager,
+        dedup: android.content.SharedPreferences,
+        key: String,
+        notifId: Int,
+        title: String,
+        body: String,
+    ) {
+        if (dedup.getBoolean(key, false)) return
+        dedup.edit().putBoolean(key, true).apply()
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            notifId,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val n = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+        nm.notify(notifId, n)
     }
 }

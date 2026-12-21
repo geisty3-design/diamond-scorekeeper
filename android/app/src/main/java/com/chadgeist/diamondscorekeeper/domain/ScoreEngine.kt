@@ -3368,4 +3368,225 @@ object ScoreEngine {
         }
         return tendencyLine to defenseCue
     }
+
+    // =========================================================================
+    // v12.0.0: 100% REAL-DATA OPPONENT POSITIONING & COUNT-LEVERAGE ANALYTICS
+    // =========================================================================
+
+    fun buildOpponentPositioningRows(
+        opponent: TeamModel,
+        allGames: List<GameModel>,
+    ): List<OpponentPositioningRow> {
+        fun normKey(num: String, nm: String) = "${num.trim()}|${nm.trim().lowercase(Locale.US)}"
+
+        return opponent.players.map { pl ->
+            val targetKey = normKey(pl.number, pl.name)
+            val matchingIds = mutableSetOf(pl.id)
+
+            allGames.forEach { g ->
+                (g.away.roster + g.away.lineup + g.home.roster + g.home.lineup).forEach { sl ->
+                    if (sl.playerId == pl.id || normKey(sl.number, sl.name) == targetKey) {
+                        matchingIds.add(sl.playerId)
+                    }
+                }
+            }
+
+            var pa = 0
+            var ab = 0
+            var hits = 0
+            var k = 0
+            var bb = 0
+            var sb = 0
+            var cs = 0
+            var leftBip = 0
+            var centerBip = 0
+            var rightBip = 0
+
+            allGames.forEach { g ->
+                val st = deriveGameState(g)
+                listOf(st.away, st.home).forEach { side ->
+                    matchingIds.forEach { pid ->
+                        side.batterStats[pid]?.let { bs ->
+                            pa += bs.pa
+                            ab += bs.ab
+                            hits += bs.h
+                            k += bs.k
+                            bb += bs.bb
+                            sb += bs.sb
+                            cs += bs.cs
+                        }
+                    }
+                }
+                st.playLog.forEach { entry ->
+                    if (entry.batterPlayerId in matchingIds && entry.sprayX != null) {
+                        when {
+                            entry.sprayX < 0.38f -> leftBip++
+                            entry.sprayX > 0.62f -> rightBip++
+                            else -> centerBip++
+                        }
+                    }
+                }
+            }
+
+            val bip = leftBip + centerBip + rightBip
+            val note = when {
+                pa == 0 && bip == 0 -> "No prior at-bats recorded"
+                bip == 0 -> "$pa real PA recorded (no spray location logged)"
+                bip >= 2 && leftBip * 100 / bip >= 55 -> "Shade LF / 3B Line ($leftBip/$bip BIP Left)"
+                bip >= 2 && rightBip * 100 / bip >= 55 -> "Shade RF / 1B Line ($rightBip/$bip BIP Right)"
+                bip >= 2 && centerBip * 100 / bip >= 52 -> "Pinch Up Middle ($centerBip/$bip BIP Center)"
+                else -> "Balanced spray ($leftBip L / $centerBip C / $rightBip R) — standard depth"
+            }.let { base ->
+                if (sb >= 2) "$base • Steal Threat ($sb-${sb + cs} SB)" else base
+            }
+
+            OpponentPositioningRow(
+                playerId = pl.id,
+                number = pl.number,
+                name = pl.name,
+                bats = pl.bats,
+                pa = pa,
+                ab = ab,
+                hits = hits,
+                k = k,
+                bb = bb,
+                sb = sb,
+                cs = cs,
+                bipCount = bip,
+                leftCount = leftBip,
+                centerCount = centerBip,
+                rightCount = rightBip,
+                positioningNote = note,
+            )
+        }
+    }
+
+    /**
+     * Computes 100% real pitch-by-pitch Count-Leverage & Pitch-Mix breakdown for [pitchingSideKey] ("away" | "home").
+     * Zero estimated numbers — buckets with 0 recorded pitches render "—" cleanly.
+     */
+    fun buildCountLeverageReport(
+        game: GameModel,
+        pitchingSideKey: String,
+    ): CountLeverageReport {
+        class BucketAcc(
+            val label: String,
+            var pitches: Int = 0,
+            var strikes: Int = 0,
+            var abDone: Int = 0,
+            var hits: Int = 0,
+        )
+
+        class MixAcc(
+            var thrown: Int = 0,
+            var strikes: Int = 0,
+            var whiffs: Int = 0,
+            var maxMph: Int = 0,
+        )
+
+        val bFirst = BucketAcc("First Pitch (0-0)")
+        val bPitcherAhead = BucketAcc("Pitcher Ahead (0-1, 0-2, 1-2)")
+        val bHitterAhead = BucketAcc("Hitter Ahead (1-0, 2-0, 2-1, 3-1)")
+        val bTwoStrike = BucketAcc("2-Strike Putaway (0-2, 1-2, 2-2, 3-2)")
+        val bFull = BucketAcc("Full Count (3-2)")
+
+        val mixMap = linkedMapOf<String, MixAcc>()
+        var totalTracked = 0
+        var fps = 0
+        var fpsOpp = 0
+
+        val running = mutableListOf<GameEvent>()
+        game.events.forEach { ev ->
+            val snap = deriveGameState(game.copy(events = running.toList()))
+            val defenseSide = if (snap.half == "top") "home" else "away"
+
+            if (defenseSide == pitchingSideKey) {
+                val b = snap.balls
+                val s = snap.strikes
+                val matchingBuckets = buildList {
+                    if (b == 0 && s == 0) add(bFirst)
+                    if ((b == 0 && s >= 1) || (b == 1 && s == 2)) add(bPitcherAhead)
+                    if ((b >= 1 && s == 0) || (b == 2 && s == 1) || (b == 3 && s == 1)) add(bHitterAhead)
+                    if (s == 2) add(bTwoStrike)
+                    if (b == 3 && s == 2) add(bFull)
+                }
+
+                if (ev.type == "PITCH") {
+                    totalTracked++
+                    val isStr = ev.call != "BALL"
+                    if (b == 0 && s == 0) {
+                        fpsOpp++
+                        if (isStr) fps++
+                    }
+                    matchingBuckets.forEach { acc ->
+                        acc.pitches++
+                        if (isStr) acc.strikes++
+                    }
+                    val pType = ev.pitchType.ifBlank { "UNSPECIFIED" }
+                    val mAcc = mixMap.getOrPut(pType) { MixAcc() }
+                    mAcc.thrown++
+                    if (isStr) mAcc.strikes++
+                    if (ev.call == "SWINGING_STRIKE") mAcc.whiffs++
+                    if (ev.velocityMph > mAcc.maxMph) mAcc.maxMph = ev.velocityMph
+                } else if (ev.type == "PLAY" && !ev.fromQuickMode) {
+                    val isHit = ev.code in setOf("1B", "2B", "3B", "HR")
+                    val isWalkOrSac = ev.code in setOf("BB", "IBB", "HBP", "SAC", "SF", "CI")
+                    totalTracked++
+                    if (b == 0 && s == 0) {
+                        fpsOpp++
+                        if (ev.code !in setOf("BB", "IBB", "HBP")) fps++
+                    }
+                    matchingBuckets.forEach { acc ->
+                        acc.pitches++
+                        if (ev.code != "BB" && ev.code != "HBP") acc.strikes++
+                        if (!isWalkOrSac) {
+                            acc.abDone++
+                            if (isHit) acc.hits++
+                        }
+                    }
+                    if (ev.pitchType.isNotBlank()) {
+                        val mAcc = mixMap.getOrPut(ev.pitchType) { MixAcc() }
+                        mAcc.thrown++
+                        if (ev.code != "BB" && ev.code != "HBP") mAcc.strikes++
+                        if (ev.code == "K" || ev.code == "D3K") mAcc.whiffs++
+                        if (ev.velocityMph > mAcc.maxMph) mAcc.maxMph = ev.velocityMph
+                    }
+                }
+            }
+            running.add(ev)
+        }
+
+        val bucketRows = listOf(bFirst, bPitcherAhead, bHitterAhead, bTwoStrike, bFull).map { acc ->
+            CountLeverageBucket(
+                label = acc.label,
+                pitchesTracked = acc.pitches,
+                strikesTracked = acc.strikes,
+                strikePctText = if (acc.pitches > 0) "${(acc.strikes * 100) / acc.pitches}%" else "—",
+                ballsInPlayOrPa = acc.abDone,
+                hitsAllowed = acc.hits,
+                battingAvgAgainstText = if (acc.abDone > 0) fmtRate(acc.hits.toDouble(), acc.abDone.toDouble()) else "—",
+            )
+        }
+
+        val mixRows = mixMap.entries
+            .sortedByDescending { it.value.thrown }
+            .map { (pt, m) ->
+                PitchMixEffectivenessRow(
+                    pitchType = pt,
+                    totalThrown = m.thrown,
+                    strikes = m.strikes,
+                    whiffs = m.whiffs,
+                    strikePctText = if (m.thrown > 0) "${(m.strikes * 100) / m.thrown}%" else "—",
+                    peakMph = m.maxMph,
+                )
+            }
+
+        return CountLeverageReport(
+            totalTrackedPitches = totalTracked,
+            firstPitchStrikes = fps,
+            firstPitchOpportunities = fpsOpp,
+            buckets = bucketRows,
+            pitchMixRows = mixRows,
+        )
+    }
 }

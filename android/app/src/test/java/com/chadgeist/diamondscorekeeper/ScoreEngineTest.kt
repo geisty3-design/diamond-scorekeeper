@@ -454,4 +454,76 @@ class ScoreEngineTest {
         assertTrue(tendency.isNotBlank())
         assertTrue(shift.isNotBlank())
     }
+
+    @Test
+    fun v120_fieldOpsBatChecker_handoffMerge_countLeverage_andOpponentPositioning_useOnlyRealData() {
+        // 1. Offline Rulebook & Bat-Stamp Legality Checker
+        assertEquals(12, com.chadgeist.diamondscorekeeper.domain.FieldOpsReference.RULE_TOPICS.size)
+        val illegalUsssaInLL = com.chadgeist.diamondscorekeeper.domain.FieldOpsReference.checkBatLegality("LL_MAJORS", "USSSA_115", -10)
+        assertFalse(illegalUsssaInLL.isLegal)
+        val legalUsaInLL = com.chadgeist.diamondscorekeeper.domain.FieldOpsReference.checkBatLegality("LL_MAJORS", "USABAT", -10)
+        assertTrue(legalUsaInLL.isLegal)
+        val legalBbcorHs = com.chadgeist.diamondscorekeeper.domain.FieldOpsReference.checkBatLegality("NFHS_HS", "BBCOR", -3)
+        assertTrue(legalBbcorHs.isLegal)
+        val illegalDrop5Hs = com.chadgeist.diamondscorekeeper.domain.FieldOpsReference.checkBatLegality("NFHS_HS", "BBCOR", -5)
+        assertFalse(illegalDrop5Hs.isLegal)
+
+        // 2. Zero-Spam Opt-In ProAlertPrefs defaults strictly to disabled
+        val defaultAlerts = com.chadgeist.diamondscorekeeper.domain.ProAlertPrefs()
+        assertFalse(defaultAlerts.enabled)
+
+        // 3. Real-Data Count-Leverage & Pitch-Mix + Opponent Positioning + Mid-Game Handoff JSON
+        val rules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules
+        val game = GameModel(
+            id = "g_v12_real",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = rules,
+            date = "2026-06-22",
+            location = "Frontier Field 2",
+            away = sampleSide("Frontier Hawks", "FRN"),
+            home = sampleSide("Valley Eagles", "VAL"),
+            events = listOf(
+                GameEvent(type = "PITCH", call = "SWINGING_STRIKE", pitchType = "4-SEAM", velocityMph = 61),
+                GameEvent(type = "PLAY", code = "1B", batterTo = 1, sprayX = 0.22f, sprayY = 0.35f, pitchType = "CHANGE", velocityMph = 53),
+                GameEvent(type = "PLAY", code = "2B", batterTo = 2, sprayX = 0.20f, sprayY = 0.28f, pitchType = "4-SEAM", velocityMph = 62),
+            ),
+        )
+
+        val countReport = ScoreEngine.buildCountLeverageReport(game, "home")
+        assertEquals(3, countReport.totalTrackedPitches)
+        assertEquals(2, countReport.firstPitchOpportunities)
+        assertEquals(2, countReport.firstPitchStrikes)
+        // Untracked Full Count (3-2) bucket renders honest "—" with 0 pitches
+        val fullBucket = countReport.buckets.first { it.label.startsWith("Full Count") }
+        assertEquals(0, fullBucket.pitchesTracked)
+        assertEquals("—", fullBucket.strikePctText)
+        assertEquals("—", fullBucket.battingAvgAgainstText)
+        assertEquals(62, countReport.pitchMixRows.first { it.pitchType == "4-SEAM" }.peakMph)
+
+        // Opponent positioning: Batter 1 has 1 left-field hit; unscored Batter 9 prints honest "No prior at-bats recorded"
+        val oppTeam = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_FRN",
+            name = "Frontier Hawks",
+            shortName = "FRN",
+            players = (1..9).map { idx ->
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel(
+                    id = "FRN_p$idx",
+                    number = "$idx",
+                    name = "FRN Batter $idx",
+                    bats = "R",
+                    primaryPos = "CF",
+                )
+            },
+        )
+        val posRows = ScoreEngine.buildOpponentPositioningRows(oppTeam, listOf(game))
+        assertEquals("No prior at-bats recorded", posRows.last().positioningNote)
+        assertEquals(1, posRows.first().hits)
+
+        // Mid-game handoff JSON round-trip preserves exact event count & roster
+        val handoffJson = com.chadgeist.diamondscorekeeper.util.GameHandoffManager.buildHandoffJson(game, oppTeam, null)
+        val (parsedGameEntity, parsedTeams) = com.chadgeist.diamondscorekeeper.util.GameHandoffManager.parseHandoffJson(handoffJson)
+        assertEquals(3, parsedGameEntity.toModel().events.size)
+        assertEquals(1, parsedTeams.size)
+    }
 }

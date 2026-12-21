@@ -1143,3 +1143,186 @@ data class BeatWriterGameRecap(
     val pitchingDecisionLine: String,
     val topStars: List<String>,
 )
+
+// =============================================================================
+// v12.0.0: BULLPEN LOGGER, PRACTICE PLANNER, PRO ALERTS & COUNT-LEVERAGE MODELS
+// =============================================================================
+
+data class BullpenSessionLog(
+    val id: String,
+    val date: String,
+    val teamId: String,
+    val teamShort: String,
+    val pitcherId: String,
+    val pitcherNumber: String,
+    val pitcherName: String,
+    val pitches: Int,
+    val strikes: Int,
+    val balls: Int,
+    val peakMph: Int = 0,
+    val pitchMixSummary: String = "",
+    val notes: String = "",
+) {
+    val strikePct: Int
+        get() = if (pitches > 0) (strikes * 100) / pitches else 0
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("date", date)
+        put("teamId", teamId)
+        put("teamShort", teamShort)
+        put("pitcherId", pitcherId)
+        put("pitcherNumber", pitcherNumber)
+        put("pitcherName", pitcherName)
+        put("pitches", pitches)
+        put("strikes", strikes)
+        put("balls", balls)
+        put("peakMph", peakMph)
+        put("pitchMixSummary", pitchMixSummary)
+        put("notes", notes)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject) = BullpenSessionLog(
+            id = o.optString("id", "bp_${System.nanoTime()}"),
+            date = o.optString("date", ""),
+            teamId = o.optString("teamId", ""),
+            teamShort = o.optString("teamShort", ""),
+            pitcherId = o.optString("pitcherId", ""),
+            pitcherNumber = o.optString("pitcherNumber", ""),
+            pitcherName = o.optString("pitcherName", "Pitcher"),
+            pitches = o.optInt("pitches", 0),
+            strikes = o.optInt("strikes", 0),
+            balls = o.optInt("balls", 0),
+            peakMph = o.optInt("peakMph", 0),
+            pitchMixSummary = o.optString("pitchMixSummary", ""),
+            notes = o.optString("notes", ""),
+        )
+    }
+}
+
+data class PracticeStationBlock(
+    val id: String,
+    val title: String,
+    val durationMin: Int,
+    val focusNotes: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("title", title)
+        put("durationMin", durationMin)
+        put("focusNotes", focusNotes)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject) = PracticeStationBlock(
+            id = o.optString("id", "blk_${System.nanoTime()}"),
+            title = o.optString("title", "Station"),
+            durationMin = o.optInt("durationMin", 10).coerceIn(1, 90),
+            focusNotes = o.optString("focusNotes", ""),
+        )
+    }
+}
+
+data class PracticePlanScript(
+    val id: String,
+    val title: String,
+    val date: String = "",
+    val blocks: List<PracticeStationBlock> = emptyList(),
+) {
+    val totalMinutes: Int
+        get() = blocks.sumOf { it.durationMin }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("title", title)
+        put("date", date)
+        put("blocks", JSONArray().apply { blocks.forEach { put(it.toJson()) } })
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): PracticePlanScript {
+            val arr = o.optJSONArray("blocks") ?: JSONArray()
+            val list = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(PracticeStationBlock::fromJson) }
+            return PracticePlanScript(
+                id = o.optString("id", "prac_${System.nanoTime()}"),
+                title = o.optString("title", "Practice Plan"),
+                date = o.optString("date", ""),
+                blocks = list,
+            )
+        }
+    }
+}
+
+data class ProAlertPrefs(
+    val enabled: Boolean = false, // Strictly opt-in (zero unsolicited spam!)
+    val firstPitchAndFinal: Boolean = true,
+    val closeLateGame: Boolean = true, // 8th+ inning within <= 2 runs for starred clubs
+    val noHitterWatch: Boolean = true, // 6+ IP with 0 hits
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("enabled", enabled)
+        put("firstPitchAndFinal", firstPitchAndFinal)
+        put("closeLateGame", closeLateGame)
+        put("noHitterWatch", noHitterWatch)
+    }
+
+    companion object {
+        fun fromJson(raw: String?): ProAlertPrefs {
+            if (raw.isNullOrBlank()) return ProAlertPrefs()
+            val o = runCatching { JSONObject(raw) }.getOrNull() ?: return ProAlertPrefs()
+            return ProAlertPrefs(
+                enabled = o.optBoolean("enabled", false),
+                firstPitchAndFinal = o.optBoolean("firstPitchAndFinal", true),
+                closeLateGame = o.optBoolean("closeLateGame", true),
+                noHitterWatch = o.optBoolean("noHitterWatch", true),
+            )
+        }
+    }
+}
+
+data class CountLeverageBucket(
+    val label: String,       // "First Pitch (0-0)", "Pitcher Ahead", "Hitter Ahead", "2-Strike Putaway", "Full Count (3-2)"
+    val pitchesTracked: Int,
+    val strikesTracked: Int,
+    val strikePctText: String,
+    val ballsInPlayOrPa: Int,
+    val hitsAllowed: Int,
+    val battingAvgAgainstText: String,
+)
+
+data class PitchMixEffectivenessRow(
+    val pitchType: String,
+    val totalThrown: Int,
+    val strikes: Int,
+    val whiffs: Int,
+    val strikePctText: String,
+    val peakMph: Int,
+)
+
+data class CountLeverageReport(
+    val totalTrackedPitches: Int,
+    val firstPitchStrikes: Int,
+    val firstPitchOpportunities: Int,
+    val buckets: List<CountLeverageBucket>,
+    val pitchMixRows: List<PitchMixEffectivenessRow>,
+)
+
+data class OpponentPositioningRow(
+    val playerId: String,
+    val number: String,
+    val name: String,
+    val bats: String,
+    val pa: Int,
+    val ab: Int,
+    val hits: Int,
+    val k: Int,
+    val bb: Int,
+    val sb: Int,
+    val cs: Int,
+    val bipCount: Int,
+    val leftCount: Int,
+    val centerCount: Int,
+    val rightCount: Int,
+    val positioningNote: String,
+)

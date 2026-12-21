@@ -186,6 +186,16 @@ data class ProFarmStandoutPlayer(
     val impactScore: Double,
 )
 
+data class ProUmpireAccuracyReport(
+    val plateUmpireName: String,
+    val totalCalledPitches: Int,
+    val correctCalls: Int,
+    val accuracyPctText: String,
+    val outsideCalledStrikes: Int,
+    val insideCalledBalls: Int,
+    val missedExamples: List<String>,
+)
+
 data class ProGameCenterDetail(
     val gamePk: Long,
     val statusLabel: String,
@@ -216,6 +226,7 @@ data class ProGameCenterDetail(
     val homePitchers: List<ProBoxPitcherRow>,
     val highlights: List<ProVideoHighlight> = emptyList(),
     val gameZoneHeatmap: SavantZoneHeatmap? = null,
+    val umpireReport: ProUmpireAccuracyReport? = null,
 )
 
 data class ProStandingTeamRow(
@@ -1018,11 +1029,13 @@ object MlbStatsClient {
         }
 
         // Boxscore Batters & Pitchers
-        val boxTeams = liveData.optJSONObject("boxscore")?.optJSONObject("teams")
+        val boxObj = liveData.optJSONObject("boxscore")
+        val boxTeams = boxObj?.optJSONObject("teams")
         val (awayBatters, awayPitchers) = parseBoxSide(boxTeams?.optJSONObject("away"))
         val (homeBatters, homePitchers) = parseBoxSide(boxTeams?.optJSONObject("home"))
         val highlights = fetchProGameHighlights(gamePk)
         val gameHeatmap = buildGameSavantZoneHeatmap(allPlays)
+        val umpireReport = buildPlateUmpireAccuracyReport(boxObj?.optJSONArray("officials"), allPlays)
 
         ProGameCenterDetail(
             gamePk = gamePk,
@@ -1054,6 +1067,90 @@ object MlbStatsClient {
             homePitchers = homePitchers,
             highlights = highlights,
             gameZoneHeatmap = gameHeatmap,
+            umpireReport = umpireReport,
+        )
+    }
+
+    /**
+     * v12.0.0: Audits 100% real Statcast Hawk-Eye called pitches (`Called Strike` vs `Ball`)
+     * against the official 1..9 rulebook strike zone. Returns `null` if no Statcast zone tracking exists.
+     */
+    private fun buildPlateUmpireAccuracyReport(
+        officialsArr: JSONArray?,
+        allPlays: JSONArray,
+    ): ProUmpireAccuracyReport? {
+        var plateUmp = "Home Plate Umpire"
+        if (officialsArr != null) {
+            for (i in 0 until officialsArr.length()) {
+                val off = officialsArr.optJSONObject(i) ?: continue
+                if (off.optString("officialType").equals("Home Plate", ignoreCase = true)) {
+                    val nm = off.optJSONObject("official")?.optString("fullName", "").orEmpty()
+                    if (nm.isNotBlank()) plateUmp = nm
+                    break
+                }
+            }
+        }
+
+        var totalCalled = 0
+        var correct = 0
+        var outsideCalledStrikes = 0
+        var insideCalledBalls = 0
+        val missedExamples = mutableListOf<String>()
+
+        for (pIdx in 0 until allPlays.length()) {
+            val pl = allPlays.optJSONObject(pIdx) ?: continue
+            val ab = pl.optJSONObject("about")
+            val inn = ab?.optInt("inning", 1) ?: 1
+            val halfLbl = if (ab?.optBoolean("isTopInning", true) == true) "▲T$inn" else "▼B$inn"
+            val batterName = pl.optJSONObject("matchup")?.optJSONObject("batter")?.optString("fullName", "").orEmpty()
+            val peArr = pl.optJSONArray("playEvents") ?: continue
+
+            for (k in 0 until peArr.length()) {
+                val pe = peArr.optJSONObject(k) ?: continue
+                if (!pe.optBoolean("isPitch", false)) continue
+                val det = pe.optJSONObject("details") ?: continue
+                val callCode = det.optString("code", "")
+                val desc = det.optString("description", "")
+                val isCalledStrike = callCode == "C" || desc.equals("Called Strike", ignoreCase = true)
+                val isCalledBall = det.optBoolean("isBall", false) && !desc.contains("Intent", ignoreCase = true) && !desc.contains("Hit By", ignoreCase = true)
+                if (!isCalledStrike && !isCalledBall) continue
+
+                val pData = pe.optJSONObject("pitchData") ?: continue
+                val zone = pData.optInt("zone", 0)
+                if (zone !in 1..14 || zone == 10) continue
+
+                val trueStrike = zone in 1..9
+                totalCalled++
+                if (isCalledStrike && trueStrike) {
+                    correct++
+                } else if (isCalledBall && !trueStrike) {
+                    correct++
+                } else if (isCalledStrike && !trueStrike) {
+                    outsideCalledStrikes++
+                    val mph = pData.optDouble("startSpeed", 0.0)
+                    val pType = det.optJSONObject("type")?.optString("description", "Pitch").orEmpty()
+                    val mphTag = if (mph > 0) String.format("%.1f mph ", mph) else ""
+                    missedExamples.add("$halfLbl ($batterName): $mphTag$pType called STRIKE outside zone (Z$zone)")
+                } else if (isCalledBall && trueStrike) {
+                    insideCalledBalls++
+                    val mph = pData.optDouble("startSpeed", 0.0)
+                    val pType = det.optJSONObject("type")?.optString("description", "Pitch").orEmpty()
+                    val mphTag = if (mph > 0) String.format("%.1f mph ", mph) else ""
+                    missedExamples.add("$halfLbl ($batterName): $mphTag$pType called BALL inside zone (Z$zone)")
+                }
+            }
+        }
+
+        if (totalCalled == 0) return null
+        val pct = String.format("%.1f%%", (correct.toDouble() * 100.0) / totalCalled.toDouble())
+        return ProUmpireAccuracyReport(
+            plateUmpireName = plateUmp,
+            totalCalledPitches = totalCalled,
+            correctCalls = correct,
+            accuracyPctText = pct,
+            outsideCalledStrikes = outsideCalledStrikes,
+            insideCalledBalls = insideCalledBalls,
+            missedExamples = missedExamples.takeLast(5).asReversed(),
         )
     }
 

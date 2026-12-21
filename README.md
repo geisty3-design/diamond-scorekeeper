@@ -2,9 +2,9 @@
 
 Baseball, Fastpitch Softball, MiLB, and MLB scorekeeper built for Chad's **Pixel 10 Pro XL** and integrated directly with **Geist Command Center**.
 
-## 100% Native Android App (`android/` — v11.1.0 100% Real Data Only, Pro Video Theater, Mechanics Lab & BallparkDJ)
+## 100% Native Android App (`android/` — v12.0.0 Offline Rulebook & Field Ops, Bullpen/Practice Horn Timer, Handoff Merge & Umpire Auditor)
 
-`android/` is a **100% pure Kotlin + Jetpack Compose + Material 3 Expressive + Room SQLite** Android app (`com.chadgeist.diamondscorekeeper`) — **zero WebView, zero HTML/CSS/JS** inside the APK:
+`android/` is a **100% pure Kotlin + Jetpack Compose + Material 3 Expressive + Room SQLite** Android app (`com.chadgeist.diamondscorekeeper`) — **zero WebView, zero HTML/CSS/JS, zero artificial/seeded stats, and zero unsolicited calendar writes** inside the APK:
 
 - **Android 18 / Material 3 Expressive UI:** Borderless tonal Bento cards, Pixel Wallpaper Dynamic Color (Material You), OLED Dark & Daylight Turf palettes, tactile haptic pitch buttons, and a floating spatial capsule navigation dock matching `geist-command-center-android`.
 - **Three Live Scoring Modes on One Event-Sourced Engine:** Switch mid-game between **Pitch-by-Pitch**, **Quick At-Bat**, and **Stadium Booth Scoreboard**, complete with unlimited **Undo / Redo**, **Manual Situation Override**, and an interactive Jetpack Compose `Canvas` baseball/softball diamond.

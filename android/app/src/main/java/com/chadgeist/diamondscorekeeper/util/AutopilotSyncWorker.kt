@@ -12,6 +12,8 @@ import com.chadgeist.diamondscorekeeper.BuildConfig
 import com.chadgeist.diamondscorekeeper.data.DiamondDatabase
 import com.chadgeist.diamondscorekeeper.data.SettingEntity
 import com.chadgeist.diamondscorekeeper.data.TeamEntity
+import com.chadgeist.diamondscorekeeper.domain.ProAlertPrefs
+import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.network.AppUpdater
 import com.chadgeist.diamondscorekeeper.network.MlbStatsClient
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +68,14 @@ class AutopilotSyncWorker(
                 if (info.isNewer) {
                     dao.setSetting(SettingEntity("autopilot_pending_tag", info.tagName))
                 }
+            }
+        }
+
+        // 3. Evaluate Zero-Spam Opt-In MLB & MiLB Custom Alerts (only if user enabled them!)
+        val alertPrefs = ProAlertPrefs.fromJson(dao.getSetting("pro_alert_prefs_json"))
+        if (alertPrefs.enabled) {
+            MlbStatsClient.fetchScheduleForDate(ScoreEngine.todayIso(), favIds).onSuccess { slate ->
+                LiveScoreNotifier.evaluateOptInProAlerts(applicationContext, slate, favIds, alertPrefs)
             }
         }
 

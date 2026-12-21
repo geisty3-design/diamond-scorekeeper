@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
+import com.chadgeist.diamondscorekeeper.domain.GameModel
 import com.chadgeist.diamondscorekeeper.domain.PlayerModel
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.domain.ScorebookCell
@@ -84,6 +86,7 @@ import com.chadgeist.diamondscorekeeper.ui.theme.StrikeAmber
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
 import com.chadgeist.diamondscorekeeper.util.CsvStatsExporter
+import com.chadgeist.diamondscorekeeper.util.GameHandoffManager
 import com.chadgeist.diamondscorekeeper.util.HighlightCardExporter
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
 import kotlin.math.max
@@ -220,6 +223,7 @@ fun ScorebookScreen(
             options = listOf(
                 "paper" to "Book",
                 "box" to "Box",
+                "counts" to "Counts",
                 "zones" to "9-Zone",
                 "awards" to "Awards",
                 "recap" to "Story",
@@ -245,6 +249,15 @@ fun ScorebookScreen(
             "box" -> {
                 SideBoxScoreCard(side = st.away, role = "VISITOR")
                 SideBoxScoreCard(side = st.home, role = "HOME")
+            }
+
+            "counts" -> {
+                CountLeverageAnalyticsSection(
+                    game = game,
+                    st = st,
+                    sideTab = sideTab,
+                    onSelectSide = { sideTab = it },
+                )
             }
 
             "awards" -> {
@@ -602,6 +615,23 @@ fun ScorebookScreen(
             TonalListTile(
                 onClick = {
                     showExportsSheet = false
+                    val awayTm = state.teams.find { it.id == game.away.teamId }
+                    val homeTm = state.teams.find { it.id == game.home.teamId }
+                    GameHandoffManager.exportAndShareHandoffPacket(context, game, awayTm, homeTm)
+                        .onFailure { vm.showToast("Handoff error: ${it.message}") }
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.SwapHoriz, contentDescription = null, tint = Gold400)
+                    Column {
+                        Text("Beam Mid-Game Scorekeeper Handoff (.JSON)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                        Text("Pass this live game to another phone & merge back cleanly when finished", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            TonalListTile(
+                onClick = {
+                    showExportsSheet = false
                     CsvStatsExporter.exportAndShareGameBoxCsv(context, game)
                         .onFailure { vm.showToast("CSV export error: ${it.message}") }
                 },
@@ -611,6 +641,120 @@ fun ScorebookScreen(
                     Column {
                         Text("Spreadsheet Box Score (.CSV)", style = MaterialTheme.typography.titleSmall)
                         Text("Full batting & pitching lines for Google Sheets or Excel", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CountLeverageAnalyticsSection(
+    game: GameModel,
+    st: DerivedGameState,
+    sideTab: String,
+    onSelectSide: (String) -> Unit,
+) {
+    SegmentedPillRow(
+        options = listOf(
+            "away" to "${st.away.shortName} Pitching",
+            "home" to "${st.home.shortName} Pitching",
+        ),
+        selected = sideTab,
+        onSelect = onSelectSide,
+    )
+
+    val report = remember(game, sideTab) {
+        ScoreEngine.buildCountLeverageReport(game, sideTab)
+    }
+    val fpsPctText = if (report.firstPitchOpportunities > 0) {
+        "${(report.firstPitchStrikes * 100) / report.firstPitchOpportunities}% (${report.firstPitchStrikes}/${report.firstPitchOpportunities})"
+    } else {
+        "—"
+    }
+
+    BentoCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text("Count-Leverage Execution", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    text = "100% Real Scored Pitches • ${report.totalTrackedPitches} Tracked • 0-0 Strikes: $fpsPctText",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (report.totalTrackedPitches == 0) {
+            TonalListTile {
+                Text(
+                    text = "No pitch-by-pitch events recorded for this pitching staff yet. Untracked buckets stay blank (\"—\") with zero artificial numbers.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            report.buckets.forEach { b ->
+                TonalListTile {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(b.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "${b.pitchesTracked} Pitches (${b.strikesTracked} Strikes) • ${b.hitsAllowed}-${b.ballsInPlayOrPa} H-AB",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            StatusCapsule(
+                                text = "STR ${b.strikePctText}",
+                                containerColor = BallEmerald.copy(alpha = 0.20f),
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            )
+                            StatusCapsule(
+                                text = "BAA ${b.battingAvgAgainstText}",
+                                containerColor = Gold400.copy(alpha = 0.24f),
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (report.pitchMixRows.isNotEmpty()) {
+        BentoCard {
+            Text("Pitch-Mix Effectiveness (Real Tagged Pitches)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+            report.pitchMixRows.forEach { row ->
+                TonalListTile {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(row.pitchType, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                            val mphNote = if (row.peakMph > 0) " • Peak ${row.peakMph} MPH" else ""
+                            Text(
+                                text = "${row.totalThrown} Thrown • ${row.whiffs} Whiffs$mphNote",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        StatusCapsule(
+                            text = "${row.strikePctText} Strikes",
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
                     }
                 }
             }

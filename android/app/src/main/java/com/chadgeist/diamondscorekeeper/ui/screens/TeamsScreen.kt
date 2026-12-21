@@ -88,6 +88,7 @@ import com.chadgeist.diamondscorekeeper.network.MlbDirectoryClub
 import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
 import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
+import com.chadgeist.diamondscorekeeper.ui.components.BullpenAndPracticeLabSheet
 import com.chadgeist.diamondscorekeeper.ui.components.DatePickerPillField
 import com.chadgeist.diamondscorekeeper.ui.components.DefensiveRotationSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
@@ -115,6 +116,7 @@ import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
 import com.chadgeist.diamondscorekeeper.ui.theme.parseHexColor
 import com.chadgeist.diamondscorekeeper.util.BallparkDjController
 import com.chadgeist.diamondscorekeeper.util.CsvStatsExporter
+import com.chadgeist.diamondscorekeeper.util.OpponentPositioningExporter
 import com.chadgeist.diamondscorekeeper.util.PlayerPhotoManager
 import com.chadgeist.diamondscorekeeper.util.ShowcaseProfileExporter
 import com.chadgeist.diamondscorekeeper.util.VideoHighlightReelExtractor
@@ -156,7 +158,9 @@ fun TeamsScreen(
     var isAddingPlayer by remember { mutableStateOf(false) }
     var mechanicsLabTarget by remember { mutableStateOf<Pair<String, String>?>(null) } // (playerLabel, initialClipUri)
     var showDefenseOptimizer by remember { mutableStateOf(false) }
+    var showBullpenPracticeLab by remember { mutableStateOf(false) }
 
+    val context = LocalContext.current
     val profilePlayer = selectedTeam?.players?.find { it.id == profilePlayerId }
 
     Column(
@@ -198,6 +202,27 @@ fun TeamsScreen(
                 contentColor = Turf950,
                 enabled = selectedTeam != null,
                 onClick = { showDefenseOptimizer = true },
+            )
+            SmallActionPill(
+                text = "Bullpen & Practice",
+                icon = Icons.Rounded.Timer,
+                containerColor = Gold400,
+                contentColor = Turf950,
+                onClick = { showBullpenPracticeLab = true },
+            )
+            SmallActionPill(
+                text = "Scouting PDF",
+                icon = Icons.Rounded.PictureAsPdf,
+                enabled = selectedTeam != null,
+                onClick = {
+                    if (selectedTeam != null) {
+                        OpponentPositioningExporter.generateAndSharePositioningPdf(
+                            context = context,
+                            opponent = selectedTeam,
+                            allGames = state.games,
+                        ).onFailure { vm.showToast("Scouting PDF error: ${it.message}") }
+                    }
+                },
             )
             SmallActionPill(
                 text = "Scan Paper Card",
@@ -500,6 +525,21 @@ fun TeamsScreen(
             initialInnings = 6,
             gameMetaLabel = selectedTeam.division.ifBlank { "Dugout Fence Lineup Card" },
             onDismiss = { showDefenseOptimizer = false },
+        )
+    }
+
+    if (showBullpenPracticeLab) {
+        BullpenAndPracticeLabSheet(
+            teams = state.teams,
+            games = state.games,
+            bullpenLogs = state.bullpenLogs,
+            practicePlans = state.practicePlans,
+            initialTeamId = selectedTeam?.id.orEmpty(),
+            onSaveBullpen = { vm.saveBullpenSession(it) },
+            onDeleteBullpen = { vm.deleteBullpenSession(it) },
+            onSavePracticePlan = { vm.savePracticePlan(it) },
+            onDeletePracticePlan = { vm.deletePracticePlan(it) },
+            onDismiss = { showBullpenPracticeLab = false },
         )
     }
 

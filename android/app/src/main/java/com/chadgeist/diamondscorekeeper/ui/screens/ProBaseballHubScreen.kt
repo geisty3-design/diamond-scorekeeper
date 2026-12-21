@@ -46,6 +46,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -77,6 +78,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.chadgeist.diamondscorekeeper.R
 import com.chadgeist.diamondscorekeeper.domain.PaPitchDot
+import com.chadgeist.diamondscorekeeper.domain.ProAlertPrefs
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.network.MlbDirectoryClub
 import com.chadgeist.diamondscorekeeper.network.ProDivisionStandings
@@ -86,6 +88,7 @@ import com.chadgeist.diamondscorekeeper.network.ProPlayerProfileDetail
 import com.chadgeist.diamondscorekeeper.network.ProStandingTeamRow
 import com.chadgeist.diamondscorekeeper.network.ProStatLeaderCategory
 import com.chadgeist.diamondscorekeeper.network.ProTransactionItem
+import com.chadgeist.diamondscorekeeper.network.ProUmpireAccuracyReport
 import com.chadgeist.diamondscorekeeper.network.ProVideoHighlight
 import com.chadgeist.diamondscorekeeper.network.ScheduledProGame
 import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
@@ -97,6 +100,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
+import com.chadgeist.diamondscorekeeper.ui.components.RadialStatGauge
 import com.chadgeist.diamondscorekeeper.ui.components.SavantZoneHeatmapCard
 import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
 import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
@@ -133,6 +137,7 @@ fun ProBaseballHubScreen(
     var standingsFilter by remember { mutableStateOf("ALL") } // "ALL" | "NL" | "AL" | "WC"
     var selectedLeaderCode by remember { mutableStateOf("homeRuns") }
     var wireStarredOnly by remember { mutableStateOf(false) }
+    var showProAlertsSheet by remember { mutableStateOf(false) }
 
     // Initial load of today's slate + Standings/Leaders/Transactions
     LaunchedEffect(Unit) {
@@ -199,16 +204,25 @@ fun ProBaseballHubScreen(
                         contentColor = Color.White,
                     )
                 }
-                SmallActionPill(
-                    text = if (state.isLoadingSchedule || state.isLoadingProHubExtras) "Syncing..." else "Refresh",
-                    icon = Icons.Rounded.Refresh,
-                    containerColor = Color.White.copy(alpha = 0.18f),
-                    contentColor = Color.White,
-                    onClick = {
-                        vm.loadProSchedule(state.scheduleDate)
-                        vm.loadProHubStandingsLeadersAndWire(force = true)
-                    },
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SmallActionPill(
+                        text = if (state.proAlertPrefs.enabled) "Alerts ON" else "Alerts",
+                        icon = if (state.proAlertPrefs.enabled) Icons.Rounded.NotificationsActive else Icons.Rounded.Notifications,
+                        containerColor = if (state.proAlertPrefs.enabled) Gold400 else Color.White.copy(alpha = 0.18f),
+                        contentColor = if (state.proAlertPrefs.enabled) Turf950 else Color.White,
+                        onClick = { showProAlertsSheet = true },
+                    )
+                    SmallActionPill(
+                        text = if (state.isLoadingSchedule || state.isLoadingProHubExtras) "Syncing..." else "Refresh",
+                        icon = Icons.Rounded.Refresh,
+                        containerColor = Color.White.copy(alpha = 0.18f),
+                        contentColor = Color.White,
+                        onClick = {
+                            vm.loadProSchedule(state.scheduleDate)
+                            vm.loadProHubStandingsLeadersAndWire(force = true)
+                        },
+                    )
+                }
             }
 
             Text(
@@ -339,6 +353,15 @@ fun ProBaseballHubScreen(
         ProPlayerProfileSheet(
             profile = profile,
             onDismiss = { vm.closeProPlayerProfile() },
+        )
+    }
+
+    if (showProAlertsSheet) {
+        ProAlertsConfigSheet(
+            prefs = state.proAlertPrefs,
+            starredClubs = starredClubs,
+            onUpdate = { vm.updateProAlertPrefs(it) },
+            onDismiss = { showProAlertsSheet = false },
         )
     }
 }
@@ -805,6 +828,163 @@ private fun ProStandingsTabBody(
                     showWcGb = false,
                 )
             }
+    }
+}
+
+@Composable
+private fun ProUmpireAccuracyCard(
+    report: ProUmpireAccuracyReport,
+) {
+    val pctInt = report.accuracyPctText.removeSuffix("%").toDoubleOrNull()?.toInt()?.coerceIn(0, 100) ?: 0
+    BentoCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                StatusCapsule(text = "STATCAST PLATE UMPIRE AUDIT", containerColor = Gold400, contentColor = Turf950)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = report.plateUmpireName,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                    text = "${report.correctCalls} of ${report.totalCalledPitches} called pitches matched Statcast rulebook zone",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            RadialStatGauge(
+                valuePct = pctInt,
+                label = "Accuracy",
+                centerText = report.accuracyPctText,
+                accentColor = if (pctInt >= 92) BallEmerald else StrikeAmber,
+                size = 68.dp,
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            TonalListTile(modifier = Modifier.weight(1f)) {
+                Text("OUTSIDE -> STRIKE", style = MaterialTheme.typography.labelSmall, color = OutCrimson, fontWeight = FontWeight.ExtraBold)
+                Text("${report.outsideCalledStrikes}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
+            }
+            TonalListTile(modifier = Modifier.weight(1f)) {
+                Text("IN-ZONE -> BALL", style = MaterialTheme.typography.labelSmall, color = StrikeAmber, fontWeight = FontWeight.ExtraBold)
+                Text("${report.insideCalledBalls}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
+            }
+        }
+
+        if (report.missedExamples.isEmpty()) {
+            TonalListTile {
+                Text("Zero missed Statcast calls logged in this game feed so far!", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+            }
+        } else {
+            Text("Missed Call Audit (Real Statcast Zones 1–9 vs 11–14)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold)
+            report.missedExamples.forEach { line ->
+                TonalListTile {
+                    Text(line, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProAlertsConfigSheet(
+    prefs: ProAlertPrefs,
+    starredClubs: List<MlbDirectoryClub>,
+    onUpdate: (ProAlertPrefs) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ProBottomSheet(
+        title = "Zero-Spam Starred Pro Alerts",
+        subtitle = "Strictly opt-in milestone alerts only for your ★ Starred MLB & MiLB clubs",
+        onDismiss = onDismiss,
+    ) {
+        if (starredClubs.isNotEmpty()) {
+            Text(
+                text = "Active Starred Clubs: ${starredClubs.joinToString(", ") { "${it.abbreviation} (${it.levelCode})" }}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+
+        TonalListTile {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text("Enable Starred Club Alerts", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                    Text("Off by default — zero clickbait, zero trade rumors, zero unstarred spam", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(
+                    checked = prefs.enabled,
+                    onCheckedChange = { onUpdate(prefs.copy(enabled = it)) },
+                )
+            }
+        }
+
+        TonalListTile {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text("First Pitch & Final Score", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Alerts when a starred MLB or MiLB club starts play or goes Final", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(
+                    checked = prefs.firstPitchAndFinal,
+                    enabled = prefs.enabled,
+                    onCheckedChange = { onUpdate(prefs.copy(firstPitchAndFinal = it)) },
+                )
+            }
+        }
+
+        TonalListTile {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text("Close Late-Inning Battle", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("8th inning or later within 2 runs for your starred clubs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(
+                    checked = prefs.closeLateGame,
+                    enabled = prefs.enabled,
+                    onCheckedChange = { onUpdate(prefs.copy(closeLateGame = it)) },
+                )
+            }
+        }
+
+        TonalListTile {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text("League-Wide No-Hitter Watch", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("6th inning or later when any live pitcher has allowed 0 hits", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(
+                    checked = prefs.noHitterWatch,
+                    enabled = prefs.enabled,
+                    onCheckedChange = { onUpdate(prefs.copy(noHitterWatch = it)) },
+                )
+            }
+        }
     }
 }
 
@@ -1558,6 +1738,9 @@ private fun ProGameCenterSheet(
             if (detail.gameZoneHeatmap != null) {
                 add("zones" to "9-Zone")
             }
+            if (detail.umpireReport != null) {
+                add("ump" to "Ump (${detail.umpireReport.accuracyPctText})")
+            }
             add("away" to detail.awayAbbr)
             add("home" to detail.homeAbbr)
         }
@@ -1633,6 +1816,12 @@ private fun ProGameCenterSheet(
             "zones" -> {
                 detail.gameZoneHeatmap?.let { hm ->
                     SavantZoneHeatmapCard(heatmap = hm)
+                }
+            }
+
+            "ump" -> {
+                detail.umpireReport?.let { ump ->
+                    ProUmpireAccuracyCard(report = ump)
                 }
             }
 

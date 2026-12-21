@@ -12,6 +12,7 @@ import com.chadgeist.diamondscorekeeper.data.SettingEntity
 import com.chadgeist.diamondscorekeeper.data.TeamEntity
 import com.chadgeist.diamondscorekeeper.domain.AgePitchMax
 import com.chadgeist.diamondscorekeeper.domain.BracketMatchupNode
+import com.chadgeist.diamondscorekeeper.domain.BullpenSessionLog
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
 import com.chadgeist.diamondscorekeeper.domain.FairPlayStats
 import com.chadgeist.diamondscorekeeper.domain.GameEvent
@@ -22,7 +23,9 @@ import com.chadgeist.diamondscorekeeper.domain.LineupSlot
 import com.chadgeist.diamondscorekeeper.domain.PitchRulesConfig
 import com.chadgeist.diamondscorekeeper.domain.PitcherRestRow
 import com.chadgeist.diamondscorekeeper.domain.PlayerModel
+import com.chadgeist.diamondscorekeeper.domain.PracticePlanScript
 import com.chadgeist.diamondscorekeeper.domain.Presets
+import com.chadgeist.diamondscorekeeper.domain.ProAlertPrefs
 import com.chadgeist.diamondscorekeeper.domain.ScheduledTeamEvent
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.domain.TeamModel
@@ -43,6 +46,7 @@ import com.chadgeist.diamondscorekeeper.network.ScheduledProLineupEntry
 import com.chadgeist.diamondscorekeeper.util.AutopilotSyncScheduler
 import com.chadgeist.diamondscorekeeper.util.BallparkAudioController
 import com.chadgeist.diamondscorekeeper.util.BallparkDjController
+import com.chadgeist.diamondscorekeeper.util.GameHandoffManager
 import com.chadgeist.diamondscorekeeper.util.GamedayCastPublisher
 import com.chadgeist.diamondscorekeeper.util.LiveScoreNotifier
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
@@ -150,6 +154,10 @@ data class DiamondUiState(
     val activeRecordingUri: String = "",
     val activeRecordingStartEpochMs: Long = 0L,
     val scheduledTeamEvents: List<ScheduledTeamEvent> = emptyList(),
+    // v12.0.0: 100% Real-Data Bullpen Logs, Timed Practice Plans & Zero-Spam Opt-In Pro Alerts
+    val bullpenLogs: List<BullpenSessionLog> = emptyList(),
+    val practicePlans: List<PracticePlanScript> = emptyList(),
+    val proAlertPrefs: ProAlertPrefs = ProAlertPrefs(),
     val connectedWatches: List<String> = emptyList(),
     val postGameReport: PostGameAutopilotReport? = null,
     val updateState: UpdateUiState = UpdateUiState(),
@@ -239,6 +247,9 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                     .orEmpty()
 
                 val schedEvents = decodeScheduleJson(settingsMap["team_schedule_json"], teams)
+                val decodedBullpens = decodeBullpenLogsJson(settingsMap["bullpen_logs_json"])
+                val decodedPractices = decodePracticePlansJson(settingsMap["practice_plans_json"])
+                val decodedProAlerts = ProAlertPrefs.fromJson(settingsMap["pro_alert_prefs_json"])
 
                 _state.update { prev ->
                     prev.copy(
@@ -258,6 +269,9 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         djAutoWalkupEnabled = (settingsMap["dj_auto_walkup"] ?: "true") != "false",
                         liveCastEnabled = (settingsMap["live_cast_enabled"] ?: "false") == "true",
                         scheduledTeamEvents = schedEvents,
+                        bullpenLogs = decodedBullpens,
+                        practicePlans = decodedPractices,
+                        proAlertPrefs = decodedProAlerts,
                         pitchRules = PitchRulesJson.decode(settingsMap["pitch_rules_json"]),
                     )
                 }
@@ -446,6 +460,12 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         LiveScoreNotifier.updatePinnedProGame(getApplication(), pinnedGame)
                     }
                 }
+                LiveScoreNotifier.evaluateOptInProAlerts(
+                    context = getApplication(),
+                    games = list,
+                    favoriteIds = _state.value.favoriteMlbIds,
+                    prefs = _state.value.proAlertPrefs,
+                )
                 val note = if (list.isEmpty()) {
                     "No games on $cleanDate — tap a Gameday Date pill or check Standings, Leaders & Wire!"
                 } else {
@@ -1655,6 +1675,116 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
 
     fun resetPitchRules() {
         savePitchRules(Presets.DEFAULT_PITCH_RULES)
+    }
+
+    // ---- v12.0.0: Bullpen Logger, Timed Practice Plans, Pro Alerts & Mid-Game Handoff Merge ----
+
+    private fun decodeBullpenLogsJson(raw: String?): List<BullpenSessionLog> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length())
+                .mapNotNull { arr.optJSONObject(it)?.let(BullpenSessionLog::fromJson) }
+                .sortedByDescending { it.date }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun decodePracticePlansJson(raw: String?): List<PracticePlanScript> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length())
+                .mapNotNull { arr.optJSONObject(it)?.let(PracticePlanScript::fromJson) }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveBullpenSession(session: BullpenSessionLog) {
+        val next = listOf(session) + _state.value.bullpenLogs.filterNot { it.id == session.id }
+        _state.update { it.copy(bullpenLogs = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("bullpen_logs_json", json))
+        }
+        showToast("Saved bullpen (${session.pitcherName} • ${session.pitches}P)")
+    }
+
+    fun deleteBullpenSession(sessionId: String) {
+        val next = _state.value.bullpenLogs.filterNot { it.id == sessionId }
+        _state.update { it.copy(bullpenLogs = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("bullpen_logs_json", json))
+        }
+        showToast("Bullpen log removed")
+    }
+
+    fun savePracticePlan(plan: PracticePlanScript) {
+        val next = listOf(plan) + _state.value.practicePlans.filterNot { it.id == plan.id }
+        _state.update { it.copy(practicePlans = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("practice_plans_json", json))
+        }
+        showToast("Saved practice plan (${plan.totalMinutes} min)")
+    }
+
+    fun deletePracticePlan(planId: String) {
+        val next = _state.value.practicePlans.filterNot { it.id == planId }
+        _state.update { it.copy(practicePlans = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("practice_plans_json", json))
+        }
+        showToast("Practice plan deleted")
+    }
+
+    fun updateProAlertPrefs(prefs: ProAlertPrefs) {
+        _state.update { it.copy(proAlertPrefs = prefs) }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("pro_alert_prefs_json", prefs.toJson().toString()))
+        }
+        showToast(if (prefs.enabled) "Starred Pro Alerts ON" else "Pro Alerts muted (Zero Spam)")
+    }
+
+    fun importOrMergeGameHandoff(rawJson: String) {
+        val rootCheck = runCatching { JSONObject(rawJson) }.getOrNull()
+        if (rootCheck != null && rootCheck.has("games") && !rootCheck.has("game")) {
+            importBackupJson(rawJson)
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val (gameEntity, teamEntities) = GameHandoffManager.parseHandoffJson(rawJson)
+                    val existingTeamIds = dao.getAllTeams().map { it.id }.toSet()
+                    val newTeams = teamEntities.filter { it.id !in existingTeamIds }
+                    if (newTeams.isNotEmpty()) {
+                        dao.upsertTeams(newTeams)
+                    }
+                    val incomingModel = gameEntity.toModel()
+                    val existingModel = dao.getAllGames().find { it.id == gameEntity.id }?.toModel()
+                    val shouldApply = existingModel == null ||
+                        incomingModel.events.size >= existingModel.events.size ||
+                        incomingModel.updatedAt >= existingModel.updatedAt
+                    if (shouldApply) {
+                        dao.upsertGame(gameEntity)
+                    }
+                    dao.setSetting(SettingEntity("active_game_id", incomingModel.id))
+                    WearSyncBridge.pushLatestDatabaseGameToWatch(getApplication())
+                    Triple(incomingModel, shouldApply, newTeams.size)
+                }
+            }.onSuccess { (incoming, applied, addedTeams) ->
+                _state.update { it.copy(activeGameId = incoming.id, currentTab = DiamondTab.LIVE) }
+                if (applied) {
+                    val teamSuffix = if (addedTeams > 0) " (+$addedTeams rosters)" else ""
+                    showToast("Merged handoff: ${incoming.away.shortName} @ ${incoming.home.shortName} (${incoming.events.size} events)$teamSuffix")
+                } else {
+                    showToast("Local copy already has more scored plays than handoff file — opened local game.")
+                }
+            }.onFailure { err ->
+                showToast("Handoff merge error: ${err.message}")
+            }
+        }
     }
 
     // ---- Season JSON Backup Export & Import ----

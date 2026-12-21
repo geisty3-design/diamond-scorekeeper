@@ -132,6 +132,7 @@ import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
 import com.chadgeist.diamondscorekeeper.ui.components.AnimatedScoreNumber
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
+import com.chadgeist.diamondscorekeeper.ui.components.FieldOpsToolkitSheet
 import com.chadgeist.diamondscorekeeper.ui.components.JerseyAvatarBadge
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
@@ -159,6 +160,7 @@ import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
 import com.chadgeist.diamondscorekeeper.ui.theme.parseHexColor
 import com.chadgeist.diamondscorekeeper.util.BallparkAudioController
 import com.chadgeist.diamondscorekeeper.util.BallparkDjController
+import com.chadgeist.diamondscorekeeper.util.GameHandoffManager
 import com.chadgeist.diamondscorekeeper.util.GamedayCastPublisher
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
 import com.chadgeist.diamondscorekeeper.util.VideoHighlightReelExtractor
@@ -228,6 +230,7 @@ fun LiveScoringScreen(
     var showReplaySheet by remember { mutableStateOf(false) }
     var showClockViolationSheet by remember { mutableStateOf(false) }
     var showRulesCheckSheet by remember { mutableStateOf(false) }
+    var showFieldOpsToolkit by remember { mutableStateOf(false) }
     var showBroadcastCam by remember { mutableStateOf(false) }
     var showCastQrSheet by remember { mutableStateOf(false) }
     var showDjSheet by remember { mutableStateOf(false) }
@@ -372,76 +375,84 @@ fun LiveScoringScreen(
             onSelect = { vm.setScoringMode(it) },
         )
 
-        // 2. Clean 5-Action Primary Bar (Zero Button Soup — Secondary Actions Live in Tools ⋯ Sheet!)
+        // 2. Clean Primary Action Bar (Horizontally Scrollable so Zero Clipping on Any Screen)
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            SmallActionPill(
+                text = "Undo",
+                icon = Icons.AutoMirrored.Rounded.Undo,
+                enabled = game.events.isNotEmpty(),
+                onClick = { vm.undo() },
+            )
+            SmallActionPill(
+                text = "Redo",
+                icon = Icons.AutoMirrored.Rounded.Redo,
+                enabled = game.redoStack.isNotEmpty(),
+                onClick = { vm.redo() },
+            )
+            if (!st.isOver) {
                 SmallActionPill(
-                    text = "Undo",
-                    icon = Icons.AutoMirrored.Rounded.Undo,
-                    enabled = game.events.isNotEmpty(),
-                    onClick = { vm.undo() },
-                )
-                SmallActionPill(
-                    text = "Redo",
-                    icon = Icons.AutoMirrored.Rounded.Redo,
-                    enabled = game.redoStack.isNotEmpty(),
-                    onClick = { vm.redo() },
-                )
-                if (!st.isOver) {
-                    SmallActionPill(
-                        text = if (isVoiceListening) "Listening" else "Voice",
-                        icon = Icons.Rounded.Mic,
-                        containerColor = if (isVoiceListening) OutCrimson else MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = if (isVoiceListening) Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
-                        onClick = {
-                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                startVoiceCapture()
-                            } else {
-                                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        },
-                    )
-                }
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SmallActionPill(
-                    text = "Cam",
-                    icon = Icons.Rounded.Videocam,
+                    text = if (isVoiceListening) "Listening" else "Voice",
+                    icon = Icons.Rounded.Mic,
+                    containerColor = if (isVoiceListening) OutCrimson else MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = if (isVoiceListening) Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
                     onClick = {
-                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                            showBroadcastCam = true
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            startVoiceCapture()
                         } else {
-                            camPermLauncher.launch(Manifest.permission.CAMERA)
+                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     },
                 )
-                SmallActionPill(
-                    text = "Subs",
-                    icon = Icons.Rounded.SwapHoriz,
-                    onClick = {
-                        initialDefPos = "P"
-                        subsSheetTab = "defense"
-                    },
-                )
-                SmallActionPill(
-                    text = "Tools",
-                    icon = Icons.Rounded.MoreHoriz,
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    onClick = { showToolsDrawer = true },
-                )
             }
+            SmallActionPill(
+                text = "Rules",
+                icon = Icons.Rounded.Gavel,
+                containerColor = Gold400,
+                contentColor = Turf950,
+                onClick = { showFieldOpsToolkit = true },
+            )
+            SmallActionPill(
+                text = "Cam",
+                icon = Icons.Rounded.Videocam,
+                onClick = {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        showBroadcastCam = true
+                    } else {
+                        camPermLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                },
+            )
+            SmallActionPill(
+                text = "Subs",
+                icon = Icons.Rounded.SwapHoriz,
+                onClick = {
+                    initialDefPos = "P"
+                    subsSheetTab = "defense"
+                },
+            )
+            SmallActionPill(
+                text = "Handoff",
+                icon = Icons.Rounded.Share,
+                onClick = {
+                    val awayTm = state.teams.find { it.id == game.away.teamId }
+                    val homeTm = state.teams.find { it.id == game.home.teamId }
+                    GameHandoffManager.exportAndShareHandoffPacket(context, game, awayTm, homeTm)
+                        .onFailure { vm.showToast("Handoff error: ${it.message}") }
+                },
+            )
+            SmallActionPill(
+                text = "Tools",
+                icon = Icons.Rounded.MoreHoriz,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                onClick = { showToolsDrawer = true },
+            )
         }
 
         // Live Ballpark DJ Floating Now-Playing Pill (1-Tap Box-Entry Fade Out!)
@@ -1001,6 +1012,13 @@ fun LiveScoringScreen(
         SituationalRulesQuickCheckSheet(
             st = st,
             onDismiss = { showRulesCheckSheet = false },
+        )
+    }
+
+    if (showFieldOpsToolkit) {
+        FieldOpsToolkitSheet(
+            initialTab = "rules",
+            onDismiss = { showFieldOpsToolkit = false },
         )
     }
 }
