@@ -70,6 +70,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.DatePickerPillField
 import com.chadgeist.diamondscorekeeper.ui.components.DefensiveRotationSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
+import com.chadgeist.diamondscorekeeper.ui.components.LineupOptimizerSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
@@ -101,6 +102,7 @@ fun NewGameScreen(
     var showRuleOverrides by remember { mutableStateOf(false) }
     var showOcrScannerSheet by remember { mutableStateOf(false) }
     var showDefenseRotationSheet by remember { mutableStateOf(false) }
+    var showLineupOptimizerSheet by remember { mutableStateOf(false) }
 
     var dateStr by remember { mutableStateOf(ScoreEngine.todayIso()) }
     var location by remember { mutableStateOf("Field 1") }
@@ -575,11 +577,7 @@ fun NewGameScreen(
                         icon = Icons.Rounded.Bolt,
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        onClick = {
-                            if (awayTeam != null) awaySetup = vm.buildSmartOptimizedSideSetup(awayTeam, rules, awaySpId)
-                            if (homeTeam != null) homeSetup = vm.buildSmartOptimizedSideSetup(homeTeam, rules, homeSpId)
-                            vm.showToast("Ordered 1-9 by OBP, QAB%, OPS & SLG")
-                        },
+                        onClick = { showLineupOptimizerSheet = true },
                     )
                     if (rules.lineupMode == "continuous") {
                         SmallActionPill(
@@ -775,6 +773,30 @@ fun NewGameScreen(
             },
             vm = vm,
         )
+    }
+
+    if (showLineupOptimizerSheet) {
+        val optTeam = if (editingLineupSide == "away") awayTeam else homeTeam
+        val optSp = if (editingLineupSide == "away") awaySpId else homeSpId
+        if (optTeam != null) {
+            LineupOptimizerSheet(
+                team = optTeam,
+                allGames = state.games,
+                applyButtonLabel = "Apply Optimized Order to ${optTeam.shortName} Lineup",
+                onApplyOrder = { orderedPlayers ->
+                    val nextSetup = vm.buildDefaultSideSetup(
+                        team = optTeam.copy(players = orderedPlayers),
+                        rules = rules,
+                        selectedPitcherId = optSp,
+                        useSeasonFairPlay = false,
+                    )
+                    if (editingLineupSide == "away") awaySetup = nextSetup else homeSetup = nextSetup
+                    showLineupOptimizerSheet = false
+                    vm.showToast("Applied real-stats batting order for ${optTeam.shortName}!")
+                },
+                onDismiss = { showLineupOptimizerSheet = false },
+            )
+        }
     }
 }
 

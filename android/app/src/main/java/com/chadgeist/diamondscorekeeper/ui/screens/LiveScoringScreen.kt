@@ -246,6 +246,9 @@ fun LiveScoringScreen(
     val opponentCue = remember(st, state.games) {
         ScoreEngine.computeLiveOpponentScoutingCue(st, state.games)
     }
+    val h2hSummary = remember(st.currentBatter?.playerId, st.currentPitcher?.playerId, state.games) {
+        ScoreEngine.computeCareerHeadToHeadMatchup(st.currentBatter, st.currentPitcher, state.games)
+    }
 
     // Animated FieldCast Replay state (auto-plays latest ball-in-play + tap-any-play scrubber!)
     var activeReplayEntry by remember { mutableStateOf<PlayLogEntry?>(null) }
@@ -368,9 +371,10 @@ fun LiveScoringScreen(
         // 1. Scoring Mode Switcher
         SegmentedPillRow(
             options = listOf(
-                "pitch" to "Pitch-by-Pitch",
-                "quick" to "Quick At-Bat",
-                "booth" to "Booth Board",
+                "pitch" to "Pitch",
+                "quick" to "Quick",
+                "clicker" to "Clicker",
+                "booth" to "Booth",
             ),
             selected = state.scoringMode,
             onSelect = { vm.setScoringMode(it) },
@@ -596,11 +600,25 @@ fun LiveScoringScreen(
         // 5. Mode-specific Main Body
         if (state.scoringMode == "booth") {
             BoothScoreboardBody(st = st, vm = vm)
+        } else if (state.scoringMode == "clicker" && !st.isOver) {
+            SunlightBackstopClickerBody(
+                st = st,
+                h2hBadgeText = h2hSummary.badgeText,
+                canUndo = game.events.isNotEmpty(),
+                onPitchCall = { call ->
+                    tap()
+                    vm.pushEvent(GameEvent(type = "PITCH", call = call))
+                },
+                onQuickPlay = { code -> triggerPlayCode(code, fromQuickMode = false) },
+                onOpenInPlay = { showInPlayPicker = true },
+                onUndo = { vm.undo() },
+            )
         } else {
             // Broadcast Batter vs Pitcher Matchup Bento Card (with JerseyAvatarBadges)
             MatchupCard(
                 st = st,
                 pitchRules = state.pitchRules,
+                h2hBadgeText = h2hSummary.badgeText,
                 onOpenBullpen = {
                     initialDefPos = "P"
                     subsSheetTab = "defense"
@@ -1045,6 +1063,172 @@ fun LiveScoringScreen(
             },
             onDismiss = { showFieldOpsToolkit = false },
         )
+    }
+}
+
+@Composable
+private fun SunlightBackstopClickerBody(
+    st: DerivedGameState,
+    h2hBadgeText: String,
+    canUndo: Boolean,
+    onPitchCall: (String) -> Unit,
+    onQuickPlay: (String) -> Unit,
+    onOpenInPlay: () -> Unit,
+    onUndo: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(26.dp),
+        color = Color.Black,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(2.dp, Gold400, RoundedCornerShape(26.dp)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusCapsule(
+                    text = "☀️ SUNLIGHT / ONE-HAND CLICKER",
+                    containerColor = Gold400,
+                    contentColor = Turf950,
+                )
+                if (canUndo) {
+                    SmallActionPill(
+                        text = "UNDO",
+                        icon = Icons.AutoMirrored.Rounded.Undo,
+                        containerColor = Color.White.copy(alpha = 0.20f),
+                        contentColor = Color.White,
+                        onClick = onUndo,
+                    )
+                }
+            }
+
+            // Giant Umpire Indicator Count Display
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("BALL", style = MaterialTheme.typography.labelMedium, color = BallEmerald, fontWeight = FontWeight.ExtraBold)
+                    Text("${st.balls}", fontSize = 46.sp, color = BallEmerald, fontWeight = FontWeight.Black)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("STRIKE", style = MaterialTheme.typography.labelMedium, color = Gold400, fontWeight = FontWeight.ExtraBold)
+                    Text("${st.strikes}", fontSize = 46.sp, color = Gold400, fontWeight = FontWeight.Black)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("OUT", style = MaterialTheme.typography.labelMedium, color = OutCrimson, fontWeight = FontWeight.ExtraBold)
+                    Text("${st.outs}", fontSize = 46.sp, color = OutCrimson, fontWeight = FontWeight.Black)
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = "AB: #${st.currentBatter?.number ?: "—"} ${st.currentBatter?.name ?: "Batter"}  •  P: ${st.currentPitcher?.name ?: "Pitcher"} (${st.currentPitcherStats?.pitches ?: 0}P)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (h2hBadgeText.isNotBlank()) {
+                    Text(h2hBadgeText, style = MaterialTheme.typography.labelSmall, color = Gold400, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            // Giant Glove-Friendly Full-Width Pitch Targets
+            Button(
+                onClick = { onPitchCall("BALL") },
+                shape = RoundedCornerShape(22.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = BallEmerald, contentColor = Turf950),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(82.dp),
+            ) {
+                Text("BALL (+1)", fontSize = 24.sp, fontWeight = FontWeight.Black)
+            }
+
+            Button(
+                onClick = { onPitchCall("CALLED_STRIKE") },
+                shape = RoundedCornerShape(22.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Gold400, contentColor = Turf950),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(82.dp),
+            ) {
+                Text("CALLED STRIKE (+1)", fontSize = 24.sp, fontWeight = FontWeight.Black)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = { onPitchCall("SWINGING_STRIKE") },
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = StrikeAmber, contentColor = Turf950),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(68.dp),
+                ) {
+                    Text("SWING K", fontSize = 18.sp, fontWeight = FontWeight.Black)
+                }
+                Button(
+                    onClick = { onPitchCall("FOUL") },
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Turf950),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(68.dp),
+                ) {
+                    Text("FOUL", fontSize = 18.sp, fontWeight = FontWeight.Black)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = onOpenInPlay,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ProSapphire, contentColor = Color.White),
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .height(56.dp),
+                ) {
+                    Text("IN PLAY…", fontWeight = FontWeight.ExtraBold)
+                }
+                Button(
+                    onClick = { onQuickPlay("1B") },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = BallEmerald.copy(alpha = 0.88f), contentColor = Turf950),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(56.dp),
+                ) {
+                    Text("1B", fontWeight = FontWeight.Black)
+                }
+                Button(
+                    onClick = { onQuickPlay("GO") },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = OutCrimson, contentColor = Color.White),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(56.dp),
+                ) {
+                    Text("OUT", fontWeight = FontWeight.Black)
+                }
+            }
+        }
     }
 }
 
@@ -1569,6 +1753,7 @@ private fun LedDotGroup(label: String, active: Int, total: Int, activeColor: Col
 private fun MatchupCard(
     st: DerivedGameState,
     pitchRules: com.chadgeist.diamondscorekeeper.domain.PitchRulesConfig,
+    h2hBadgeText: String = "",
     onOpenBullpen: () -> Unit,
     onOpenPinchHitter: () -> Unit,
     onOpenDugoutScout: () -> Unit,
@@ -1738,6 +1923,13 @@ private fun MatchupCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (h2hBadgeText.isNotBlank()) {
+                            StatusCapsule(
+                                text = h2hBadgeText,
+                                containerColor = Gold400.copy(alpha = 0.24f),
+                                contentColor = Gold400,
+                            )
+                        }
                         st.onDeckBatter?.let { od ->
                             StatusCapsule(
                                 text = "On Deck: #${od.number} ${od.name.substringAfterLast(' ')}",

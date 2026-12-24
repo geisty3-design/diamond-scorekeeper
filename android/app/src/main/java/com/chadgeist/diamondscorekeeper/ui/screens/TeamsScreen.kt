@@ -30,10 +30,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PhotoCamera
@@ -93,6 +95,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.DatePickerPillField
 import com.chadgeist.diamondscorekeeper.ui.components.DefensiveRotationSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
+import com.chadgeist.diamondscorekeeper.ui.components.LineupOptimizerSheet
 import com.chadgeist.diamondscorekeeper.ui.components.MechanicsTelestratorSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
@@ -118,6 +121,7 @@ import com.chadgeist.diamondscorekeeper.util.BallparkDjController
 import com.chadgeist.diamondscorekeeper.util.CsvStatsExporter
 import com.chadgeist.diamondscorekeeper.util.OpponentPositioningExporter
 import com.chadgeist.diamondscorekeeper.util.PlayerPhotoManager
+import com.chadgeist.diamondscorekeeper.util.SeasonYearbookExporter
 import com.chadgeist.diamondscorekeeper.util.ShowcaseProfileExporter
 import com.chadgeist.diamondscorekeeper.util.TeamSprayPacketExporter
 import com.chadgeist.diamondscorekeeper.util.VideoHighlightReelExtractor
@@ -160,6 +164,7 @@ fun TeamsScreen(
     var mechanicsLabTarget by remember { mutableStateOf<Pair<String, String>?>(null) } // (playerLabel, initialClipUri)
     var showDefenseOptimizer by remember { mutableStateOf(false) }
     var showBullpenPracticeLab by remember { mutableStateOf(false) }
+    var showLineupOptimizer by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val profilePlayer = selectedTeam?.players?.find { it.id == profilePlayerId }
@@ -238,6 +243,28 @@ fun TeamsScreen(
                             team = selectedTeam,
                             allGames = state.games,
                         ).onFailure { vm.showToast("Spray PDF error: ${it.message}") }
+                    }
+                },
+            )
+            SmallActionPill(
+                text = "Lineup Optimizer",
+                icon = Icons.Rounded.AutoAwesome,
+                enabled = selectedTeam != null,
+                onClick = { showLineupOptimizer = true },
+            )
+            SmallActionPill(
+                text = "Yearbook PDF",
+                icon = Icons.Rounded.EmojiEvents,
+                containerColor = Gold400,
+                contentColor = Turf950,
+                enabled = selectedTeam != null,
+                onClick = {
+                    if (selectedTeam != null) {
+                        SeasonYearbookExporter.generateAndShareYearbookPdf(
+                            context = context,
+                            team = selectedTeam,
+                            allGames = state.games,
+                        ).onFailure { vm.showToast("Yearbook PDF error: ${it.message}") }
                     }
                 },
             )
@@ -550,13 +577,29 @@ fun TeamsScreen(
             teams = state.teams,
             games = state.games,
             bullpenLogs = state.bullpenLogs,
+            cageLogs = state.cageLogs,
             practicePlans = state.practicePlans,
             initialTeamId = selectedTeam?.id.orEmpty(),
             onSaveBullpen = { vm.saveBullpenSession(it) },
             onDeleteBullpen = { vm.deleteBullpenSession(it) },
+            onSaveCage = { vm.saveCageSession(it) },
+            onDeleteCage = { vm.deleteCageSession(it) },
             onSavePracticePlan = { vm.savePracticePlan(it) },
             onDeletePracticePlan = { vm.deletePracticePlan(it) },
             onDismiss = { showBullpenPracticeLab = false },
+        )
+    }
+
+    if (showLineupOptimizer && selectedTeam != null) {
+        LineupOptimizerSheet(
+            team = selectedTeam,
+            allGames = state.games,
+            applyButtonLabel = "Save Optimized Order to ${selectedTeam.shortName} Roster",
+            onApplyOrder = { orderedPlayers ->
+                vm.saveTeam(selectedTeam.copy(players = orderedPlayers))
+                showLineupOptimizer = false
+            },
+            onDismiss = { showLineupOptimizer = false },
         )
     }
 

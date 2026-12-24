@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SmartDisplay
@@ -96,6 +97,7 @@ import com.chadgeist.diamondscorekeeper.network.ScheduledProGame
 import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
 import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
 import com.chadgeist.diamondscorekeeper.ui.components.AnimatedScoreNumber
+import com.chadgeist.diamondscorekeeper.ui.components.BallparkPassportSheet
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
 import com.chadgeist.diamondscorekeeper.ui.components.DatePickerPillField
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
@@ -141,6 +143,7 @@ fun ProBaseballHubScreen(
     var selectedLeaderCode by remember { mutableStateOf("homeRuns") }
     var wireStarredOnly by remember { mutableStateOf(false) }
     var showProAlertsSheet by remember { mutableStateOf(false) }
+    var showBallparkPassport by remember { mutableStateOf(false) }
 
     // Initial load of today's slate + Standings/Leaders/Transactions
     LaunchedEffect(Unit) {
@@ -209,6 +212,13 @@ fun ProBaseballHubScreen(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SmallActionPill(
+                        text = "Passport (${state.ballparkPassportVisits.size})",
+                        icon = Icons.Rounded.Place,
+                        containerColor = BallEmerald,
+                        contentColor = Turf950,
+                        onClick = { showBallparkPassport = true },
+                    )
                     SmallActionPill(
                         text = if (state.proAlertPrefs.enabled) "Alerts ON" else "Alerts",
                         icon = if (state.proAlertPrefs.enabled) Icons.Rounded.NotificationsActive else Icons.Rounded.Notifications,
@@ -373,6 +383,15 @@ fun ProBaseballHubScreen(
             starredClubs = starredClubs,
             onUpdate = { vm.updateProAlertPrefs(it) },
             onDismiss = { showProAlertsSheet = false },
+        )
+    }
+
+    if (showBallparkPassport) {
+        BallparkPassportSheet(
+            visits = state.ballparkPassportVisits,
+            onSaveVisit = { vm.saveBallparkPassportVisit(it) },
+            onDeleteVisit = { vm.deleteBallparkPassportVisit(it) },
+            onDismiss = { showBallparkPassport = false },
         )
     }
 }

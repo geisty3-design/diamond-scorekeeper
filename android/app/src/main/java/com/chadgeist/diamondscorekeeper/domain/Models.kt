@@ -1350,3 +1350,148 @@ data class GameCatcherScorecardRow(
     val batteryPartners: List<String>,
     val bestPopTimeSec: Double = 0.0,
 )
+
+// =============================================================================
+// v14.0.0: REAL-STATS LINEUP OPTIMIZER, CAREER H2H, CAGE BP LOGGER,
+//          WIN-PROBABILITY GRAPH & FAMILY BALLPARK PASSPORT MODELS
+// =============================================================================
+
+data class OptimizedSlotExplanation(
+    val slotNumber: Int,
+    val player: PlayerModel,
+    val roleTitle: String,
+    val statBadge: String,
+    val reason: String,
+)
+
+data class LineupOptimizationReport(
+    val teamName: String,
+    val hasRealStats: Boolean,
+    val gamesSampled: Int,
+    val totalTeamPa: Int,
+    val slots: List<OptimizedSlotExplanation>,
+)
+
+data class BatterPitcherH2HSummary(
+    val pa: Int,
+    val ab: Int,
+    val hits: Int,
+    val xbh: Int,
+    val hr: Int,
+    val bb: Int,
+    val k: Int,
+    val lastResult: String,
+    val badgeText: String,
+)
+
+data class CageHittingSessionLog(
+    val id: String,
+    val date: String,
+    val teamId: String,
+    val teamShort: String,
+    val batterId: String,
+    val batterNumber: String,
+    val batterName: String,
+    val totalSwings: Int,
+    val lineDrivesBarrels: Int,
+    val hardGrounders: Int,
+    val popUpsRollOvers: Int,
+    val whiffs: Int,
+    val peakExitMph: Int = 0,
+    val drillMode: String = "Cage BP",
+    val notes: String = "",
+) {
+    val lineDrivePct: Int
+        get() = if (totalSwings > 0) (lineDrivesBarrels * 100) / totalSwings else 0
+
+    val hardContactPct: Int
+        get() = if (totalSwings > 0) ((lineDrivesBarrels + hardGrounders) * 100) / totalSwings else 0
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("date", date)
+        put("teamId", teamId)
+        put("teamShort", teamShort)
+        put("batterId", batterId)
+        put("batterNumber", batterNumber)
+        put("batterName", batterName)
+        put("totalSwings", totalSwings)
+        put("lineDrivesBarrels", lineDrivesBarrels)
+        put("hardGrounders", hardGrounders)
+        put("popUpsRollOvers", popUpsRollOvers)
+        put("whiffs", whiffs)
+        put("peakExitMph", peakExitMph)
+        put("drillMode", drillMode)
+        put("notes", notes)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject) = CageHittingSessionLog(
+            id = o.optString("id", "cage_${System.nanoTime()}"),
+            date = o.optString("date", ""),
+            teamId = o.optString("teamId", ""),
+            teamShort = o.optString("teamShort", ""),
+            batterId = o.optString("batterId", ""),
+            batterNumber = o.optString("batterNumber", ""),
+            batterName = o.optString("batterName", "Hitter"),
+            totalSwings = o.optInt("totalSwings", 0),
+            lineDrivesBarrels = o.optInt("lineDrivesBarrels", 0),
+            hardGrounders = o.optInt("hardGrounders", 0),
+            popUpsRollOvers = o.optInt("popUpsRollOvers", 0),
+            whiffs = o.optInt("whiffs", 0),
+            peakExitMph = o.optInt("peakExitMph", 0),
+            drillMode = o.optString("drillMode", "Cage BP"),
+            notes = o.optString("notes", ""),
+        )
+    }
+}
+
+data class WinProbPoint(
+    val stepIndex: Int,
+    val inningLabel: String,
+    val playSummary: String,
+    val homeWinProbPct: Int,
+    val swingDeltaPct: Int,
+)
+
+data class WinProbGameGraph(
+    val awayShort: String,
+    val homeShort: String,
+    val points: List<WinProbPoint>,
+    val biggestSwing: WinProbPoint?,
+)
+
+data class BallparkPassportVisit(
+    val venueId: String,
+    val levelBadge: String, // "MLB" | "AAA" | "AA" | "A+" | "YOUTH"
+    val clubName: String,
+    val ballparkName: String,
+    val cityState: String,
+    val visitedDate: String,
+    val matchupAndScore: String = "",
+    val memoryNotes: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("venueId", venueId)
+        put("levelBadge", levelBadge)
+        put("clubName", clubName)
+        put("ballparkName", ballparkName)
+        put("cityState", cityState)
+        put("visitedDate", visitedDate)
+        put("matchupAndScore", matchupAndScore)
+        put("memoryNotes", memoryNotes)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject) = BallparkPassportVisit(
+            venueId = o.optString("venueId", "pk_${System.nanoTime()}"),
+            levelBadge = o.optString("levelBadge", "MLB"),
+            clubName = o.optString("clubName", ""),
+            ballparkName = o.optString("ballparkName", "Ballpark"),
+            cityState = o.optString("cityState", ""),
+            visitedDate = o.optString("visitedDate", ""),
+            matchupAndScore = o.optString("matchupAndScore", ""),
+            memoryNotes = o.optString("memoryNotes", ""),
+        )
+    }
+}

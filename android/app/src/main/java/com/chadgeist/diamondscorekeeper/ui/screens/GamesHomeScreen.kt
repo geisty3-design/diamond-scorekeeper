@@ -331,6 +331,14 @@ fun GamesHomeScreen(
                 },
             )
             SmallActionPill(
+                text = "Winter Cage BP",
+                icon = Icons.Rounded.SportsBaseball,
+                onClick = {
+                    bullpenInitialTab = "cage"
+                    showBullpenPracticeSheet = true
+                },
+            )
+            SmallActionPill(
                 text = "Relay Whiteboard",
                 icon = Icons.Rounded.Explore,
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -1071,10 +1079,13 @@ fun GamesHomeScreen(
             teams = state.teams,
             games = state.games,
             bullpenLogs = state.bullpenLogs,
+            cageLogs = state.cageLogs,
             practicePlans = state.practicePlans,
             initialTab = bullpenInitialTab,
             onSaveBullpen = { vm.saveBullpenSession(it) },
             onDeleteBullpen = { vm.deleteBullpenSession(it) },
+            onSaveCage = { vm.saveCageSession(it) },
+            onDeleteCage = { vm.deleteCageSession(it) },
             onSavePracticePlan = { vm.savePracticePlan(it) },
             onDeletePracticePlan = { vm.deletePracticePlan(it) },
             onDismiss = { showBullpenPracticeSheet = false },

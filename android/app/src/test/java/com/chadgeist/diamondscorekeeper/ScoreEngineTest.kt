@@ -597,4 +597,100 @@ class ScoreEngineTest {
         assertTrue(com.chadgeist.diamondscorekeeper.network.AppUpdater.isRemoteVersionNewer("13.0.0", "12.0.0"))
         assertFalse(com.chadgeist.diamondscorekeeper.network.AppUpdater.isRemoteVersionNewer("13.0.0", "13.0.0"))
     }
+
+    @Test
+    fun v140_explainedLineupOptimizer_careerH2h_cageLogger_winProbGraph_andBallparkPassport_useOnlyRealData() {
+        val rules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules
+        val awaySide = sampleSide("Frontier Hawks", "FRN")
+        val homeSide = sampleSide("Valley Eagles", "VAL")
+
+        val frnTeam = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_FRN",
+            name = "Frontier Hawks",
+            shortName = "FRN",
+            players = awaySide.lineup.map { sl ->
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel(
+                    id = sl.playerId,
+                    number = sl.number,
+                    name = sl.name,
+                    bats = sl.bats,
+                    primaryPos = sl.startPos.ifBlank { "CF" },
+                )
+            },
+        )
+
+        // 1. Lineup Optimizer with 0 scored games refuses to guess and keeps exact roster order
+        val emptyOpt = ScoreEngine.buildExplainedLineupOptimization(frnTeam, emptyList())
+        assertFalse(emptyOpt.hasRealStats)
+        assertEquals(frnTeam.players.map { it.id }, emptyOpt.slots.map { it.player.id })
+
+        // 2. Career H2H starts honestly at "H2H: First Career Meeting"
+        val batter1 = awaySide.lineup.first()
+        val pitcherHome = homeSide.findPlayer(homeSide.defense["P"])
+        val emptyH2h = ScoreEngine.computeCareerHeadToHeadMatchup(batter1, pitcherHome, emptyList())
+        assertEquals(0, emptyH2h.pa)
+        assertEquals("H2H: First Career Meeting", emptyH2h.badgeText)
+
+        // Score a real game where Batter #1 hits a 1B and Batter #2 hits a walk-off-swinging 2-run HR
+        val game = GameModel(
+            id = "g_v14_real",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = rules,
+            date = "2026-06-28",
+            away = awaySide,
+            home = homeSide,
+            events = listOf(
+                GameEvent(type = "PLAY", code = "1B", batterTo = 1),
+                GameEvent(type = "PLAY", code = "HR", batterTo = 4, runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(from = 1, to = 4, scored = true, rbi = true))),
+            ),
+        )
+
+        val realOpt = ScoreEngine.buildExplainedLineupOptimization(frnTeam, listOf(game))
+        assertTrue(realOpt.hasRealStats)
+        assertEquals(2, realOpt.totalTeamPa)
+
+        val h2hAfter = ScoreEngine.computeCareerHeadToHeadMatchup(batter1, pitcherHome, listOf(game))
+        assertEquals(1, h2hAfter.pa)
+        assertEquals(1, h2hAfter.hits)
+        assertTrue(h2hAfter.badgeText.contains("1-for-1"))
+
+        // 3. Win-Probability Graph starts at 50% and identifies the 2-run HR as the biggest momentum swing
+        val wpGraph = ScoreEngine.buildWinProbGameGraph(game)
+        assertEquals(3, wpGraph.points.size)
+        assertEquals(50, wpGraph.points.first().homeWinProbPct)
+        assertTrue((wpGraph.biggestSwing?.swingDeltaPct ?: 0) != 0)
+
+        // 4. Cage BP Session & 30-MLB Ballpark Passport JSON round-trips cleanly
+        assertEquals(30, com.chadgeist.diamondscorekeeper.ui.components.BallparkPassportCatalog.ALL_30_MLB_PARKS.size)
+        val cageLog = com.chadgeist.diamondscorekeeper.domain.CageHittingSessionLog(
+            id = "cage_1",
+            date = "2026-12-24",
+            teamId = "tm_FRN",
+            teamShort = "FRN",
+            batterId = batter1.playerId,
+            batterNumber = batter1.number,
+            batterName = batter1.name,
+            totalSwings = 20,
+            lineDrivesBarrels = 11,
+            hardGrounders = 5,
+            popUpsRollOvers = 3,
+            whiffs = 1,
+            peakExitMph = 71,
+        )
+        val parsedCage = com.chadgeist.diamondscorekeeper.domain.CageHittingSessionLog.fromJson(cageLog.toJson())
+        assertEquals(55, parsedCage.lineDrivePct)
+        assertEquals(80, parsedCage.hardContactPct)
+
+        val visit = com.chadgeist.diamondscorekeeper.domain.BallparkPassportVisit(
+            venueId = "mlb_phi",
+            levelBadge = "MLB",
+            clubName = "Philadelphia Phillies",
+            ballparkName = "Citizens Bank Park",
+            cityState = "Philadelphia, PA",
+            visitedDate = "2026-07-12",
+            matchupAndScore = "Phillies 5, Pirates 3",
+        )
+        assertEquals("Citizens Bank Park", com.chadgeist.diamondscorekeeper.domain.BallparkPassportVisit.fromJson(visit.toJson()).ballparkName)
+    }
 }

@@ -2060,76 +2060,194 @@ object ScoreEngine {
     fun optimizeLineupFromSeasonStats(
         team: TeamModel,
         allGames: List<GameModel>,
-    ): List<PlayerModel> {
-        if (team.players.size <= 2) return team.players
+    ): List<PlayerModel> = buildExplainedLineupOptimization(team, allGames).slots.map { it.player }
+
+    /**
+     * v14.0.0: 100% Real-Stats Batting Order Optimizer with Slot-by-Slot Explanations & L/R Alternation.
+     * STRICT REAL-DATA GUARANTEE: When a team has 0 recorded plate appearances, keeps their current roster
+     * order completely untouched (`hasRealStats = false`) instead of guessing or shuffling by archetype.
+     */
+    fun buildExplainedLineupOptimization(
+        team: TeamModel,
+        allGames: List<GameModel>,
+    ): LineupOptimizationReport {
         val summary = aggregateTeamSeasonStats(team, allGames)
         val rowById = summary.battingRows.associateBy { it.playerId }
-        val hasRealPas = summary.battingRows.any { it.pa >= 2 }
+        val totalPa = summary.battingRows.sumOf { it.pa }
+        val hasReal = summary.battingRows.any { it.pa >= 1 }
 
-        if (!hasRealPas) {
-            val archetypeOrder = mapOf(
-                "CF" to 1, "SS" to 2, "2B" to 3, "3B" to 4, "1B" to 5,
-                "RF" to 6, "DH" to 7, "DP" to 7, "LF" to 8, "C" to 9, "P" to 10,
+        if (!hasReal || team.players.isEmpty()) {
+            val unchanged = team.players.mapIndexed { idx, pl ->
+                OptimizedSlotExplanation(
+                    slotNumber = idx + 1,
+                    player = pl,
+                    roleTitle = "Current Order #${idx + 1}",
+                    statBadge = "0 PA",
+                    reason = "No real scored plate appearances yet — order kept unchanged (zero guessing).",
+                )
+            }
+            return LineupOptimizationReport(
+                teamName = team.name,
+                hasRealStats = false,
+                gamesSampled = summary.gamesCount,
+                totalTeamPa = totalPa,
+                slots = unchanged,
             )
-            return team.players.sortedBy { archetypeOrder[it.primaryPos] ?: 6 }
         }
 
         fun parseRate(s: String): Double = s.toDoubleOrNull()
             ?: ("0$s").toDoubleOrNull()
             ?: 0.0
 
+        fun handBonus(prevBats: String?, candBats: String): Double {
+            if (prevBats == null) return 0.0
+            if (candBats == "S" || prevBats == "S") return 0.025
+            return if (candBats != prevBats) 0.038 else 0.0
+        }
+
         val pool = team.players.toMutableList()
-        val ordered = mutableListOf<PlayerModel>()
+        val slots = mutableListOf<OptimizedSlotExplanation>()
+        var prevHand: String? = null
 
-        fun pickBest(scoreFn: (PlayerModel) -> Double): PlayerModel? {
-            if (pool.isEmpty()) return null
-            val best = pool.maxByOrNull(scoreFn) ?: return null
+        fun pickSlot(
+            roleTitle: String,
+            scoreFn: (PlayerModel, SeasonBatterRow?) -> Double,
+            describeFn: (PlayerModel, SeasonBatterRow?) -> Pair<String, String>,
+        ) {
+            if (pool.isEmpty()) return
+            val best = pool.maxByOrNull { p -> scoreFn(p, rowById[p.id]) } ?: return
             pool.remove(best)
-            return best
+            val r = rowById[best.id]
+            val (badge, why) = describeFn(best, r)
+            slots.add(
+                OptimizedSlotExplanation(
+                    slotNumber = slots.size + 1,
+                    player = best,
+                    roleTitle = roleTitle,
+                    statBadge = badge,
+                    reason = why,
+                )
+            )
+            prevHand = best.bats
         }
 
-        // #1 Leadoff: OBP + Stolen Base speed
-        pickBest { p ->
-            val r = rowById[p.id]
-            val obp = if (r != null) parseRate(r.obp) else 0.0
-            obp * 2.2 + (r?.sb ?: 0) * 0.035 + (if (p.primaryPos in setOf("CF", "SS", "2B")) 0.02 else 0.0)
-        }?.let { ordered.add(it) }
+        // #1 Leadoff Catalyst: OBP + Stolen Bases
+        pickSlot(
+            roleTitle = "#1 Leadoff Catalyst",
+            scoreFn = { p, r ->
+                val obp = if (r != null && r.pa > 0) parseRate(r.obp) else -0.1
+                obp * 2.3 + (r?.sb ?: 0) * 0.04 + (r?.bb ?: 0) * 0.015
+            },
+            describeFn = { _, r ->
+                if (r != null && r.pa > 0) {
+                    "${r.obp} OBP • ${r.sb} SB" to "Top table-setter (${r.obp} OBP, ${r.bb} BB, ${r.sb} SB across ${r.pa} real PA)"
+                } else {
+                    "0 PA" to "Unscored roster spot"
+                }
+            },
+        )
 
-        // #2 Contact / Quality At-Bat Table-Setter
-        pickBest { p ->
-            val r = rowById[p.id]
-            val obp = if (r != null) parseRate(r.obp) else 0.0
-            val qabRate = if (r != null && r.pa > 0) r.qab.toDouble() / r.pa else 0.0
-            obp * 1.4 + qabRate * 0.9 + (if (r != null) parseRate(r.avg) * 0.5 else 0.0)
-        }?.let { ordered.add(it) }
+        // #2 Contact & QAB Table-Setter + L/R Alternation
+        pickSlot(
+            roleTitle = "#2 QAB & Contact Table-Setter",
+            scoreFn = { p, r ->
+                val obp = if (r != null && r.pa > 0) parseRate(r.obp) else -0.1
+                val qab = if (r != null && r.pa > 0) r.qab.toDouble() / r.pa else 0.0
+                val avg = if (r != null && r.pa > 0) parseRate(r.avg) else 0.0
+                obp * 1.35 + qab * 0.95 + avg * 0.55 + handBonus(prevHand, p.bats)
+            },
+            describeFn = { p, r ->
+                if (r != null && r.pa > 0) {
+                    val alt = if (prevHand != null && p.bats != prevHand) " • ${prevHand}→${p.bats} split" else ""
+                    "${r.avg} AVG • ${r.qabPct} QAB" to "Moves runners & works counts (${r.qab}/${r.pa} QAB, ${r.obp} OBP$alt)"
+                } else {
+                    "0 PA" to "Unscored roster spot"
+                }
+            },
+        )
 
-        // #3 Best Complete Hitter (OPS + AVG)
-        pickBest { p ->
-            val r = rowById[p.id]
-            if (r != null) parseRate(r.ops) * 1.4 + parseRate(r.avg) * 0.8 else 0.0
-        }?.let { ordered.add(it) }
+        // #3 Best Complete Hitter (OPS + wOBA)
+        pickSlot(
+            roleTitle = "#3 Best All-Around Hitter",
+            scoreFn = { p, r ->
+                val ops = if (r != null && r.pa > 0) parseRate(r.ops) else -0.1
+                val woba = if (r != null && r.pa > 0) parseRate(r.woba) else 0.0
+                ops * 1.4 + woba * 1.1 + handBonus(prevHand, p.bats)
+            },
+            describeFn = { _, r ->
+                if (r != null && r.pa > 0) {
+                    "${r.ops} OPS • ${r.woba} wOBA" to "Highest overall offensive value (${r.avg}/${r.obp}/${r.slg} slash in ${r.pa} PA)"
+                } else {
+                    "0 PA" to "Unscored roster spot"
+                }
+            },
+        )
 
-        // #4 Cleanup Power (SLG + HR/XBH + RBI)
-        pickBest { p ->
-            val r = rowById[p.id]
-            if (r != null) {
-                parseRate(r.slg) * 1.8 + r.hr * 0.08 + r.doubles * 0.03 + r.rbi * 0.02
-            } else 0.0
-        }?.let { ordered.add(it) }
+        // #4 Cleanup / RISP Run Producer (SLG + HR/XBH + RISP/RBI)
+        pickSlot(
+            roleTitle = "#4 Cleanup Power & RISP",
+            scoreFn = { p, r ->
+                if (r == null || r.pa == 0) -0.1
+                else {
+                    val slg = parseRate(r.slg)
+                    val risp = if (r.rispAvg != "—") parseRate(r.rispAvg) * 0.45 else 0.0
+                    slg * 1.85 + r.hr * 0.09 + (r.doubles + r.triples) * 0.035 + r.rbi * 0.025 + risp + handBonus(prevHand, p.bats)
+                }
+            },
+            describeFn = { _, r ->
+                if (r != null && r.pa > 0) {
+                    "${r.slg} SLG • ${r.rbi} RBI" to "Drives in traffic (${r.hr} HR, ${r.doubles + r.triples} XBH, ${r.rbi} RBI, RISP ${r.rispAvg})"
+                } else {
+                    "0 PA" to "Unscored roster spot"
+                }
+            },
+        )
 
-        // #5 Run Producer (OPS + RBI)
-        pickBest { p ->
-            val r = rowById[p.id]
-            if (r != null) parseRate(r.ops) * 1.3 + r.rbi * 0.025 else 0.0
-        }?.let { ordered.add(it) }
+        // #5 Cleanup Protection
+        pickSlot(
+            roleTitle = "#5 Lineup Protection",
+            scoreFn = { p, r ->
+                val ops = if (r != null && r.pa > 0) parseRate(r.ops) else -0.1
+                ops * 1.35 + (r?.rbi ?: 0) * 0.025 + handBonus(prevHand, p.bats)
+            },
+            describeFn = { _, r ->
+                if (r != null && r.pa > 0) {
+                    "${r.ops} OPS • ${r.h} H" to "Protects #4 hitter (${r.h}-for-${r.ab}, ${r.rbi} RBI)"
+                } else {
+                    "0 PA" to "Unscored roster spot"
+                }
+            },
+        )
 
-        // Remaining slots sorted by OPS descending
-        val rest = pool.sortedByDescending { p ->
-            val r = rowById[p.id]
-            if (r != null) parseRate(r.ops) else 0.0
+        // Remaining slots (#6..N): OPS + L/R Handedness Alternation + Bottom-Slot Turnover OBP
+        while (pool.isNotEmpty()) {
+            val isFinalTurnover = pool.size == 1 && slots.size >= 8
+            val title = if (isFinalTurnover) "#${slots.size + 1} Second-Leadoff Turnover" else "#${slots.size + 1} Balanced Depth"
+            pickSlot(
+                roleTitle = title,
+                scoreFn = { p, r ->
+                    if (r == null || r.pa == 0) -0.1 + handBonus(prevHand, p.bats) * 0.1
+                    else if (isFinalTurnover) parseRate(r.obp) * 1.5 + r.sb * 0.03 + handBonus(prevHand, p.bats)
+                    else parseRate(r.ops) * 1.2 + handBonus(prevHand, p.bats)
+                },
+                describeFn = { p, r ->
+                    if (r != null && r.pa > 0) {
+                        val alt = if (prevHand != null && p.bats != prevHand) "Alternates ${prevHand}→${p.bats} • " else ""
+                        "${r.ops} OPS (${r.pa} PA)" to "${alt}Real season line: ${r.avg} AVG, ${r.obp} OBP"
+                    } else {
+                        "0 PA" to "No recorded plate appearances yet"
+                    }
+                },
+            )
         }
-        ordered.addAll(rest)
-        return ordered
+
+        return LineupOptimizationReport(
+            teamName = team.name,
+            hasRealStats = true,
+            gamesSampled = summary.gamesCount,
+            totalTeamPa = totalPa,
+            slots = slots,
+        )
     }
 
     /**
@@ -3694,5 +3812,147 @@ object ScoreEngine {
                 bestPopTimeSec = bestPop,
             )
         }
+    }
+
+    /**
+     * v14.0.0: 100% Real-Data Career Batter vs. Pitcher Head-to-Head Matchup History.
+     * Scans all real scored plate appearances across [allGames] where [batter] faced [pitcher].
+     * Returns "H2H: First Career Meeting" when 0 prior plate appearances exist.
+     */
+    fun computeCareerHeadToHeadMatchup(
+        batter: LineupSlot?,
+        pitcher: LineupSlot?,
+        allGames: List<GameModel>,
+    ): BatterPitcherH2HSummary {
+        if (batter == null || pitcher == null) {
+            return BatterPitcherH2HSummary(0, 0, 0, 0, 0, 0, 0, "", "H2H: —")
+        }
+        var pa = 0
+        var ab = 0
+        var hits = 0
+        var xbh = 0
+        var hr = 0
+        var bb = 0
+        var k = 0
+        var lastResult = ""
+
+        val bNameNorm = batter.name.trim().lowercase()
+        val pNameNorm = pitcher.name.trim().lowercase()
+
+        allGames.forEach { g ->
+            val running = mutableListOf<GameEvent>()
+            g.events.forEach { ev ->
+                if (ev.type == "PLAY") {
+                    val snap = deriveGameState(g.copy(events = running.toList()))
+                    val cb = snap.currentBatter
+                    val cp = snap.currentPitcher
+                    val bMatch = cb != null && (cb.playerId == batter.playerId || cb.name.trim().lowercase() == bNameNorm)
+                    val pMatch = cp != null && (cp.playerId == pitcher.playerId || cp.name.trim().lowercase() == pNameNorm)
+                    if (bMatch && pMatch) {
+                        pa += 1
+                        val code = ev.code
+                        when (code) {
+                            "BB", "IBB", "HBP" -> bb += 1
+                            "SAC", "SF", "CI" -> Unit
+                            else -> {
+                                ab += 1
+                                if (code in setOf("1B", "BUNT1B", "2B", "3B", "HR")) {
+                                    hits += 1
+                                    if (code in setOf("2B", "3B", "HR")) xbh += 1
+                                    if (code == "HR") hr += 1
+                                }
+                                if (code in setOf("K", "KC", "D3K")) k += 1
+                            }
+                        }
+                        lastResult = ev.notation.ifBlank { code }
+                    }
+                }
+                running.add(ev)
+            }
+        }
+
+        if (pa == 0) {
+            return BatterPitcherH2HSummary(
+                pa = 0,
+                ab = 0,
+                hits = 0,
+                xbh = 0,
+                hr = 0,
+                bb = 0,
+                k = 0,
+                lastResult = "",
+                badgeText = "H2H: First Career Meeting",
+            )
+        }
+
+        val avgPart = if (ab > 0) "$hits-for-$ab (${fmtRate(hits.toDouble(), ab.toDouble())})" else "0-for-0 ($pa PA)"
+        val extras = buildList {
+            if (hr > 0) add("$hr HR") else if (xbh > 0) add("$xbh XBH")
+            if (bb > 0) add("$bb BB")
+            if (k > 0) add("$k K")
+            if (lastResult.isNotBlank()) add("Last: $lastResult")
+        }.joinToString(" • ")
+
+        val badge = if (extras.isNotBlank()) "H2H: $avgPart • $extras" else "H2H: $avgPart"
+        return BatterPitcherH2HSummary(
+            pa = pa,
+            ab = ab,
+            hits = hits,
+            xbh = xbh,
+            hr = hr,
+            bb = bb,
+            k = k,
+            lastResult = lastResult,
+            badgeText = badge,
+        )
+    }
+
+    /**
+     * v14.0.0: Real Play-by-Play Win-Probability Curve & Biggest Momentum Swing Analyzer.
+     */
+    fun buildWinProbGameGraph(game: GameModel): WinProbGameGraph {
+        val pts = mutableListOf(
+            WinProbPoint(
+                stepIndex = 0,
+                inningLabel = "▲1",
+                playSummary = "First Pitch (50% / 50%)",
+                homeWinProbPct = 50,
+                swingDeltaPct = 0,
+            )
+        )
+        var prevHomeWp = 50
+        val running = mutableListOf<GameEvent>()
+        var stepIdx = 0
+
+        game.events.forEach { ev ->
+            val beforeSnap = deriveGameState(game.copy(events = running.toList()))
+            running.add(ev)
+            if (ev.type == "PLAY" || ev.type == "RUNNER_EVENT") {
+                val afterSnap = deriveGameState(game.copy(events = running.toList()))
+                stepIdx += 1
+                val curHomeWp = afterSnap.homeWinProbPct
+                val delta = curHomeWp - prevHomeWp
+                val innLbl = "${if (beforeSnap.half == "top") "▲" else "▼"}${beforeSnap.inning}"
+                val desc = afterSnap.playLog.lastOrNull()?.summary ?: ev.code.ifBlank { ev.action }
+                pts.add(
+                    WinProbPoint(
+                        stepIndex = stepIdx,
+                        inningLabel = innLbl,
+                        playSummary = desc,
+                        homeWinProbPct = curHomeWp,
+                        swingDeltaPct = delta,
+                    )
+                )
+                prevHomeWp = curHomeWp
+            }
+        }
+
+        val biggest = pts.drop(1).maxByOrNull { kotlin.math.abs(it.swingDeltaPct) }
+        return WinProbGameGraph(
+            awayShort = game.away.shortName,
+            homeShort = game.home.shortName,
+            points = pts,
+            biggestSwing = biggest,
+        )
     }
 }

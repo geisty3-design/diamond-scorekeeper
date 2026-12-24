@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.chadgeist.diamondscorekeeper.domain.BullpenSessionLog
+import com.chadgeist.diamondscorekeeper.domain.CageHittingSessionLog
 import com.chadgeist.diamondscorekeeper.domain.GameModel
 import com.chadgeist.diamondscorekeeper.domain.PracticePlanScript
 import com.chadgeist.diamondscorekeeper.domain.PracticeStationBlock
@@ -86,11 +87,14 @@ fun BullpenAndPracticeLabSheet(
     teams: List<TeamModel>,
     games: List<GameModel>,
     bullpenLogs: List<BullpenSessionLog>,
+    cageLogs: List<CageHittingSessionLog> = emptyList(),
     practicePlans: List<PracticePlanScript>,
-    initialTab: String = "bullpen", // "bullpen" | "practice"
+    initialTab: String = "bullpen", // "bullpen" | "cage" | "practice"
     initialTeamId: String = "",
     onSaveBullpen: (BullpenSessionLog) -> Unit,
     onDeleteBullpen: (String) -> Unit,
+    onSaveCage: (CageHittingSessionLog) -> Unit = {},
+    onDeleteCage: (String) -> Unit = {},
     onSavePracticePlan: (PracticePlanScript) -> Unit,
     onDeletePracticePlan: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -98,21 +102,22 @@ fun BullpenAndPracticeLabSheet(
     var tab by remember { mutableStateOf(initialTab) }
 
     ProBottomSheet(
-        title = "Bullpen & Practice Station Lab",
-        subtitle = "100% Real-Data Bullpen Workload & Bluetooth Horn Practice Timer",
+        title = "Bullpen, Cage BP & Practice Lab",
+        subtitle = "100% Real-Data Bullpen, Winter Cage Barrel Logger & Bluetooth Horn Timer",
         onDismiss = onDismiss,
     ) {
         SegmentedPillRow(
             options = listOf(
-                "bullpen" to "Bullpen Logger",
-                "practice" to "Practice Timer",
+                "bullpen" to "Bullpen",
+                "cage" to "Cage BP",
+                "practice" to "Practice",
             ),
             selected = tab,
             onSelect = { tab = it },
         )
 
-        if (tab == "bullpen") {
-            BullpenLoggerTabBody(
+        when (tab) {
+            "bullpen" -> BullpenLoggerTabBody(
                 teams = teams,
                 games = games,
                 bullpenLogs = bullpenLogs,
@@ -120,8 +125,14 @@ fun BullpenAndPracticeLabSheet(
                 onSaveBullpen = onSaveBullpen,
                 onDeleteBullpen = onDeleteBullpen,
             )
-        } else {
-            PracticeTimerAndBuilderTabBody(
+            "cage" -> CageHittingLoggerTabBody(
+                teams = teams,
+                cageLogs = cageLogs,
+                initialTeamId = initialTeamId,
+                onSaveCage = onSaveCage,
+                onDeleteCage = onDeleteCage,
+            )
+            else -> PracticeTimerAndBuilderTabBody(
                 practicePlans = practicePlans,
                 onSavePracticePlan = onSavePracticePlan,
                 onDeletePracticePlan = onDeletePracticePlan,
@@ -442,6 +453,265 @@ private fun BullpenLoggerTabBody(
                         text = "Del",
                         icon = Icons.Rounded.Delete,
                         onClick = { onDeleteBullpen(log.id) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CageHittingLoggerTabBody(
+    teams: List<TeamModel>,
+    cageLogs: List<CageHittingSessionLog>,
+    initialTeamId: String,
+    onSaveCage: (CageHittingSessionLog) -> Unit,
+    onDeleteCage: (String) -> Unit,
+) {
+    var selectedTeamId by remember(teams) {
+        mutableStateOf(
+            teams.find { it.id == initialTeamId }?.id
+                ?: teams.firstOrNull { it.mlbId == 0 }?.id
+                ?: teams.firstOrNull()?.id
+                ?: ""
+        )
+    }
+    val activeTeam = teams.find { it.id == selectedTeamId }
+    var selectedBatterId by remember(activeTeam) {
+        mutableStateOf(activeTeam?.players?.firstOrNull()?.id ?: "")
+    }
+    val activeBatter = activeTeam?.players?.find { it.id == selectedBatterId }
+
+    var drillMode by remember { mutableStateOf("Front Toss") }
+    var peakExitInput by remember { mutableStateOf("") }
+    var roundNotes by remember { mutableStateOf("") }
+    val swingOutcomes = remember { mutableStateListOf<String>() } // "LD" | "GB" | "POP" | "WHIFF"
+
+    if (teams.isNotEmpty()) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            teams.forEach { tm ->
+                FilterChip(
+                    selected = tm.id == selectedTeamId,
+                    onClick = { selectedTeamId = tm.id },
+                    label = { Text(tm.shortName) },
+                )
+            }
+        }
+    }
+
+    if (activeTeam != null && activeTeam.players.isNotEmpty()) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            activeTeam.players.forEach { pl ->
+                FilterChip(
+                    selected = pl.id == selectedBatterId,
+                    onClick = { selectedBatterId = pl.id },
+                    label = { Text("#${pl.number} ${pl.name.substringAfterLast(' ')}") },
+                )
+            }
+        }
+    }
+
+    val totalSwings = swingOutcomes.size
+    val ldCount = swingOutcomes.count { it == "LD" }
+    val gbCount = swingOutcomes.count { it == "GB" }
+    val popCount = swingOutcomes.count { it == "POP" }
+    val whiffCount = swingOutcomes.count { it == "WHIFF" }
+    val ldPct = if (totalSwings > 0) (ldCount * 100) / totalSwings else 0
+    val hardPct = if (totalSwings > 0) ((ldCount + gbCount) * 100) / totalSwings else 0
+
+    ExpressiveHeroCard(contentPadding = PaddingValues(14.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                StatusCapsule(
+                    text = "WINTER CAGE & BP • SEPARATE FROM GAME AVG",
+                    containerColor = Gold400,
+                    contentColor = Turf950,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = activeBatter?.let { "#${it.number} ${it.name}" } ?: "Select Hitter",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                    text = "$drillMode • Line Drives: $ldCount ($ldPct%) • Hard Contact: $hardPct%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Turf100,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text("$totalSwings", fontSize = 28.sp, color = Gold400, fontWeight = FontWeight.Black)
+                Text("Swings", style = MaterialTheme.typography.labelSmall, color = BallEmerald, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+
+    TonalListTile {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            listOf("Tee Work", "Front Toss", "Machine BP", "Live BP").forEach { mode ->
+                FilterChip(
+                    selected = drillMode == mode,
+                    onClick = { drillMode = mode },
+                    label = { Text(mode) },
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ExpressivePrimaryButton(
+                text = "🔥 Line Drive ($ldCount)",
+                containerColor = Gold400,
+                contentColor = Turf950,
+                modifier = Modifier.weight(1f),
+                onClick = { swingOutcomes.add("LD") },
+            )
+            ExpressivePrimaryButton(
+                text = "⚡ Hard GB ($gbCount)",
+                containerColor = BallEmerald,
+                contentColor = Turf950,
+                modifier = Modifier.weight(1f),
+                onClick = { swingOutcomes.add("GB") },
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ExpressivePrimaryButton(
+                text = "☁️ Pop/Roll ($popCount)",
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+                onClick = { swingOutcomes.add("POP") },
+            )
+            ExpressivePrimaryButton(
+                text = "💨 Whiff ($whiffCount)",
+                containerColor = OutCrimson.copy(alpha = 0.85f),
+                contentColor = Color.White,
+                modifier = Modifier.weight(1f),
+                onClick = { swingOutcomes.add("WHIFF") },
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ModernTextField(
+                value = peakExitInput,
+                onValueChange = { peakExitInput = it.filter(Char::isDigit).take(3) },
+                label = "Peak Exit MPH (opt)",
+                modifier = Modifier.width(150.dp),
+            )
+            ModernTextField(
+                value = roundNotes,
+                onValueChange = { roundNotes = it },
+                label = "Cage cue (e.g. staying inside outer pitch)",
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SmallActionPill(
+                text = "Undo",
+                icon = Icons.Rounded.Undo,
+                enabled = swingOutcomes.isNotEmpty(),
+                onClick = { if (swingOutcomes.isNotEmpty()) swingOutcomes.removeAt(swingOutcomes.lastIndex) },
+            )
+            ExpressivePrimaryButton(
+                text = "Save Cage Round ($totalSwings Swings)",
+                icon = Icons.Rounded.Check,
+                enabled = activeBatter != null && totalSwings > 0,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    val b = activeBatter ?: return@ExpressivePrimaryButton
+                    val tm = activeTeam ?: return@ExpressivePrimaryButton
+                    onSaveCage(
+                        CageHittingSessionLog(
+                            id = "cage_${System.currentTimeMillis()}",
+                            date = ScoreEngine.todayIso(),
+                            teamId = tm.id,
+                            teamShort = tm.shortName,
+                            batterId = b.id,
+                            batterNumber = b.number,
+                            batterName = b.name,
+                            totalSwings = totalSwings,
+                            lineDrivesBarrels = ldCount,
+                            hardGrounders = gbCount,
+                            popUpsRollOvers = popCount,
+                            whiffs = whiffCount,
+                            peakExitMph = peakExitInput.toIntOrNull() ?: 0,
+                            drillMode = drillMode,
+                            notes = roundNotes.trim(),
+                        )
+                    )
+                    swingOutcomes.clear()
+                    peakExitInput = ""
+                    roundNotes = ""
+                },
+            )
+        }
+    }
+
+    Text("Recorded Cage & BP History", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+    if (cageLogs.isEmpty()) {
+        TonalListTile {
+            Text(
+                text = "No batting-cage rounds logged yet — tap Line Drive / Hard GB above during winter or pre-game cage rounds.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    } else {
+        cageLogs.forEach { log ->
+            TonalListTile {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${log.date} • [${log.teamShort}] #${log.batterNumber} ${log.batterName} (${log.drillMode})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        val evTag = if (log.peakExitMph > 0) " • Peak ${log.peakExitMph} MPH EV" else ""
+                        Text(
+                            text = "${log.totalSwings} Swings • ${log.lineDrivePct}% Line Drives (${log.lineDrivesBarrels} LD, ${log.hardGrounders} GB, ${log.popUpsRollOvers} Pop, ${log.whiffs} Whiff)$evTag",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (log.notes.isNotBlank()) {
+                            Text(log.notes, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    SmallActionPill(
+                        text = "Del",
+                        icon = Icons.Rounded.Delete,
+                        onClick = { onDeleteCage(log.id) },
                     )
                 }
             }

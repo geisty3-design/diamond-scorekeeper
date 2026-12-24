@@ -11,8 +11,10 @@ import com.chadgeist.diamondscorekeeper.data.SeedData
 import com.chadgeist.diamondscorekeeper.data.SettingEntity
 import com.chadgeist.diamondscorekeeper.data.TeamEntity
 import com.chadgeist.diamondscorekeeper.domain.AgePitchMax
+import com.chadgeist.diamondscorekeeper.domain.BallparkPassportVisit
 import com.chadgeist.diamondscorekeeper.domain.BracketMatchupNode
 import com.chadgeist.diamondscorekeeper.domain.BullpenSessionLog
+import com.chadgeist.diamondscorekeeper.domain.CageHittingSessionLog
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
 import com.chadgeist.diamondscorekeeper.domain.FairPlayStats
 import com.chadgeist.diamondscorekeeper.domain.GameEvent
@@ -154,9 +156,11 @@ data class DiamondUiState(
     val activeRecordingUri: String = "",
     val activeRecordingStartEpochMs: Long = 0L,
     val scheduledTeamEvents: List<ScheduledTeamEvent> = emptyList(),
-    // v12.0.0: 100% Real-Data Bullpen Logs, Timed Practice Plans & Zero-Spam Opt-In Pro Alerts
+    // v12.0.0–v14.0.0: 100% Real-Data Bullpen Logs, Cage BP Logs, Timed Practice Plans, Pro Alerts & Ballpark Passport
     val bullpenLogs: List<BullpenSessionLog> = emptyList(),
+    val cageLogs: List<CageHittingSessionLog> = emptyList(),
     val practicePlans: List<PracticePlanScript> = emptyList(),
+    val ballparkPassportVisits: List<BallparkPassportVisit> = emptyList(),
     val proAlertPrefs: ProAlertPrefs = ProAlertPrefs(),
     val connectedWatches: List<String> = emptyList(),
     val pairedWatchVersion: String = "",
@@ -249,7 +253,9 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
 
                 val schedEvents = decodeScheduleJson(settingsMap["team_schedule_json"], teams)
                 val decodedBullpens = decodeBullpenLogsJson(settingsMap["bullpen_logs_json"])
+                val decodedCages = decodeCageLogsJson(settingsMap["cage_logs_json"])
                 val decodedPractices = decodePracticePlansJson(settingsMap["practice_plans_json"])
+                val decodedPassport = decodePassportJson(settingsMap["ballpark_passport_json"])
                 val decodedProAlerts = ProAlertPrefs.fromJson(settingsMap["pro_alert_prefs_json"])
 
                 _state.update { prev ->
@@ -271,7 +277,9 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         liveCastEnabled = (settingsMap["live_cast_enabled"] ?: "false") == "true",
                         scheduledTeamEvents = schedEvents,
                         bullpenLogs = decodedBullpens,
+                        cageLogs = decodedCages,
                         practicePlans = decodedPractices,
+                        ballparkPassportVisits = decodedPassport,
                         proAlertPrefs = decodedProAlerts,
                         pairedWatchVersion = settingsMap["paired_watch_version"].orEmpty().ifBlank { prev.pairedWatchVersion },
                         pitchRules = PitchRulesJson.decode(settingsMap["pitch_rules_json"]),
@@ -1803,6 +1811,65 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             dao.setSetting(SettingEntity("pro_alert_prefs_json", prefs.toJson().toString()))
         }
         showToast(if (prefs.enabled) "Starred Pro Alerts ON" else "Pro Alerts muted (Zero Spam)")
+    }
+
+    private fun decodeCageLogsJson(raw: String?): List<CageHittingSessionLog> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length())
+                .mapNotNull { arr.optJSONObject(it)?.let(CageHittingSessionLog::fromJson) }
+                .sortedByDescending { it.date }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun decodePassportJson(raw: String?): List<BallparkPassportVisit> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length())
+                .mapNotNull { arr.optJSONObject(it)?.let(BallparkPassportVisit::fromJson) }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCageSession(session: CageHittingSessionLog) {
+        val next = listOf(session) + _state.value.cageLogs.filterNot { it.id == session.id }
+        _state.update { it.copy(cageLogs = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("cage_logs_json", json))
+        }
+        showToast("Saved cage round (${session.batterName} • ${session.lineDrivePct}% LD)")
+    }
+
+    fun deleteCageSession(sessionId: String) {
+        val next = _state.value.cageLogs.filterNot { it.id == sessionId }
+        _state.update { it.copy(cageLogs = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("cage_logs_json", json))
+        }
+        showToast("Cage round deleted")
+    }
+
+    fun saveBallparkPassportVisit(visit: BallparkPassportVisit) {
+        val next = listOf(visit) + _state.value.ballparkPassportVisits.filterNot { it.venueId == visit.venueId }
+        _state.update { it.copy(ballparkPassportVisits = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("ballpark_passport_json", json))
+        }
+        showToast("Stamped ${visit.ballparkName} in Family Passport!")
+    }
+
+    fun deleteBallparkPassportVisit(venueId: String) {
+        val next = _state.value.ballparkPassportVisits.filterNot { it.venueId == venueId }
+        _state.update { it.copy(ballparkPassportVisits = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("ballpark_passport_json", json))
+        }
+        showToast("Passport stamp removed")
     }
 
     fun importOrMergeGameHandoff(rawJson: String) {

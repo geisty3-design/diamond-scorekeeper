@@ -52,6 +52,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -86,9 +88,11 @@ import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
 import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
+import com.chadgeist.diamondscorekeeper.ui.theme.ProSapphire
 import com.chadgeist.diamondscorekeeper.ui.theme.StrikeAmber
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
+import com.chadgeist.diamondscorekeeper.ui.theme.parseHexColor
 import com.chadgeist.diamondscorekeeper.util.CsvStatsExporter
 import com.chadgeist.diamondscorekeeper.util.GameHandoffManager
 import com.chadgeist.diamondscorekeeper.util.HighlightCardExporter
@@ -436,6 +440,11 @@ fun ScorebookScreen(
             }
 
             "recap" -> {
+                WinProbabilityGraphCard(
+                    game = game,
+                    awayColorHex = st.away.colorHex,
+                    homeColorHex = st.home.colorHex,
+                )
                 val beatStory = remember(game, st) { ScoreEngine.buildBeatWriterGameRecap(game, st) }
                 val bandRecap = remember(game, st) { ScoreEngine.formatBandRecap(game, st) }
                 val fullBeatArticle = remember(beatStory) {
@@ -653,6 +662,115 @@ fun ScorebookScreen(
                         Text("Spreadsheet Box Score (.CSV)", style = MaterialTheme.typography.titleSmall)
                         Text("Full batting & pitching lines for Google Sheets or Excel", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WinProbabilityGraphCard(
+    game: GameModel,
+    awayColorHex: String,
+    homeColorHex: String,
+) {
+    val wpGraph = remember(game) { ScoreEngine.buildWinProbGameGraph(game) }
+    val homeAccent = parseHexColor(homeColorHex, BallEmerald)
+    val awayAccent = parseHexColor(awayColorHex, ProSapphire)
+
+    BentoCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text("Live Win-Probability Worm", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    text = "Top 100% = ${wpGraph.homeShort} • Bottom 0% = ${wpGraph.awayShort} • ${wpGraph.points.size - 1} Plays Plotted",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            val latestHomeWp = wpGraph.points.lastOrNull()?.homeWinProbPct ?: 50
+            StatusCapsule(
+                text = if (latestHomeWp >= 50) "${wpGraph.homeShort} $latestHomeWp%" else "${wpGraph.awayShort} ${100 - latestHomeWp}%",
+                containerColor = Gold400,
+                contentColor = Turf950,
+            )
+        }
+
+        if (wpGraph.points.size <= 1) {
+            TonalListTile {
+                Text(
+                    text = "No completed plays yet — Win Probability starts at 50% / 50% and plots each real play automatically.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(168.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Turf950)
+                    .padding(10.dp),
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val midY = h * 0.5f
+
+                    // 50% dashed center line
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.30f),
+                        start = Offset(0f, midY),
+                        end = Offset(w, midY),
+                        strokeWidth = 2f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
+                    )
+
+                    val pts = wpGraph.points
+                    val maxStep = (pts.size - 1).coerceAtLeast(1)
+                    val path = Path()
+                    pts.forEachIndexed { idx, p ->
+                        val x = (idx.toFloat() / maxStep.toFloat()) * w
+                        val y = h - (p.homeWinProbPct.coerceIn(0, 100) / 100f) * h
+                        if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    drawPath(
+                        path = path,
+                        color = Gold400,
+                        style = Stroke(width = 5f, cap = StrokeCap.Round),
+                    )
+
+                    // Highlight Biggest Momentum Swing dot
+                    wpGraph.biggestSwing?.let { peak ->
+                        val pIdx = pts.indexOf(peak).takeIf { it >= 0 } ?: return@let
+                        val px = (pIdx.toFloat() / maxStep.toFloat()) * w
+                        val py = h - (peak.homeWinProbPct.coerceIn(0, 100) / 100f) * h
+                        drawCircle(Color.White, radius = 10f, center = Offset(px, py))
+                        drawCircle(if (peak.swingDeltaPct >= 0) homeAccent else awayAccent, radius = 7f, center = Offset(px, py))
+                    }
+                }
+            }
+
+            wpGraph.biggestSwing?.let { big ->
+                val favoredClub = if (big.swingDeltaPct >= 0) wpGraph.homeShort else wpGraph.awayShort
+                val absSwing = kotlin.math.abs(big.swingDeltaPct)
+                TonalListTile {
+                    Text(
+                        text = "BIGGEST MOMENTUM SWING (+$absSwing% $favoredClub WIN PROB)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Text(
+                        text = "${big.inningLabel}: ${big.playSummary}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
             }
         }
