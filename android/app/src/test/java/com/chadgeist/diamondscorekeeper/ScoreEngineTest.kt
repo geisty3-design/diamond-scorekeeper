@@ -574,13 +574,13 @@ class ScoreEngineTest {
                 GameEvent(
                     type = "RUNNER_EVENT",
                     action = "SB",
-                    runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(fromBase = 1, toBase = 2, out = false)),
+                    runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(from = 1, to = 2, out = false)),
                 ),
                 GameEvent(type = "PLAY", code = "1B", batterTo = 1),
                 GameEvent(
                     type = "RUNNER_EVENT",
                     action = "CS",
-                    runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(fromBase = 1, toBase = 2, out = true)),
+                    runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(from = 1, to = 2, out = true)),
                 ),
                 GameEvent(type = "RUNNER_EVENT", action = "PB"),
                 GameEvent(type = "PITCH", call = "CALLED_STRIKE", pitchZone = 1),
