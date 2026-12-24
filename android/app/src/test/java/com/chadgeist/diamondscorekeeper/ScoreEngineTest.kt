@@ -626,7 +626,7 @@ class ScoreEngineTest {
 
         // 2. Career H2H starts honestly at "H2H: First Career Meeting"
         val batter1 = awaySide.lineup.first()
-        val pitcherHome = homeSide.findPlayer(homeSide.defense["P"])
+        val pitcherHome = homeSide.lineup.find { it.playerId == homeSide.defense["P"] } ?: homeSide.lineup.first()
         val emptyH2h = ScoreEngine.computeCareerHeadToHeadMatchup(batter1, pitcherHome, emptyList())
         assertEquals(0, emptyH2h.pa)
         assertEquals("H2H: First Career Meeting", emptyH2h.badgeText)
