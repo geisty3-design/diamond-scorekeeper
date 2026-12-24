@@ -119,6 +119,7 @@ import com.chadgeist.diamondscorekeeper.util.CsvStatsExporter
 import com.chadgeist.diamondscorekeeper.util.OpponentPositioningExporter
 import com.chadgeist.diamondscorekeeper.util.PlayerPhotoManager
 import com.chadgeist.diamondscorekeeper.util.ShowcaseProfileExporter
+import com.chadgeist.diamondscorekeeper.util.TeamSprayPacketExporter
 import com.chadgeist.diamondscorekeeper.util.VideoHighlightReelExtractor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -221,6 +222,22 @@ fun TeamsScreen(
                             opponent = selectedTeam,
                             allGames = state.games,
                         ).onFailure { vm.showToast("Scouting PDF error: ${it.message}") }
+                    }
+                },
+            )
+            SmallActionPill(
+                text = "Spray Booklet",
+                icon = Icons.Rounded.PictureAsPdf,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                enabled = selectedTeam != null,
+                onClick = {
+                    if (selectedTeam != null) {
+                        TeamSprayPacketExporter.generateAndShareTeamSprayPacketPdf(
+                            context = context,
+                            team = selectedTeam,
+                            allGames = state.games,
+                        ).onFailure { vm.showToast("Spray PDF error: ${it.message}") }
                     }
                 },
             )

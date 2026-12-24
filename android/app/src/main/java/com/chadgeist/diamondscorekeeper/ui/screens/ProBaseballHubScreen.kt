@@ -81,6 +81,8 @@ import com.chadgeist.diamondscorekeeper.domain.PaPitchDot
 import com.chadgeist.diamondscorekeeper.domain.ProAlertPrefs
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.network.MlbDirectoryClub
+import com.chadgeist.diamondscorekeeper.network.MlbSpringCountdown
+import com.chadgeist.diamondscorekeeper.network.MlbStatsClient
 import com.chadgeist.diamondscorekeeper.network.ProDivisionStandings
 import com.chadgeist.diamondscorekeeper.network.ProFarmStandoutPlayer
 import com.chadgeist.diamondscorekeeper.network.ProGameCenterDetail
@@ -98,6 +100,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
 import com.chadgeist.diamondscorekeeper.ui.components.DatePickerPillField
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
+import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
 import com.chadgeist.diamondscorekeeper.ui.components.RadialStatGauge
@@ -161,6 +164,7 @@ fun ProBaseballHubScreen(
     val starredClubs = remember(state.mlbDirectory, state.favoriteMlbIds) {
         state.mlbDirectory.filter { it.mlbId in state.favoriteMlbIds }
     }
+    val springCountdown = remember { MlbStatsClient.computeSpringTrainingCountdown() }
 
     val filteredGames = remember(state.scheduledProGames, levelFilter, state.favoriteMlbIds) {
         state.scheduledProGames.filter { g ->
@@ -275,7 +279,7 @@ fun ProBaseballHubScreen(
                     "standings" to "Standings",
                     "farm" to "Farm",
                     "leaders" to "Leaders",
-                    "wire" to "Wire",
+                    "wire" to if (springCountdown.isOffseason) "Hot Stove" else "Wire",
                 ),
                 selected = hubTab,
                 onSelect = {
@@ -295,6 +299,12 @@ fun ProBaseballHubScreen(
                 levelFilter = levelFilter,
                 onSelectLevel = { levelFilter = it },
                 games = filteredGames,
+                springCountdown = springCountdown,
+                onOpenHotStove = { hubTab = "wire" },
+                onOpenFarm = {
+                    hubTab = "farm"
+                    vm.loadFarmSystemRadar(state.selectedFarmOrgId, force = false)
+                },
             )
 
             "standings" -> ProStandingsTabBody(
@@ -323,6 +333,7 @@ fun ProBaseballHubScreen(
                 favoriteIds = state.favoriteMlbIds,
                 starredOnly = wireStarredOnly,
                 onToggleStarredOnly = { wireStarredOnly = !wireStarredOnly },
+                springCountdown = springCountdown,
                 isLoading = state.isLoadingProHubExtras,
                 onTapPlayer = { pid -> if (pid > 0) vm.openProPlayerProfile(pid) },
             )
@@ -374,6 +385,9 @@ private fun ProScoresTabBody(
     levelFilter: String,
     onSelectLevel: (String) -> Unit,
     games: List<ScheduledProGame>,
+    springCountdown: MlbSpringCountdown,
+    onOpenHotStove: () -> Unit,
+    onOpenFarm: () -> Unit,
 ) {
     // Date Stepper & Level Filter Card
     BentoCard(contentPadding = PaddingValues(12.dp)) {
@@ -446,6 +460,15 @@ private fun ProScoresTabBody(
             CircularProgressIndicator()
         }
     } else if (games.isEmpty()) {
+        if (springCountdown.isOffseason && state.scheduledProGames.isEmpty()) {
+            OffseasonSpringCountdownBanner(
+                countdown = springCountdown,
+                favoriteIds = state.favoriteMlbIds,
+                txCount = state.proTransactions.size,
+                onOpenHotStove = onOpenHotStove,
+                onOpenFarm = onOpenFarm,
+            )
+        }
         BentoCard {
             Text(
                 text = if (state.scheduledProGames.isEmpty()) "No Pro Games Scheduled on ${state.scheduleDate}" else "No Games in Current Filter",
@@ -1184,27 +1207,133 @@ private fun ProLeadersTabBody(
 }
 
 @Composable
+private fun OffseasonSpringCountdownBanner(
+    countdown: MlbSpringCountdown,
+    favoriteIds: Set<Int>,
+    txCount: Int,
+    onOpenHotStove: () -> Unit,
+    onOpenFarm: () -> Unit,
+) {
+    ExpressiveHeroCard(useMacroBaseballPhoto = true) {
+        StatusCapsule(
+            text = "🔥 MLB ${countdown.targetSeasonYear} OFFSEASON HOT STOVE & SPRING COUNTDOWN",
+            containerColor = Gold400,
+            contentColor = Turf950,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${countdown.daysToPitchersAndCatchers}d", fontSize = 28.sp, color = Gold400, fontWeight = FontWeight.Black)
+                Text("Pitchers & Catchers", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                Text(countdown.pitchersAndCatchersDate.takeLast(5), style = MaterialTheme.typography.labelSmall, color = Turf100)
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${countdown.daysToSpringGames}d", fontSize = 28.sp, color = BallEmerald, fontWeight = FontWeight.Black)
+                Text("Spring Openers", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                Text(countdown.springOpenerDate.takeLast(5), style = MaterialTheme.typography.labelSmall, color = Turf100)
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${countdown.daysToOpeningDay}d", fontSize = 28.sp, color = Color.White, fontWeight = FontWeight.Black)
+                Text("Opening Day", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                Text(countdown.openingDayDate.takeLast(5), style = MaterialTheme.typography.labelSmall, color = Turf100)
+            }
+        }
+        val campNotes = buildList {
+            if (143 in favoriteIds) add("PHI Camp: Clearwater, FL (BayCare Ballpark)")
+            if (134 in favoriteIds) add("PIT Camp: Bradenton, FL (LECOM Park)")
+        }
+        if (campNotes.isNotEmpty()) {
+            Text(
+                text = campNotes.joinToString(" • "),
+                style = MaterialTheme.typography.labelSmall,
+                color = Turf100,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallActionPill(
+                text = "Hot-Stove Moves ($txCount)",
+                containerColor = Gold400,
+                contentColor = Turf950,
+                onClick = onOpenHotStove,
+            )
+            SmallActionPill(
+                text = "Farm Prospect Radar",
+                containerColor = BallEmerald,
+                contentColor = Turf950,
+                onClick = onOpenFarm,
+            )
+        }
+    }
+}
+
+@Composable
 private fun ProTransactionsWireBody(
     items: List<ProTransactionItem>,
     favoriteIds: Set<Int>,
     starredOnly: Boolean,
     onToggleStarredOnly: () -> Unit,
+    springCountdown: MlbSpringCountdown,
     isLoading: Boolean,
     onTapPlayer: (Int) -> Unit,
 ) {
+    var categoryFilter by remember { mutableStateOf("ALL") } // "ALL" | "SIGNING" | "TRADE" | "ROSTER_40"
+    var searchQuery by remember { mutableStateOf("") }
+
+    if (springCountdown.isOffseason) {
+        OffseasonSpringCountdownBanner(
+            countdown = springCountdown,
+            favoriteIds = favoriteIds,
+            txCount = items.size,
+            onOpenHotStove = { categoryFilter = "SIGNING" },
+            onOpenFarm = { categoryFilter = "TRADE" },
+        )
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("MLB & Affiliate Roster Wire", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+        Text(
+            text = if (springCountdown.isOffseason) "MLB Hot-Stove & 35-Day Wire" else "MLB & Affiliate Roster Wire",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.ExtraBold,
+        )
         SmallActionPill(
-            text = if (starredOnly) "★ My Clubs" else "All MLB",
+            text = if (starredOnly) "★ My Clubs" else "All 30 Orgs",
             containerColor = if (starredOnly) Gold400 else MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = if (starredOnly) Turf950 else MaterialTheme.colorScheme.onSurface,
             onClick = onToggleStarredOnly,
         )
     }
+
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        listOf(
+            "ALL" to "All (${items.size})",
+            "SIGNING" to "Free-Agent Signings",
+            "TRADE" to "Trades",
+            "ROSTER_40" to "40-Man / Waivers / Rule 5",
+        ).forEach { (code, lbl) ->
+            FilterChip(
+                selected = categoryFilter == code,
+                onClick = { categoryFilter = code },
+                label = { Text(lbl) },
+            )
+        }
+    }
+
+    ModernTextField(
+        value = searchQuery,
+        onValueChange = { searchQuery = it },
+        label = "Filter Hot Stove by club or player (e.g. Phillies, Pirates, pitcher)",
+        modifier = Modifier.fillMaxWidth(),
+    )
 
     if (isLoading && items.isEmpty()) {
         Box(modifier = Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
@@ -1213,16 +1342,26 @@ private fun ProTransactionsWireBody(
         return
     }
 
-    val visible = remember(items, starredOnly, favoriteIds) {
-        if (starredOnly) items.filter { it.teamMlbId in favoriteIds } else items
+    val visible = remember(items, starredOnly, favoriteIds, categoryFilter, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        items.filter { tx ->
+            val starOk = !starredOnly || tx.teamMlbId in favoriteIds
+            val catOk = categoryFilter == "ALL" || tx.hotStoveCategory == categoryFilter
+            val qOk = q.isEmpty() ||
+                tx.teamName.lowercase().contains(q) ||
+                tx.personName.lowercase().contains(q) ||
+                tx.description.lowercase().contains(q) ||
+                tx.typeDesc.lowercase().contains(q)
+            starOk && catOk && qOk
+        }
     }
 
     if (visible.isEmpty()) {
         BentoCard {
-            Text("No transactions in this filter over the last 14 days.", style = MaterialTheme.typography.bodyMedium)
+            Text("No official MLB transactions matched this filter over the last 35 days.", style = MaterialTheme.typography.bodyMedium)
         }
     } else {
-        visible.take(40).forEach { tx ->
+        visible.take(60).forEach { tx ->
             TonalListTile(onClick = { onTapPlayer(tx.personMlbId) }) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

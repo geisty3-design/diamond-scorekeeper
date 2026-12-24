@@ -231,6 +231,7 @@ fun LiveScoringScreen(
     var showClockViolationSheet by remember { mutableStateOf(false) }
     var showRulesCheckSheet by remember { mutableStateOf(false) }
     var showFieldOpsToolkit by remember { mutableStateOf(false) }
+    var fieldOpsInitialTab by remember { mutableStateOf("rules") }
     var showBroadcastCam by remember { mutableStateOf(false) }
     var showCastQrSheet by remember { mutableStateOf(false) }
     var showDjSheet by remember { mutableStateOf(false) }
@@ -411,11 +412,24 @@ fun LiveScoringScreen(
                 )
             }
             SmallActionPill(
+                text = "Plate",
+                icon = Icons.Rounded.Timer,
+                containerColor = BallEmerald,
+                contentColor = Turf950,
+                onClick = {
+                    fieldOpsInitialTab = "plate"
+                    showFieldOpsToolkit = true
+                },
+            )
+            SmallActionPill(
                 text = "Rules",
                 icon = Icons.Rounded.Gavel,
                 containerColor = Gold400,
                 contentColor = Turf950,
-                onClick = { showFieldOpsToolkit = true },
+                onClick = {
+                    fieldOpsInitialTab = "rules"
+                    showFieldOpsToolkit = true
+                },
             )
             SmallActionPill(
                 text = "Cam",
@@ -503,6 +517,10 @@ fun LiveScoringScreen(
             st = st,
             liveCastActive = state.liveCastEnabled,
             onStampFirstPitch = { vm.stampFirstPitch(reset = false) },
+            onOpenPlateAndClock = {
+                fieldOpsInitialTab = "plate"
+                showFieldOpsToolkit = true
+            },
             onOpenCastQr = { showCastQrSheet = true },
         )
 
@@ -1017,7 +1035,14 @@ fun LiveScoringScreen(
 
     if (showFieldOpsToolkit) {
         FieldOpsToolkitSheet(
-            initialTab = "rules",
+            initialTab = fieldOpsInitialTab,
+            currentNoNewInningMin = st.rules.noNewInningMin,
+            currentDropDeadMin = st.rules.dropDeadMin,
+            firstPitchEpochMs = st.firstPitchEpochMs,
+            onApplyTimeLimitsAndStamp = { nniMin, dropMin, restamp ->
+                vm.updateActiveGameTimeLimits(nniMin, dropMin, restamp)
+                showFieldOpsToolkit = false
+            },
             onDismiss = { showFieldOpsToolkit = false },
         )
     }
@@ -1103,29 +1128,39 @@ private fun LiveScoreboardCard(
     st: DerivedGameState,
     liveCastActive: Boolean = false,
     onStampFirstPitch: () -> Unit = {},
+    onOpenPlateAndClock: () -> Unit = {},
     onOpenCastQr: () -> Unit = {},
 ) {
     val tap = rememberHapticTap()
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var warned15 by remember(st.firstPitchEpochMs) { mutableStateOf(false) }
     var warned5 by remember(st.firstPitchEpochMs) { mutableStateOf(false) }
+    var warnedExpired by remember(st.firstPitchEpochMs) { mutableStateOf(false) }
 
     LaunchedEffect(st.firstPitchEpochMs, st.isOver) {
         if (st.firstPitchEpochMs > 0L && !st.isOver) {
             while (true) {
                 nowMs = System.currentTimeMillis()
-                val elapsedMin = ((nowMs - st.firstPitchEpochMs).coerceAtLeast(0L) / 60_000L).toInt()
-                if (st.rules.noNewInningMin > 0) {
-                    val left = st.rules.noNewInningMin - elapsedMin
-                    if (left in 6..15 && !warned15) {
+                val elapsedSec = ((nowMs - st.firstPitchEpochMs).coerceAtLeast(0L) / 1000L).toInt()
+                val primaryLimitSec = when {
+                    st.rules.noNewInningMin > 0 -> st.rules.noNewInningMin * 60
+                    st.rules.dropDeadMin > 0 -> st.rules.dropDeadMin * 60
+                    else -> 0
+                }
+                if (primaryLimitSec > 0) {
+                    val remSec = primaryLimitSec - elapsedSec
+                    if (remSec in 301..900 && !warned15) {
                         warned15 = true
                         tap()
-                    } else if (left in 0..5 && !warned5) {
+                    } else if (remSec in 1..300 && !warned5) {
                         warned5 = true
+                        tap()
+                    } else if (remSec <= 0 && !warnedExpired) {
+                        warnedExpired = true
                         tap()
                     }
                 }
-                delay(10_000L)
+                delay(1_000L)
             }
         }
     }
@@ -1181,42 +1216,106 @@ private fun LiveScoreboardCard(
                         contentColor = Turf950,
                     )
                     if (!st.isOver && st.firstPitchEpochMs > 0L) {
-                        val elapsedMin = ((nowMs - st.firstPitchEpochMs).coerceAtLeast(0L) / 60_000L).toInt()
+                        val elapsedSec = ((nowMs - st.firstPitchEpochMs).coerceAtLeast(0L) / 1000L).toInt()
                         if (st.rules.noNewInningMin > 0) {
-                            val leftMin = st.rules.noNewInningMin - elapsedMin
+                            val leftSec = st.rules.noNewInningMin * 60 - elapsedSec
                             val clkBg = when {
-                                leftMin <= 5 -> OutCrimson
-                                leftMin <= 15 -> StrikeAmber
+                                leftSec <= 300 -> OutCrimson
+                                leftSec <= 900 -> StrikeAmber
                                 else -> Color.White.copy(alpha = 0.16f)
                             }
                             val clkFg = when {
-                                leftMin <= 5 -> Color.White
-                                leftMin <= 15 -> Turf950
+                                leftSec <= 300 -> Color.White
+                                leftSec <= 900 -> Turf950
                                 else -> Turf100
                             }
-                            val clkTxt = if (leftMin <= 0) {
-                                "⏱ NO NEW INN"
+                            val clkTxt = if (leftSec <= 0) {
+                                "⏱ NO NEW INNING"
                             } else {
-                                "⏱ ${leftMin / 60}:%02d left".format(leftMin % 60)
+                                val hh = leftSec / 3600
+                                val mm = (leftSec % 3600) / 60
+                                val ss = leftSec % 60
+                                if (hh > 0) "⏱ NNI %d:%02d:%02d".format(hh, mm, ss) else "⏱ NNI %02d:%02d".format(mm, ss)
                             }
-                            StatusCapsule(text = clkTxt, containerColor = clkBg, contentColor = clkFg)
-                        } else {
-                            StatusCapsule(
-                                text = "⏱ ${elapsedMin / 60}h %02dm".format(elapsedMin % 60),
-                                containerColor = Color.White.copy(alpha = 0.16f),
-                                contentColor = Turf100,
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = clkBg,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { onOpenPlateAndClock() },
+                            ) {
+                                Text(
+                                    text = clkTxt,
+                                    color = clkFg,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp),
+                                )
+                            }
                         }
-                    } else if (!st.isOver && (st.rules.noNewInningMin > 0 || st.rules.dropDeadMin > 0)) {
+                        if (st.rules.dropDeadMin > 0) {
+                            val dropLeftSec = st.rules.dropDeadMin * 60 - elapsedSec
+                            val dropBg = if (dropLeftSec <= 300) OutCrimson else Gold400.copy(alpha = 0.25f)
+                            val dropFg = if (dropLeftSec <= 300) Color.White else Gold400
+                            val dropTxt = if (dropLeftSec <= 0) {
+                                "🚨 DROP-DEAD REACHED"
+                            } else {
+                                val hh = dropLeftSec / 3600
+                                val mm = (dropLeftSec % 3600) / 60
+                                val ss = dropLeftSec % 60
+                                if (hh > 0) "🛑 DROP %d:%02d:%02d".format(hh, mm, ss) else "🛑 DROP %02d:%02d".format(mm, ss)
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = dropBg,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { onOpenPlateAndClock() },
+                            ) {
+                                Text(
+                                    text = dropTxt,
+                                    color = dropFg,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp),
+                                )
+                            }
+                        }
+                        if (st.rules.noNewInningMin == 0 && st.rules.dropDeadMin == 0) {
+                            val elapsedMin = elapsedSec / 60
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.16f),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { onOpenPlateAndClock() },
+                            ) {
+                                Text(
+                                    text = "⏱ ${elapsedMin / 60}h %02dm".format(elapsedMin % 60),
+                                    color = Turf100,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp),
+                                )
+                            }
+                        }
+                    } else if (!st.isOver) {
+                        val hasPresetClock = st.rules.noNewInningMin > 0 || st.rules.dropDeadMin > 0
                         Surface(
                             shape = CircleShape,
                             color = Color.White.copy(alpha = 0.16f),
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .clickable { onStampFirstPitch() },
+                                .clickable {
+                                    if (hasPresetClock) onStampFirstPitch() else onOpenPlateAndClock()
+                                },
                         ) {
                             Text(
-                                text = "⏱ Start ${st.rules.noNewInningMin}m Clock",
+                                text = if (hasPresetClock) {
+                                    "⏱ Start ${if (st.rules.noNewInningMin > 0) "${st.rules.noNewInningMin}m NNI" else "${st.rules.dropDeadMin}m Drop"}"
+                                } else {
+                                    "⏱ Set Time Limit"
+                                },
                                 color = Gold400,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.ExtraBold,

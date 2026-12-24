@@ -22,8 +22,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -57,46 +60,276 @@ import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf900
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
+import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private const val GEAR_PREFS = "diamond_field_ops_prefs"
 
 /**
- * v12.0.0: 100% Offline Field Ops & Umpire Toolkit Sheet:
- * 1) Side-by-Side Offline Rulebook & Dispute Solver (MLB vs Little League vs USSSA vs NFHS vs Fastpitch)
- * 2) Bat-Stamp Legality Checker (USABat vs USSSA 1.15 vs BBCOR -3 vs Wood vs Fastpitch)
- * 3) Interactive Cut-Off & Relay Teaching Whiteboard (with live coach chalk drawing!)
- * 4) Coach's Bucket & Medical First-Aid Bag Checklist
+ * v13.0.0: 100% Offline Field Ops, Plate Meeting & Umpire Toolkit Sheet:
+ * 1) Home-Plate Umpire Meeting, Ground-Rules Card, Pool-Play Coin Flip & Tournament Time-Limit Stamp
+ * 2) Side-by-Side Offline Rulebook & Dispute Solver (MLB vs Little League vs USSSA vs NFHS vs Fastpitch)
+ * 3) Bat-Stamp Legality Checker (USABat vs USSSA 1.15 vs BBCOR -3 vs Wood vs Fastpitch)
+ * 4) Interactive Cut-Off & Relay Teaching Whiteboard (with live coach chalk drawing!)
+ * 5) Coach's Bucket & Medical First-Aid Bag Checklist
  */
 @Composable
 fun FieldOpsToolkitSheet(
-    initialTab: String = "rules", // "rules" | "bats" | "whiteboard" | "bag"
+    initialTab: String = "rules", // "plate" | "rules" | "bats" | "whiteboard" | "bag"
+    currentNoNewInningMin: Int = 0,
+    currentDropDeadMin: Int = 0,
+    firstPitchEpochMs: Long = 0L,
+    onApplyTimeLimitsAndStamp: ((noNewInningMin: Int, dropDeadMin: Int, resetFirstPitch: Boolean) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     var tab by remember { mutableStateOf(initialTab) }
 
     ProBottomSheet(
-        title = "Field Ops & Umpire Toolkit",
-        subtitle = "100% Offline Rulebook, Bat Legality, Cut-Off Whiteboard & First-Aid Bag",
+        title = "Field Ops, Plate Meeting & Rules",
+        subtitle = "Plate Ground Rules & Coin Flip, Offline Rulebook, Bat Check & Relays",
         onDismiss = onDismiss,
     ) {
         SegmentedPillRow(
             options = listOf(
+                "plate" to "Plate",
                 "rules" to "Rules",
-                "bats" to "Bat Check",
+                "bats" to "Bats",
                 "whiteboard" to "Relays",
-                "bag" to "Gear/Med",
+                "bag" to "Bag",
             ),
             selected = tab,
             onSelect = { tab = it },
         )
 
         when (tab) {
+            "plate" -> PlateMeetingAndClockTab(
+                currentNoNewInningMin = currentNoNewInningMin,
+                currentDropDeadMin = currentDropDeadMin,
+                firstPitchEpochMs = firstPitchEpochMs,
+                onApplyTimeLimitsAndStamp = onApplyTimeLimitsAndStamp,
+            )
             "rules" -> OfflineRulebookTab()
             "bats" -> BatLegalityCheckerTab()
             "whiteboard" -> RelayCutWhiteboardTab()
             "bag" -> CoachGearAndMedBagTab()
         }
     }
+}
+
+@Composable
+private fun PlateMeetingAndClockTab(
+    currentNoNewInningMin: Int,
+    currentDropDeadMin: Int,
+    firstPitchEpochMs: Long,
+    onApplyTimeLimitsAndStamp: ((Int, Int, Boolean) -> Unit)?,
+) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences(GEAR_PREFS, Context.MODE_PRIVATE) }
+    val rng = remember { SecureRandom() }
+
+    var coinResult by remember { mutableStateOf("") }
+    var coinStamp by remember { mutableStateOf("") }
+    var flipCount by remember { mutableIntStateOf(0) }
+
+    var nniMin by remember(currentNoNewInningMin) { mutableIntStateOf(currentNoNewInningMin) }
+    var dropMin by remember(currentDropDeadMin) { mutableIntStateOf(currentDropDeadMin) }
+
+    var plateChecked by remember {
+        mutableStateOf(prefs.getStringSet("plate_checked_ids", emptySet())?.toSet() ?: emptySet())
+    }
+    var groundRulesNotes by remember {
+        mutableStateOf(prefs.getString("plate_ground_notes", "").orEmpty())
+    }
+
+    // 1. Cryptographic Pool-Play Coin Flip Card
+    ExpressiveHeroCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StatusCapsule(
+                text = if (flipCount == 0) "POOL-PLAY HOME / VISITOR TOSS" else "FLIP #$flipCount • $coinStamp",
+                containerColor = Gold400,
+                contentColor = Turf950,
+            )
+            SmallActionPill(
+                text = if (flipCount == 0) "Flip Coin" else "Flip Again",
+                icon = Icons.Rounded.Casino,
+                containerColor = BallEmerald,
+                contentColor = Turf950,
+                onClick = {
+                    val heads = rng.nextBoolean()
+                    flipCount += 1
+                    coinResult = if (heads) "HEADS" else "TAILS"
+                    coinStamp = SimpleDateFormat("h:mm:ss a", Locale.US).format(Date())
+                },
+            )
+        }
+        Text(
+            text = if (coinResult.isBlank()) "Tap Flip Coin at Home Plate" else "🪙 $coinResult",
+            style = MaterialTheme.typography.headlineSmall,
+            color = if (coinResult == "HEADS") Gold400 else Color.White,
+            fontWeight = FontWeight.ExtraBold,
+        )
+        Text(
+            text = "True cryptographic SecureRandom toss for tournament pool-play Home vs. Visitor choice.",
+            style = MaterialTheme.typography.labelSmall,
+            color = Turf100,
+        )
+    }
+
+    // 2. Live Game Tournament Time-Limit & Official First-Pitch Clock Controls (when active game exists)
+    if (onApplyTimeLimitsAndStamp != null) {
+        TonalListTile {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Tournament Time-Limit Clock", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                if (firstPitchEpochMs > 0L) {
+                    val stampedAt = remember(firstPitchEpochMs) {
+                        SimpleDateFormat("h:mm a", Locale.US).format(Date(firstPitchEpochMs))
+                    }
+                    StatusCapsule(
+                        text = "FIRST PITCH $stampedAt",
+                        containerColor = BallEmerald,
+                        contentColor = Turf950,
+                    )
+                }
+            }
+
+            Text("No New Inning Limit", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(
+                    0 to "Untimed",
+                    75 to "1h 15m",
+                    90 to "1h 30m",
+                    100 to "1h 40m",
+                    105 to "1h 45m",
+                    110 to "1h 50m",
+                    120 to "2h 00m",
+                ).forEach { (mins, lbl) ->
+                    FilterChip(
+                        selected = nniMin == mins,
+                        onClick = { nniMin = mins },
+                        label = { Text(lbl) },
+                    )
+                }
+            }
+
+            Text("Drop-Dead Hard Stop (Optional)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(
+                    0 to "None",
+                    90 to "1h 30m",
+                    105 to "1h 45m",
+                    115 to "1h 55m",
+                    120 to "2h 00m",
+                    135 to "2h 15m",
+                ).forEach { (mins, lbl) ->
+                    FilterChip(
+                        selected = dropMin == mins,
+                        onClick = { dropMin = mins },
+                        label = { Text(lbl) },
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ExpressivePrimaryButton(
+                    text = if (firstPitchEpochMs > 0L) "Save Time Limits" else "Stamp First Pitch & Start Clock",
+                    icon = if (firstPitchEpochMs > 0L) Icons.Rounded.Check else Icons.Rounded.Timer,
+                    containerColor = Gold400,
+                    contentColor = Turf950,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onApplyTimeLimitsAndStamp(nniMin, dropMin, false) },
+                )
+                if (firstPitchEpochMs > 0L) {
+                    SmallActionPill(
+                        text = "Re-Stamp Now",
+                        icon = Icons.Rounded.Refresh,
+                        onClick = { onApplyTimeLimitsAndStamp(nniMin, dropMin, true) },
+                    )
+                }
+            }
+        }
+    }
+
+    // 3. Home-Plate Ground-Rules & Umpire Meeting Checklist
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Plate Meeting Checklist (${plateChecked.size}/${FieldOpsReference.PLATE_MEETING_GROUND_RULES_CHECKLIST.size})",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.ExtraBold,
+        )
+        SmallActionPill(
+            text = "Reset",
+            icon = Icons.Rounded.Refresh,
+            onClick = {
+                plateChecked = emptySet()
+                prefs.edit().putStringSet("plate_checked_ids", emptySet()).apply()
+            },
+        )
+    }
+
+    FieldOpsReference.PLATE_MEETING_GROUND_RULES_CHECKLIST.forEach { (id, label) ->
+        val on = id in plateChecked
+        TonalListTile(
+            onClick = {
+                val next = if (on) plateChecked - id else plateChecked + id
+                plateChecked = next
+                prefs.edit().putStringSet("plate_checked_ids", next).apply()
+            },
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Checkbox(
+                    checked = on,
+                    onCheckedChange = { checked ->
+                        val next = if (checked) plateChecked + id else plateChecked - id
+                        plateChecked = next
+                        prefs.edit().putStringSet("plate_checked_ids", next).apply()
+                    },
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (on) FontWeight.Normal else FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+
+    ModernTextField(
+        value = groundRulesNotes,
+        onValueChange = {
+            groundRulesNotes = it
+            prefs.edit().putString("plate_ground_notes", it).apply()
+        },
+        label = "Field-Specific Ground Rules (e.g., Field 3 open dugout = 1 base, tree overhang = foul)",
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable

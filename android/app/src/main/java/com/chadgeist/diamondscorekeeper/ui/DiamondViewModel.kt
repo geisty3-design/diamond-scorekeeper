@@ -159,6 +159,7 @@ data class DiamondUiState(
     val practicePlans: List<PracticePlanScript> = emptyList(),
     val proAlertPrefs: ProAlertPrefs = ProAlertPrefs(),
     val connectedWatches: List<String> = emptyList(),
+    val pairedWatchVersion: String = "",
     val postGameReport: PostGameAutopilotReport? = null,
     val updateState: UpdateUiState = UpdateUiState(),
     val toastMessage: String? = null,
@@ -272,6 +273,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         bullpenLogs = decodedBullpens,
                         practicePlans = decodedPractices,
                         proAlertPrefs = decodedProAlerts,
+                        pairedWatchVersion = settingsMap["paired_watch_version"].orEmpty().ifBlank { prev.pairedWatchVersion },
                         pitchRules = PitchRulesJson.decode(settingsMap["pitch_rules_json"]),
                     )
                 }
@@ -343,14 +345,22 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshWatchConnectionAndSync(silent: Boolean = true) {
         viewModelScope.launch {
             val app = getApplication<Application>()
-            val names = withContext(Dispatchers.IO) {
+            val (names, watchVer) = withContext(Dispatchers.IO) {
                 WearSyncBridge.pushLatestDatabaseGameToWatch(app)
-                WearSyncBridge.queryConnectedWatchNames(app)
+                val n = WearSyncBridge.queryConnectedWatchNames(app)
+                val v = WearSyncBridge.queryPairedWatchVersion(app)
+                n to v
             }
-            _state.update { it.copy(connectedWatches = names) }
+            _state.update {
+                it.copy(
+                    connectedWatches = names,
+                    pairedWatchVersion = watchVer.ifBlank { it.pairedWatchVersion },
+                )
+            }
             if (!silent) {
                 if (names.isNotEmpty()) {
-                    showToast("Synced live score to ${names.joinToString(", ")}!")
+                    val verNote = if (watchVer.isNotBlank()) " (Watch v$watchVer)" else ""
+                    showToast("Synced live score to ${names.joinToString(", ")}$verNote!")
                 } else {
                     showToast("Broadcasted state — ensure Pixel Watch 4 Bluetooth is paired & Diamond Watch APK installed.")
                 }
@@ -1000,6 +1010,55 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         val ts = if (reset) 0L else System.currentTimeMillis()
         pushEvent(GameEvent(type = "FIRST_PITCH_STAMP", epochMs = ts))
         showToast(if (reset) "Official Game Clock cleared" else "Official First Pitch stamped!")
+    }
+
+    fun updateActiveGameTimeLimits(
+        noNewInningMin: Int,
+        dropDeadMin: Int,
+        forceRestampFirstPitch: Boolean = false,
+    ) {
+        val cur = _state.value.activeGame ?: return
+        val curDerived = _state.value.activeDerived
+        val nextRules = cur.rules.copy(
+            noNewInningMin = noNewInningMin.coerceAtLeast(0),
+            dropDeadMin = dropDeadMin.coerceAtLeast(0),
+        )
+        val shouldStamp = forceRestampFirstPitch || (curDerived?.firstPitchEpochMs ?: 0L) == 0L
+        val nextEvents = if (shouldStamp) {
+            cur.events + GameEvent(type = "FIRST_PITCH_STAMP", epochMs = System.currentTimeMillis())
+        } else {
+            cur.events
+        }
+        val updated = cur.copy(
+            rules = nextRules,
+            events = nextEvents,
+            updatedAt = System.currentTimeMillis(),
+        )
+        val derived = ScoreEngine.deriveGameState(updated)
+        saveActiveGame(updated, derived)
+        val limitSummary = buildList {
+            if (noNewInningMin > 0) add("NNI ${noNewInningMin / 60}h %02dm".format(noNewInningMin % 60))
+            if (dropDeadMin > 0) add("Drop-Dead ${dropDeadMin / 60}h %02dm".format(dropDeadMin % 60))
+        }.joinToString(" • ").ifBlank { "Untimed" }
+        showToast(if (shouldStamp) "First Pitch stamped ($limitSummary)" else "Time limit updated ($limitSummary)")
+    }
+
+    fun recordPlayerPopTime(teamId: String?, playerId: String, popTimeSec: Double) {
+        if (playerId.isBlank() || popTimeSec <= 0.0) return
+        val tm = _state.value.teams.find { it.id == teamId }
+            ?: _state.value.teams.find { t -> t.players.any { it.id == playerId } }
+            ?: return
+        val target = tm.players.find { it.id == playerId } ?: return
+        val nextBest = if (target.bestPopTimeSec <= 0.0 || popTimeSec < target.bestPopTimeSec) {
+            popTimeSec
+        } else {
+            target.bestPopTimeSec
+        }
+        val nextPlayers = tm.players.map {
+            if (it.id == playerId) it.copy(bestPopTimeSec = nextBest) else it
+        }
+        saveTeam(tm.copy(players = nextPlayers))
+        showToast("Saved #${target.number} ${target.name} 2B Pop Time: %.2fs (Best %.2fs)".format(java.util.Locale.US, popTimeSec, nextBest))
     }
 
     fun triggerLightningDelay(clear: Boolean = false) {
@@ -1952,7 +2011,11 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val app = getApplication<Application>()
             val res = withContext(Dispatchers.IO) {
-                AppUpdater.downloadApkToCache(app, url) { pct ->
+                AppUpdater.downloadApkToCache(
+                    context = app,
+                    downloadUrl = url,
+                    targetFileName = "DiamondScorekeeper-pixel10.apk",
+                ) { pct ->
                     _state.update {
                         it.copy(updateState = it.updateState.copy(downloadProgress = pct))
                     }
@@ -1982,6 +2045,72 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         updateState = it.updateState.copy(
                             downloading = false,
                             statusMessage = err.message ?: "APK download failed.",
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun downloadAndBeamWatchApk() {
+        if (_state.value.updateState.downloading) return
+        _state.update {
+            it.copy(
+                updateState = it.updateState.copy(
+                    downloading = true,
+                    downloadProgress = 0,
+                    statusMessage = "Downloading signed Pixel Watch 4 APK...",
+                )
+            )
+        }
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val repoSlug = _state.value.githubRepo.trim().ifBlank { AppUpdater.DEFAULT_REPO }
+            val resolvedInfo = _state.value.updateState.latestInfo?.takeIf { it.watchApkDownloadUrl.isNotBlank() }
+                ?: withContext(Dispatchers.IO) {
+                    AppUpdater.checkLatestRelease(repoSlug, BuildConfig.VERSION_NAME).getOrNull()
+                }
+            val watchUrl = resolvedInfo?.watchApkDownloadUrl.orEmpty()
+            if (watchUrl.isBlank()) {
+                _state.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            downloading = false,
+                            statusMessage = "Latest GitHub Release does not contain DiamondScorekeeper-pixelwatch4.apk.",
+                        )
+                    )
+                }
+                return@launch
+            }
+            val res = withContext(Dispatchers.IO) {
+                AppUpdater.downloadApkToCache(
+                    context = app,
+                    downloadUrl = watchUrl,
+                    targetFileName = "DiamondScorekeeper-pixelwatch4.apk",
+                ) { pct ->
+                    _state.update {
+                        it.copy(updateState = it.updateState.copy(downloadProgress = pct))
+                    }
+                }
+            }
+            res.onSuccess { file ->
+                _state.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            downloading = false,
+                            downloadProgress = 100,
+                            latestInfo = resolvedInfo,
+                            statusMessage = "Ready to beam ${resolvedInfo?.tagName ?: ""} Watch APK to Pixel Watch 4!",
+                        )
+                    )
+                }
+                AppUpdater.shareWatchApkForBeam(app, file)
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            downloading = false,
+                            statusMessage = err.message ?: "Watch APK download failed.",
                         )
                     )
                 }

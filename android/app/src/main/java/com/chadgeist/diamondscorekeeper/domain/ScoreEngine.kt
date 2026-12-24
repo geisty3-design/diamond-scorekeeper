@@ -3589,4 +3589,110 @@ object ScoreEngine {
             pitchMixRows = mixRows,
         )
     }
+
+    /**
+     * v13.0.0: 100% Real-Data Single-Game Catcher Defensive Command Scorecard.
+     * Tracks actual innings caught, SB allowed, Caught Stealing (CS & CS%), Passed Balls (PB),
+     * Wild Pitches on watch (WP), Shadow/Corner Called-Strike Framing, and real pitcher battery pairings.
+     * Zero synthetic or estimated numbers — untracked ratios render "—".
+     */
+    fun buildGameCatcherScorecard(
+        game: GameModel,
+        teams: List<TeamModel> = emptyList(),
+    ): List<GameCatcherScorecardRow> {
+        class GameCatcherAcc(
+            val sideKey: String,
+            val playerId: String,
+            var innings: Int = 0,
+            var sbAllowed: Int = 0,
+            var csRecorded: Int = 0,
+            var pbCount: Int = 0,
+            var wpCount: Int = 0,
+            var shadowStrikes: Int = 0,
+            var shadowOpps: Int = 0,
+            val pitchers: LinkedHashSet<String> = linkedSetOf(),
+        )
+
+        val finalState = deriveGameState(game)
+        val accMap = linkedMapOf<String, GameCatcherAcc>()
+
+        fun ensureAcc(sideKey: String, pid: String): GameCatcherAcc =
+            accMap.getOrPut("$sideKey:$pid") { GameCatcherAcc(sideKey, pid) }
+
+        listOf("away" to finalState.away, "home" to finalState.home).forEach { (sKey, side) ->
+            side.defense["C"]?.takeIf { it.isNotBlank() }?.let { startCid ->
+                val acc = ensureAcc(sKey, startCid)
+                side.defense["P"]?.takeIf { it.isNotBlank() }?.let { pid ->
+                    side.findPlayer(pid)?.name?.let { pName -> acc.pitchers.add(pName.substringAfterLast(' ')) }
+                }
+            }
+            side.fairPlay.forEach { (pid, fp) ->
+                val cInn = fp.positions["C"] ?: 0
+                if (cInn > 0) {
+                    ensureAcc(sKey, pid).innings = cInn
+                }
+            }
+        }
+
+        val running = mutableListOf<GameEvent>()
+        game.events.forEach { ev ->
+            val snap = deriveGameState(game.copy(events = running.toList()))
+            val defSideKey = snap.defenseKey
+            val defSide = snap.defense
+            val cid = defSide.defense["C"]
+            if (!cid.isNullOrBlank()) {
+                val acc = ensureAcc(defSideKey, cid)
+                snap.currentPitcher?.name?.takeIf { it.isNotBlank() }?.let { pName ->
+                    acc.pitchers.add(pName.substringAfterLast(' '))
+                }
+                if (ev.type == "RUNNER_EVENT") {
+                    when (ev.action) {
+                        "SB" -> acc.sbAllowed += ev.runnerMoves.count { !it.out }.coerceAtLeast(1)
+                        "CS" -> acc.csRecorded += ev.runnerMoves.count { it.out }.coerceAtLeast(1)
+                        "PB" -> acc.pbCount += 1
+                        "WP" -> acc.wpCount += 1
+                    }
+                } else if (ev.type == "PITCH") {
+                    val isShadow = ev.pitchZone in setOf(1, 3, 7, 9, 10, 11, 12, 13)
+                    val isTaken = ev.call == "BALL" || ev.call == "CALLED_STRIKE"
+                    if (isShadow && isTaken) {
+                        acc.shadowOpps += 1
+                        if (ev.call == "CALLED_STRIKE") acc.shadowStrikes += 1
+                    }
+                }
+            }
+            running.add(ev)
+        }
+
+        return accMap.values.mapNotNull { acc ->
+            val side = if (acc.sideKey == "away") finalState.away else finalState.home
+            val slot = side.findPlayer(acc.playerId) ?: return@mapNotNull null
+            val teamModel = teams.find { it.id == side.teamId }
+                ?: teams.find { t -> t.players.any { it.id == acc.playerId } }
+            val bestPop = teamModel?.players?.find { it.id == acc.playerId }?.bestPopTimeSec ?: 0.0
+            val attempts = acc.sbAllowed + acc.csRecorded
+            val csPct = if (attempts > 0) "${((acc.csRecorded * 100.0) / attempts).roundToInt()}%" else "—"
+            val framePct = if (acc.shadowOpps > 0) "${((acc.shadowStrikes * 100.0) / acc.shadowOpps).roundToInt()}%" else "—"
+
+            GameCatcherScorecardRow(
+                sideKey = acc.sideKey,
+                teamShort = side.shortName,
+                teamId = side.teamId,
+                playerId = acc.playerId,
+                number = slot.number,
+                name = slot.name,
+                inningsCaught = acc.innings,
+                sbAllowed = acc.sbAllowed,
+                csRecorded = acc.csRecorded,
+                csPctText = csPct,
+                passedBalls = acc.pbCount,
+                wildPitchesHandled = acc.wpCount,
+                shadowCalledStrikes = acc.shadowStrikes,
+                shadowOpportunities = acc.shadowOpps,
+                framingPctText = framePct,
+                batteryPartners = acc.pitchers.toList(),
+                bestPopTimeSec = bestPop,
+            )
+        }
+    }
 }

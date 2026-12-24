@@ -374,4 +374,14 @@ object FieldOpsReference {
         "water_shade" to "💧 Team Cooler, Electrolytes & Cooling Towels",
         "warmup_gear" to "🎯 Tee, Heavy Balls / Wiffles & Throw-Down Bases",
     )
+
+    val PLATE_MEETING_GROUND_RULES_CHECKLIST: List<Pair<String, String>> = listOf(
+        "pm_homebook" to "📖 Official Homebook & Pitch-Count Book Designated",
+        "pm_lineups" to "📋 Lineup Cards Exchanged (Numbers, Subs & Resting Pitchers)",
+        "pm_clock" to "⏱️ Official Time Limit Confirmed (No New Inning vs. Drop-Dead)",
+        "pm_bats" to "🏏 Bat Stamp Confirmed (USABat / USSSA 1.15 / BBCOR -3 / FP 1.20)",
+        "pm_courtesy" to "🏃 Courtesy Runner Rule Confirmed (P & C • 2 Outs / Last Out)",
+        "pm_deadball" to "🚧 Out-of-Play Lines Confirmed (Dugouts, Fence Gaps, Overhang)",
+        "pm_mercy" to "⚖️ Per-Inning Run Cap & Mercy Rule Confirmed (15/3 • 10/4 • 8/5)",
+    )
 }

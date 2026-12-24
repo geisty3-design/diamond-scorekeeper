@@ -526,4 +526,75 @@ class ScoreEngineTest {
         assertEquals(3, parsedGameEntity.toModel().events.size)
         assertEquals(1, parsedTeams.size)
     }
+
+    @Test
+    fun v130_plateGroundRules_springCountdown_catcherScorecard_andWatchVersionComparison_useOnlyRealData() {
+        // 1. Plate Meeting Ground-Rules Checklist
+        assertEquals(7, com.chadgeist.diamondscorekeeper.domain.FieldOpsReference.PLATE_MEETING_GROUND_RULES_CHECKLIST.size)
+
+        // 2. Deterministic MLB Offseason Hot-Stove & Spring Training Countdown
+        val countdown = com.chadgeist.diamondscorekeeper.network.MlbStatsClient.computeSpringTrainingCountdown(
+            java.time.LocalDate.of(2026, 12, 23),
+        )
+        assertTrue(countdown.isOffseason)
+        assertEquals(2027, countdown.targetSeasonYear)
+        assertEquals(51L, countdown.daysToPitchersAndCatchers)
+        assertEquals(
+            "SIGNING",
+            com.chadgeist.diamondscorekeeper.network.MlbStatsClient.classifyHotStoveMove("Free Agent", "Philadelphia Phillies signed RHP to a contract."),
+        )
+        assertEquals(
+            "TRADE",
+            com.chadgeist.diamondscorekeeper.network.MlbStatsClient.classifyHotStoveMove("Trade", "Pittsburgh Pirates traded OF to Seattle Mariners."),
+        )
+        assertEquals(
+            "ROSTER_40",
+            com.chadgeist.diamondscorekeeper.network.MlbStatsClient.classifyHotStoveMove("Claimed", "Claimed off waivers and added to 40-man roster."),
+        )
+
+        // 3. Catcher Defensive Command Scorecard — verify honest "—" on 0 events & exact real stats on scored plays
+        val rules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules
+        val emptyGame = GameModel(
+            id = "g_v13_empty",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = rules,
+            date = "2026-06-24",
+            away = sampleSide("Frontier Hawks", "FRN"),
+            home = sampleSide("Valley Eagles", "VAL"),
+        )
+        val emptyCatchers = ScoreEngine.buildGameCatcherScorecard(emptyGame)
+        assertEquals(2, emptyCatchers.size)
+        assertTrue(emptyCatchers.all { it.csPctText == "—" && it.framingPctText == "—" })
+
+        val scoredGame = emptyGame.copy(
+            id = "g_v13_scored",
+            events = listOf(
+                GameEvent(type = "PLAY", code = "1B", batterTo = 1),
+                GameEvent(
+                    type = "RUNNER_EVENT",
+                    action = "SB",
+                    runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(fromBase = 1, toBase = 2, out = false)),
+                ),
+                GameEvent(type = "PLAY", code = "1B", batterTo = 1),
+                GameEvent(
+                    type = "RUNNER_EVENT",
+                    action = "CS",
+                    runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(fromBase = 1, toBase = 2, out = true)),
+                ),
+                GameEvent(type = "RUNNER_EVENT", action = "PB"),
+                GameEvent(type = "PITCH", call = "CALLED_STRIKE", pitchZone = 1),
+            ),
+        )
+        val homeCatcher = ScoreEngine.buildGameCatcherScorecard(scoredGame).first { it.sideKey == "home" }
+        assertEquals(1, homeCatcher.sbAllowed)
+        assertEquals(1, homeCatcher.csRecorded)
+        assertEquals("50%", homeCatcher.csPctText)
+        assertEquals(1, homeCatcher.passedBalls)
+        assertEquals("100%", homeCatcher.framingPctText)
+
+        // 4. Phone-to-Watch Version Sync Check
+        assertTrue(com.chadgeist.diamondscorekeeper.network.AppUpdater.isRemoteVersionNewer("13.0.0", "12.0.0"))
+        assertFalse(com.chadgeist.diamondscorekeeper.network.AppUpdater.isRemoteVersionNewer("13.0.0", "13.0.0"))
+    }
 }

@@ -3,6 +3,7 @@ package com.chadgeist.diamondscorekeeper.wearsync
 import com.chadgeist.diamondscorekeeper.data.DiamondDatabase
 import com.chadgeist.diamondscorekeeper.data.GameEntity
 import com.chadgeist.diamondscorekeeper.data.PitchRulesJson
+import com.chadgeist.diamondscorekeeper.data.SettingEntity
 import com.chadgeist.diamondscorekeeper.domain.GameEvent
 import com.chadgeist.diamondscorekeeper.domain.RunnerMove
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
@@ -40,6 +41,10 @@ class PhoneWearListenerService : WearableListenerService() {
         val obj = runCatching { JSONObject(rawJson) }.getOrNull() ?: return
         val cmd = obj.optString("cmd", "")
         val dao = DiamondDatabase.get(applicationContext).dao()
+        val reportedWatchVersion = obj.optString("watchVersion", "").trim()
+        if (reportedWatchVersion.isNotBlank()) {
+            dao.setSetting(SettingEntity("paired_watch_version", reportedWatchVersion))
+        }
 
         if (cmd == "REQUEST_SYNC" || cmd == "REFRESH_PRO_SLATE") {
             WearSyncBridge.pushLatestDatabaseGameToWatch(

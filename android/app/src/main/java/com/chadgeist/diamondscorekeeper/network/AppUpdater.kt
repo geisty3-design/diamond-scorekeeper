@@ -19,6 +19,7 @@ data class ReleaseUpdateInfo(
     val versionClean: String,
     val releaseNotes: String,
     val apkDownloadUrl: String,
+    val watchApkDownloadUrl: String = "",
     val htmlUrl: String,
     val isNewer: Boolean,
 )
@@ -63,17 +64,20 @@ object AppUpdater {
         val htmlUrl = json.optString("html_url", "https://github.com/$cleanedRepo/releases")
 
         var apkUrl = ""
+        var watchApkUrl = ""
         val assets = json.optJSONArray("assets")
         if (assets != null) {
             for (i in 0 until assets.length()) {
                 val asset = assets.optJSONObject(i) ?: continue
                 val name = asset.optString("name", "")
-                val isPhoneApk = name.endsWith(".apk", ignoreCase = true) &&
-                    !name.contains("watch", ignoreCase = true) &&
-                    !name.contains("wear", ignoreCase = true)
-                if (isPhoneApk) {
-                    apkUrl = asset.optString("browser_download_url", "")
-                    if (name.contains("pixel10", ignoreCase = true)) break
+                val dl = asset.optString("browser_download_url", "")
+                val isWatchApk = name.endsWith(".apk", ignoreCase = true) &&
+                    (name.contains("watch", ignoreCase = true) || name.contains("wear", ignoreCase = true))
+                val isPhoneApk = name.endsWith(".apk", ignoreCase = true) && !isWatchApk
+                if (isWatchApk && (watchApkUrl.isBlank() || name.contains("pixelwatch4", ignoreCase = true))) {
+                    watchApkUrl = dl
+                } else if (isPhoneApk && (apkUrl.isBlank() || name.contains("pixel10", ignoreCase = true))) {
+                    apkUrl = dl
                 }
             }
         }
@@ -83,6 +87,7 @@ object AppUpdater {
             versionClean = remoteVer,
             releaseNotes = notes,
             apkDownloadUrl = apkUrl,
+            watchApkDownloadUrl = watchApkUrl,
             htmlUrl = htmlUrl,
             isNewer = isRemoteVersionNewer(remoteVer, currentVersion),
         )
@@ -104,11 +109,12 @@ object AppUpdater {
     fun downloadApkToCache(
         context: Context,
         downloadUrl: String,
+        targetFileName: String = "DiamondScorekeeper-pixel10.apk",
         onProgress: (Int) -> Unit,
     ): Result<File> = runCatching {
         require(downloadUrl.isNotBlank()) { "Release does not contain an .apk asset." }
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val targetFile = File(updatesDir, "DiamondScorekeeper-pixel10.apk")
+        val targetFile = File(updatesDir, targetFileName)
 
         val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
@@ -164,5 +170,24 @@ object AppUpdater {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(installIntent)
+    }
+
+    fun shareWatchApkForBeam(context: Context, watchApkFile: File) {
+        val apkUri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            watchApkFile,
+        )
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/vnd.android.package-archive"
+            putExtra(Intent.EXTRA_STREAM, apkUri)
+            putExtra(Intent.EXTRA_SUBJECT, "DiamondScorekeeper-pixelwatch4.apk")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(
+            shareIntent,
+            "Beam Watch APK to Pixel Watch 4 (Wear Installer 2 / Quick Share)",
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(chooser)
     }
 }

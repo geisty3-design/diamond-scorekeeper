@@ -1326,3 +1326,27 @@ data class OpponentPositioningRow(
     val rightCount: Int,
     val positioningNote: String,
 )
+
+// =============================================================================
+// v13.0.0: CATCHER DEFENSIVE COMMAND SCORECARD & WATCH VERSION SYNC MODELS
+// =============================================================================
+
+data class GameCatcherScorecardRow(
+    val sideKey: String,
+    val teamShort: String,
+    val teamId: String?,
+    val playerId: String,
+    val number: String,
+    val name: String,
+    val inningsCaught: Int,
+    val sbAllowed: Int,
+    val csRecorded: Int,
+    val csPctText: String,
+    val passedBalls: Int,
+    val wildPitchesHandled: Int,
+    val shadowCalledStrikes: Int,
+    val shadowOpportunities: Int,
+    val framingPctText: String,
+    val batteryPartners: List<String>,
+    val bestPopTimeSec: Double = 0.0,
+)

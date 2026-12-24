@@ -34,12 +34,15 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
+import com.chadgeist.diamondscorekeeper.domain.GameCatcherScorecardRow
 import com.chadgeist.diamondscorekeeper.domain.GameModel
 import com.chadgeist.diamondscorekeeper.domain.PlayerModel
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
@@ -249,6 +253,13 @@ fun ScorebookScreen(
             "box" -> {
                 SideBoxScoreCard(side = st.away, role = "VISITOR")
                 SideBoxScoreCard(side = st.home, role = "HOME")
+                CatcherDefensiveCommandCard(
+                    game = game,
+                    teams = state.teams,
+                    onSavePopTime = { teamId, playerId, popSec ->
+                        vm.recordPlayerPopTime(teamId, playerId, popSec)
+                    },
+                )
             }
 
             "counts" -> {
@@ -641,6 +652,186 @@ fun ScorebookScreen(
                     Column {
                         Text("Spreadsheet Box Score (.CSV)", style = MaterialTheme.typography.titleSmall)
                         Text("Full batting & pitching lines for Google Sheets or Excel", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CatcherDefensiveCommandCard(
+    game: GameModel,
+    teams: List<TeamModel>,
+    onSavePopTime: (teamId: String?, playerId: String, popTimeSec: Double) -> Unit,
+) {
+    val rows = remember(game, teams) {
+        ScoreEngine.buildGameCatcherScorecard(game, teams)
+    }
+    var selectedCatcherId by remember(rows) {
+        mutableStateOf(rows.firstOrNull()?.playerId.orEmpty())
+    }
+    var popStartNano by remember { mutableLongStateOf(0L) }
+    var lastMeasuredPopSec by remember { mutableDoubleStateOf(0.0) }
+
+    BentoCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text("Catcher Defensive Command Scorecard", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    text = "100% Real Scored Steals, Blocks & Corner Framing + Live 2B Pop Stopwatch",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (rows.isEmpty()) {
+            TonalListTile {
+                Text(
+                    text = "Assign a Catcher ('C') on defense to track real CS%, Passed Balls, Battery Pairings, and 2B throwdown pop times.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            rows.forEach { row ->
+                TonalListTile(onClick = { selectedCatcherId = row.playerId }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "[${row.teamShort}] #${row.number} ${row.name}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            val batteryTxt = if (row.batteryPartners.isNotEmpty()) {
+                                "Battery: ${row.batteryPartners.joinToString(", ")}"
+                            } else {
+                                "Battery: —"
+                            }
+                            val bestPopTxt = if (row.bestPopTimeSec > 0.0) {
+                                " • Best 2B Pop %.2fs".format(java.util.Locale.US, row.bestPopTimeSec)
+                            } else {
+                                ""
+                            }
+                            Text(
+                                text = "${row.inningsCaught} Inn • $batteryTxt$bestPopTxt",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        StatusCapsule(
+                            text = "CS ${row.csRecorded}/${row.csRecorded + row.sbAllowed} (${row.csPctText})",
+                            containerColor = BallEmerald.copy(alpha = 0.22f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "PB: ${row.passedBalls}  •  WP Handled: ${row.wildPitchesHandled}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Corner Frame: ${row.framingPctText} (${row.shadowCalledStrikes}/${row.shadowOpportunities})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+
+            // Live 2B Throwdown Pop-Time Stopwatch
+            val activeCatcher: GameCatcherScorecardRow? = rows.find { it.playerId == selectedCatcherId } ?: rows.firstOrNull()
+            if (activeCatcher != null) {
+                TonalListTile {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "2B Throwdown Pop Timer • #${activeCatcher.number} ${activeCatcher.name}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            Text(
+                                text = if (lastMeasuredPopSec > 0.0) {
+                                    "Last Timed Throwdown: %.2fs (Glove Pop -> 2B Tag)".format(java.util.Locale.US, lastMeasuredPopSec)
+                                } else {
+                                    "Tap 1 on catcher mitt pop • Tap 2 when tag hits 2B"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    if (rows.size > 1) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            rows.forEach { r ->
+                                SmallActionPill(
+                                    text = "${r.teamShort} #${r.number}",
+                                    containerColor = if (r.playerId == activeCatcher.playerId) Gold400 else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    contentColor = if (r.playerId == activeCatcher.playerId) Turf950 else MaterialTheme.colorScheme.onSurface,
+                                    onClick = {
+                                        selectedCatcherId = r.playerId
+                                        popStartNano = 0L
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ExpressivePrimaryButton(
+                            text = if (popStartNano == 0L) "1. Tap Mitt Pop" else "2. TAP 2B TAG!",
+                            icon = Icons.Rounded.Timer,
+                            containerColor = if (popStartNano == 0L) Gold400 else OutCrimson,
+                            contentColor = if (popStartNano == 0L) Turf950 else Color.White,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                if (popStartNano == 0L) {
+                                    popStartNano = System.nanoTime()
+                                } else {
+                                    val elapsed = (System.nanoTime() - popStartNano) / 1_000_000_000.0
+                                    popStartNano = 0L
+                                    if (elapsed in 1.25..4.80) {
+                                        lastMeasuredPopSec = elapsed
+                                    }
+                                }
+                            },
+                        )
+                        if (lastMeasuredPopSec > 0.0 && activeCatcher.teamId != null) {
+                            SmallActionPill(
+                                text = "Save %.2fs".format(java.util.Locale.US, lastMeasuredPopSec),
+                                containerColor = BallEmerald,
+                                contentColor = Turf950,
+                                onClick = {
+                                    onSavePopTime(activeCatcher.teamId, activeCatcher.playerId, lastMeasuredPopSec)
+                                },
+                            )
+                        }
                     }
                 }
             }

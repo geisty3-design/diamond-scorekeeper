@@ -301,10 +301,20 @@ fun GamesHomeScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SmallActionPill(
-                text = "Rules & Bat Check",
-                icon = Icons.Rounded.Gavel,
+                text = "Plate & Coin Flip",
+                icon = Icons.Rounded.Timer,
                 containerColor = Gold400,
                 contentColor = Turf950,
+                onClick = {
+                    fieldOpsInitialTab = "plate"
+                    showFieldOpsSheet = true
+                },
+            )
+            SmallActionPill(
+                text = "Rules & Bat Check",
+                icon = Icons.Rounded.Gavel,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 onClick = {
                     fieldOpsInitialTab = "rules"
                     showFieldOpsSheet = true

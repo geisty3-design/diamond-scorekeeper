@@ -10,6 +10,7 @@ import com.chadgeist.diamondscorekeeper.domain.Presets
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.network.MlbStatsClient
 import com.chadgeist.diamondscorekeeper.network.ScheduledProGame
+import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +25,7 @@ object WearSyncBridge {
 
     const val PATH_STATE = "/diamond/state"
     const val PATH_CMD = "/diamond/cmd"
+    const val PATH_WATCH_INFO = "/diamond/watch_info"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -73,6 +75,32 @@ object WearSyncBridge {
             .await()
             .map { it.displayName }
     }.getOrDefault(emptyList())
+
+    suspend fun queryPairedWatchVersion(context: Context): String {
+        val appCtx = context.applicationContext
+        val fromDataLayer = runCatching {
+            val items = Wearable.getDataClient(appCtx).getDataItems().await()
+            try {
+                var found = ""
+                for (item in items) {
+                    if (item.uri.path == PATH_WATCH_INFO) {
+                        val ver = DataMapItem.fromDataItem(item).dataMap.getString("versionName").orEmpty()
+                        if (ver.isNotBlank()) found = ver
+                    }
+                }
+                found
+            } finally {
+                items.release()
+            }
+        }.getOrDefault("")
+
+        val dao = DiamondDatabase.get(appCtx).dao()
+        if (fromDataLayer.isNotBlank()) {
+            dao.setSetting(com.chadgeist.diamondscorekeeper.data.SettingEntity("paired_watch_version", fromDataLayer))
+            return fromDataLayer
+        }
+        return dao.getSetting("paired_watch_version").orEmpty()
+    }
 
     suspend fun pushLatestDatabaseGameToWatch(context: Context, refreshProIfEmpty: Boolean = false) {
         val dao = DiamondDatabase.get(context).dao()

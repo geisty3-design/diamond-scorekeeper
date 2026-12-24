@@ -9,6 +9,7 @@ import android.os.VibratorManager
 import androidx.wear.tiles.TileService
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
 import com.google.android.gms.wearable.DataMapItem
+import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -80,6 +81,7 @@ object WearStateStore {
 
     const val PATH_STATE = "/diamond/state"
     const val PATH_CMD = "/diamond/cmd"
+    const val PATH_WATCH_INFO = "/diamond/watch_info"
     private const val PREFS = "diamond_wear_prefs"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -231,10 +233,23 @@ object WearStateStore {
                     dataItems.release()
                 }
 
-                // 2. Ping connected Pixel 10 Pro XL node for fresh snapshot
+                // 2. Publish installed watch app version to Wear DataClient + ping Pixel 10 Pro XL
+                runCatching {
+                    val infoReq = PutDataMapRequest.create(PATH_WATCH_INFO).apply {
+                        dataMap.putString("versionName", BuildConfig.VERSION_NAME)
+                        dataMap.putInt("versionCode", BuildConfig.VERSION_CODE)
+                        dataMap.putLong("ts", System.currentTimeMillis())
+                    }.asPutDataRequest().setUrgent()
+                    Wearable.getDataClient(appCtx).putDataItem(infoReq).await()
+                }
+
                 val nodes = Wearable.getNodeClient(appCtx).connectedNodes.await()
                 _state.update { it.copy(phoneConnected = nodes.isNotEmpty()) }
-                val reqBytes = JSONObject().put("cmd", "REQUEST_SYNC").toString().toByteArray(Charsets.UTF_8)
+                val reqBytes = JSONObject()
+                    .put("cmd", "REQUEST_SYNC")
+                    .put("watchVersion", BuildConfig.VERSION_NAME)
+                    .toString()
+                    .toByteArray(Charsets.UTF_8)
                 nodes.forEach { node ->
                     runCatching { Wearable.getMessageClient(appCtx).sendMessage(node.id, PATH_CMD, reqBytes).await() }
                 }

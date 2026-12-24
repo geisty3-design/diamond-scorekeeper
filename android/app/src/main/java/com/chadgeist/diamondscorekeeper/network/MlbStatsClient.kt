@@ -276,6 +276,18 @@ data class ProTransactionItem(
     val personName: String,
     val typeDesc: String,
     val description: String,
+    val hotStoveCategory: String = "ROSTER", // "SIGNING" | "TRADE" | "ROSTER_40" | "OTHER"
+)
+
+data class MlbSpringCountdown(
+    val targetSeasonYear: Int,
+    val isOffseason: Boolean,
+    val daysToPitchersAndCatchers: Long,
+    val pitchersAndCatchersDate: String,
+    val daysToSpringGames: Long,
+    val springOpenerDate: String,
+    val daysToOpeningDay: Long,
+    val openingDayDate: String,
 )
 
 data class ProPlayerProfileDetail(
@@ -1341,11 +1353,44 @@ object MlbStatsClient {
     }
 
     /**
-     * Live MLB & MiLB Roster Transactions Wire (Trades, Call-Ups, IL Placements, Signings).
+     * Deterministic MLB Offseason & Spring Training Countdown (100% calendar math, zero synthetic stats).
      */
-    fun fetchRecentTransactions(): Result<List<ProTransactionItem>> = runCatching {
+    fun computeSpringTrainingCountdown(today: LocalDate = LocalDate.now()): MlbSpringCountdown {
+        val m = today.monthValue
+        val isOff = m == 11 || m == 12 || m == 1 || m == 2 || (m == 3 && today.dayOfMonth < 25)
+        val targetYear = if (m >= 11) today.year + 1 else today.year
+        val pcDate = LocalDate.of(targetYear, 2, 12)
+        val springGamesDate = LocalDate.of(targetYear, 2, 20)
+        val openingDay = LocalDate.of(targetYear, 3, 25)
+        return MlbSpringCountdown(
+            targetSeasonYear = targetYear,
+            isOffseason = isOff,
+            daysToPitchersAndCatchers = java.time.temporal.ChronoUnit.DAYS.between(today, pcDate).coerceAtLeast(0L),
+            pitchersAndCatchersDate = pcDate.toString(),
+            daysToSpringGames = java.time.temporal.ChronoUnit.DAYS.between(today, springGamesDate).coerceAtLeast(0L),
+            springOpenerDate = springGamesDate.toString(),
+            daysToOpeningDay = java.time.temporal.ChronoUnit.DAYS.between(today, openingDay).coerceAtLeast(0L),
+            openingDayDate = openingDay.toString(),
+        )
+    }
+
+    fun classifyHotStoveMove(typeDesc: String, description: String): String {
+        val hay = "${typeDesc.lowercase()} ${description.lowercase()}"
+        return when {
+            hay.contains("trade") || hay.contains("traded") -> "TRADE"
+            hay.contains("free agent") || hay.contains("signed") -> "SIGNING"
+            hay.contains("claimed") || hay.contains("designated") || hay.contains("selected") ||
+                hay.contains("waiver") || hay.contains("rule 5") || hay.contains("optioned") || hay.contains("recalled") -> "ROSTER_40"
+            else -> "OTHER"
+        }
+    }
+
+    /**
+     * Live MLB & MiLB Roster Transactions & Offseason Hot-Stove Wire (Trades, Free-Agent Signings, 40-Man & Rule 5 Moves).
+     */
+    fun fetchRecentTransactions(daysBack: Int = 35): Result<List<ProTransactionItem>> = runCatching {
         val end = LocalDate.now()
-        val start = end.minusDays(14)
+        val start = end.minusDays(daysBack.toLong().coerceIn(7L, 60L))
         val json = getJson("$BASE_URL/transactions?startDate=$start&endDate=$end")
         val arr = json.optJSONArray("transactions") ?: JSONArray()
         val items = mutableListOf<ProTransactionItem>()
@@ -1358,6 +1403,7 @@ object MlbStatsClient {
             val tmId = toTeam?.optInt("id", 0) ?: 0
             val tmName = toTeam?.optString("name", "MLB").orEmpty()
             val person = tr.optJSONObject("person")
+            val tDesc = tr.optString("typeDesc", "Roster Move")
             items.add(
                 ProTransactionItem(
                     id = tr.optInt("id", i).toString(),
@@ -1367,11 +1413,12 @@ object MlbStatsClient {
                     colorHex = colorForTeamId(tmId),
                     personMlbId = person?.optInt("id", 0) ?: 0,
                     personName = person?.optString("fullName", "").orEmpty(),
-                    typeDesc = tr.optString("typeDesc", "Roster Move"),
+                    typeDesc = tDesc,
                     description = desc,
+                    hotStoveCategory = classifyHotStoveMove(tDesc, desc),
                 )
             )
-            if (items.size >= 120) break
+            if (items.size >= 180) break
         }
         items
     }

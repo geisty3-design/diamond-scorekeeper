@@ -106,6 +106,7 @@ import com.chadgeist.diamondscorekeeper.ui.screens.TeamsScreen
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold500
+import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf700
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf800
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
@@ -809,19 +810,71 @@ fun DiamondApp(
                 }
             }
 
-            OutlinedButton(
-                onClick = { vm.refreshWatchConnectionAndSync(silent = false) },
-                shape = CircleShape,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(Icons.Rounded.Watch, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                val watchTxt = if (state.connectedWatches.isNotEmpty()) {
-                    "Sync to ${state.connectedWatches.first()} (Connected ✓)"
-                } else {
-                    "Sync Live Score to Pixel Watch 4"
+            val watchOutdated = state.pairedWatchVersion.isNotBlank() &&
+                AppUpdater.isRemoteVersionNewer(BuildConfig.VERSION_NAME, state.pairedWatchVersion)
+
+            TonalListTile {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Watch,
+                            contentDescription = null,
+                            tint = if (watchOutdated) OutCrimson else MaterialTheme.colorScheme.primary,
+                        )
+                        Column {
+                            Text(
+                                text = if (state.connectedWatches.isNotEmpty()) {
+                                    "${state.connectedWatches.first()} Connected"
+                                } else {
+                                    "Pixel Watch 4 Companion"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            val verStatus = when {
+                                state.pairedWatchVersion.isBlank() -> "Open watch app or tap Sync to verify watch version"
+                                watchOutdated -> "Update Needed: Watch v${state.pairedWatchVersion} < Phone v${BuildConfig.VERSION_NAME}"
+                                else -> "✓ Version Synced (Watch v${state.pairedWatchVersion})"
+                            }
+                            Text(
+                                text = verStatus,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (watchOutdated) OutCrimson else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (watchOutdated) FontWeight.ExtraBold else FontWeight.Normal,
+                            )
+                        }
+                    }
+                    SmallActionPill(
+                        text = "Sync",
+                        onClick = { vm.refreshWatchConnectionAndSync(silent = false) },
+                    )
                 }
-                Text(watchTxt)
+
+                OutlinedButton(
+                    onClick = { vm.downloadAndBeamWatchApk() },
+                    enabled = !updateState.downloading,
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.Watch, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (watchOutdated) {
+                            "Download & Beam v${BuildConfig.VERSION_NAME} Watch APK"
+                        } else {
+                            "Beam Pixel Watch 4 APK (Wear Installer 2)"
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
 
             OutlinedButton(
