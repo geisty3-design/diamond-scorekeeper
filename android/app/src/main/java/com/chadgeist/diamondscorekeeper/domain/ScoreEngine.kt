@@ -4061,7 +4061,7 @@ object ScoreEngine {
 
         val teamGames = allGames
             .filter { it.away.teamId == team.id || it.home.teamId == team.id }
-            .sortedWith(compareBy<GameModel> { it.date }.thenBy { it.createdAt })
+            .sortedWith(compareBy<GameModel> { it.date }.thenBy { it.updatedAt })
 
         // Identify the last 5 real games in which this player actually participated
         val appearedGameIds = teamGames.filter { g ->
