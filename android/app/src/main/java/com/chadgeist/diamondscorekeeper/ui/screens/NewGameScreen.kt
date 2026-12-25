@@ -1090,6 +1090,7 @@ private fun TeamAndPitcherSelector(
                 }
             }
         }
+        }
     }
 }
 
