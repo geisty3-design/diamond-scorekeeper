@@ -4290,4 +4290,86 @@ object ScoreEngine {
         val absCents = kotlin.math.abs(cents)
         return String.format(Locale.US, "%s$%d.%02d", sign, absCents / 100L, absCents % 100L)
     }
+
+    // =========================================================================
+    // v16.1.0: DEDICATED ORGANIZATION SECTION GROUPING
+    // =========================================================================
+
+    private val PRO_AFFILIATE_RANK = mapOf(
+        "MLB" to 0,
+        "AAA" to 1,
+        "AA" to 2,
+        "A+" to 3,
+        "A" to 4,
+    )
+
+    fun resolveTeamOrganizationTitle(team: TeamModel): String {
+        val isPro = team.mlbId > 0 || team.proLevel.isNotBlank()
+        if (isPro) {
+            return team.parentOrgName.trim().ifBlank { team.name.trim() }
+        }
+        val cleanDiv = team.division.trim()
+        val hasCustomOrg = cleanDiv.isNotBlank() &&
+            !cleanDiv.equals("Travel / League", ignoreCase = true) &&
+            !cleanDiv.equals("Scanned Lineup", ignoreCase = true)
+        return when {
+            hasCustomOrg -> cleanDiv
+            team.sport == "softball" -> "Fastpitch Softball Clubs"
+            else -> "Youth & Local Baseball Clubs"
+        }
+    }
+
+    /**
+     * Separates saved clubs into clean, distinct Organization sections (e.g., `Philadelphia Phillies`,
+     * `Pittsburgh Pirates`, `Frontier Rec`, `Youth & Local Baseball Clubs`, `Fastpitch Softball Clubs`),
+     * ordering pro affiliates top-down (`MLB` -> `AAA` -> `AA` -> `A+` -> `A`) inside each organization.
+     */
+    fun groupTeamsByOrganization(
+        teams: List<TeamModel>,
+        favoriteMlbIds: Set<Int> = emptySet(),
+    ): List<TeamOrganizationSection> {
+        if (teams.isEmpty()) return emptyList()
+        val grouped = teams.groupBy { resolveTeamOrganizationTitle(it) }
+
+        return grouped.entries.map { (orgTitle, rawClubs) ->
+            val isPro = rawClubs.any { it.mlbId > 0 || it.proLevel.isNotBlank() }
+            val orderedClubs = if (isPro) {
+                rawClubs.sortedWith(
+                    compareBy<TeamModel> { PRO_AFFILIATE_RANK[it.proLevel.ifBlank { "MLB" }] ?: 9 }
+                        .thenBy { it.name }
+                )
+            } else {
+                rawClubs.sortedBy { it.name }
+            }
+            val anchor = orderedClubs.firstOrNull { it.proLevel == "MLB" } ?: orderedClubs.first()
+            val starred = orderedClubs.any { it.mlbId > 0 && it.mlbId in favoriteMlbIds }
+            val badge = if (isPro) {
+                anchor.shortName.take(4).uppercase()
+            } else {
+                orgTitle.split(" ")
+                    .filter { it.isNotBlank() }
+                    .take(2)
+                    .joinToString("") { it.take(2).uppercase() }
+                    .take(3)
+                    .ifBlank { anchor.shortName.take(3).uppercase() }
+            }
+            TeamOrganizationSection(
+                orgKey = orgTitle.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_"),
+                orgTitle = if (isPro && !orgTitle.endsWith("Organization", ignoreCase = true)) "$orgTitle Organization" else orgTitle,
+                shortBadge = badge,
+                colorHex = anchor.colorHex,
+                isProOrg = isPro,
+                isStarred = starred,
+                teams = orderedClubs,
+            )
+        }.sortedWith(
+            compareBy<TeamOrganizationSection> {
+                when {
+                    !it.isProOrg -> 0
+                    it.isStarred -> 1
+                    else -> 2
+                }
+            }.thenBy { it.orgTitle }
+        )
+    }
 }

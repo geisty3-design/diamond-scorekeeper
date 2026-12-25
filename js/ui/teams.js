@@ -60,17 +60,41 @@ export async function renderTeams(container, ctx, params = {}) {
           <button class="mode-tab ${filterCat === 'softball' ? 'active' : ''}" style="padding:5px 4px; font-size:0.76rem;" data-fcat="softball">Softball</button>
         </div>
 
-        <div style="display: flex; flex-direction: column; gap: 8px; max-height: 68vh; overflow-y: auto;">
-          ${filteredTeams.map(t => `
-            <button class="btn" data-select-team="${esc(t.id)}" style="justify-content: space-between; text-align: left; border-radius: 18px; padding: 11px 14px; background: ${t.id === selectedId ? 'var(--primary-soft)' : 'var(--surface-alt)'};">
-              <span>
-                <strong style="color: ${t.id === selectedId ? 'var(--primary)' : 'var(--text)'};">${esc(t.name)}</strong><br/>
-                <small class="muted">${t.proLevel ? esc(t.proLevel) : (t.sport === 'softball' ? 'Softball' : 'Baseball')} • ${esc(t.division || '')}</small>
-              </span>
-              <span class="badge ${t.sport === 'softball' ? 'badge-softball' : 'badge-baseball'}">${(t.players || []).length}P</span>
-            </button>
-          `).join('')}
-          ${filteredTeams.length === 0 ? `<div class="muted" style="text-align:center; padding: 14px;">No teams in this filter yet. Click "Sync MLB &amp; MiLB Rosters" or "+ Custom Team".</div>` : ''}
+        <div style="display: flex; flex-direction: column; gap: 10px; max-height: 68vh; overflow-y: auto;">
+          ${(() => {
+            if (filteredTeams.length === 0) {
+              return `<div class="muted" style="text-align:center; padding: 14px;">No teams in this filter yet. Click "Sync MLB &amp; MiLB" or "+ Custom Team".</div>`;
+            }
+            const levelOrder = { MLB: 0, AAA: 1, AA: 2, 'A+': 3, A: 4 };
+            const orgMap = new Map();
+            filteredTeams.forEach(t => {
+              const isPro = Boolean(t.proLevel || t.mlbId);
+              const orgName = isPro
+                ? `${(t.parentOrgName || t.name || 'MLB').trim()} Organization`
+                : (t.sport === 'softball' ? 'Fastpitch Softball Clubs' : 'Youth & Local Baseball Clubs');
+              if (!orgMap.has(orgName)) orgMap.set(orgName, []);
+              orgMap.get(orgName).push(t);
+            });
+            return Array.from(orgMap.entries()).map(([orgTitle, clubs]) => {
+              clubs.sort((a, b) => (levelOrder[a.proLevel] ?? 9) - (levelOrder[b.proLevel] ?? 9));
+              return `
+                <div style="padding: 8px; border-radius: 16px; background: var(--surface-alt); display: flex; flex-direction: column; gap: 6px;">
+                  <div style="font-size: 0.75rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: var(--primary); padding: 2px 6px;">
+                    ${esc(orgTitle)} (${clubs.length})
+                  </div>
+                  ${clubs.map(t => `
+                    <button class="btn" data-select-team="${esc(t.id)}" style="justify-content: space-between; text-align: left; border-radius: 14px; padding: 9px 12px; background: ${t.id === selectedId ? 'var(--primary-soft)' : 'var(--surface)'};">
+                      <span>
+                        <strong style="color: ${t.id === selectedId ? 'var(--primary)' : 'var(--text)'};">${esc(t.name)}</strong><br/>
+                        <small class="muted">${t.proLevel ? esc(t.proLevel) : (t.sport === 'softball' ? 'Softball' : 'Baseball')} • ${esc(t.division || '')}</small>
+                      </span>
+                      <span class="badge ${t.sport === 'softball' ? 'badge-softball' : 'badge-baseball'}">${(t.players || []).length}P</span>
+                    </button>
+                  `).join('')}
+                </div>
+              `;
+            }).join('');
+          })()}
         </div>
       </aside>
 

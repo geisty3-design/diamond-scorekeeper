@@ -862,4 +862,41 @@ class ScoreEngineTest {
         )
         assertFalse(compact.contains("\n"))
     }
+
+    @Test
+    fun v161_organizationSectionGrouping_separatesEachMlbOrg_ordersAffiliatesTopDown_andSeparatesYouthClubs() {
+        val starter = com.chadgeist.diamondscorekeeper.data.SeedData.starterTeams()
+        val youthClub = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_local_ll",
+            name = "Frontier Majors",
+            shortName = "FRN",
+            sport = "baseball",
+            division = "Frontier Little League",
+        )
+        val sections = ScoreEngine.groupTeamsByOrganization(
+            teams = starter + youthClub,
+            favoriteMlbIds = setOf(143, 134),
+        )
+
+        // Frontier Little League, Philadelphia Phillies Organization, and Pittsburgh Pirates Organization are 3 distinct sections
+        assertEquals(3, sections.size)
+        assertEquals("Frontier Little League", sections[0].orgTitle)
+
+        val philliesSec = sections.first { it.orgTitle.contains("Philadelphia Phillies") }
+        assertTrue(philliesSec.isStarred)
+        assertEquals(listOf("MLB", "AAA"), philliesSec.teams.map { it.proLevel })
+
+        val piratesSec = sections.first { it.orgTitle.contains("Pittsburgh Pirates") }
+        assertTrue(piratesSec.isStarred)
+        assertEquals(listOf("MLB", "AA"), piratesSec.teams.map { it.proLevel })
+
+        // Offline 30-club MLB directory separates cleanly into 30 distinct Organization sections
+        val dirOrgs = com.chadgeist.diamondscorekeeper.network.MlbStatsClient.groupDirectoryByOrganization(
+            clubs = com.chadgeist.diamondscorekeeper.network.MlbStatsClient.offlineMlbDirectory(),
+            favoriteMlbIds = setOf(143, 134),
+        )
+        assertEquals(30, dirOrgs.size)
+        assertTrue(dirOrgs[0].isStarred)
+        assertTrue(dirOrgs[1].isStarred)
+    }
 }

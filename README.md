@@ -2,7 +2,7 @@
 
 Baseball, Fastpitch Softball, MiLB, and MLB scorekeeper built for Chad's **Pixel 10 Pro XL** and integrated directly with **Geist Command Center**.
 
-## 100% Native Android App (`android/` — v16.0.0 Pixel Widgets & Quick Settings Tile, Dugout Co-Pilot Sync, Watch DJ Remote, Platoon Splits, Tryout Snake-Draft & MLB Time Machine)
+## 100% Native Android App (`android/` — v16.1.0 Dedicated Per-Organization Sections, Pixel Widgets & QS Tile, Dugout Co-Pilot Sync, Watch DJ Remote, Platoon Splits & Tryout Snake-Draft)
 
 `android/` is a **100% pure Kotlin + Jetpack Compose + Material 3 Expressive + Room SQLite** Android app (`com.chadgeist.diamondscorekeeper`) — **zero WebView, zero HTML/CSS/JS, zero artificial/seeded stats, and zero unsolicited calendar writes** inside the APK:
 

@@ -1666,3 +1666,17 @@ data class TeamExpenseSummary(
     val unreimbursedCents: Long,
     val costPerScoredGameCents: Long,
 )
+
+// =============================================================================
+// v16.1.0: DEDICATED ORGANIZATION SECTION GROUPING (ZERO FLAT-LIST CLUTTER)
+// =============================================================================
+
+data class TeamOrganizationSection(
+    val orgKey: String,
+    val orgTitle: String,
+    val shortBadge: String,
+    val colorHex: String,
+    val isProOrg: Boolean,
+    val isStarred: Boolean,
+    val teams: List<TeamModel>,
+)

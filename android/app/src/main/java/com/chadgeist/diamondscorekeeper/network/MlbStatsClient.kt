@@ -30,6 +30,16 @@ data class MlbDirectoryClub(
     val colorHex: String,
 )
 
+data class MlbDirectoryOrgSection(
+    val parentOrgId: Int,
+    val orgName: String,
+    val orgAbbr: String,
+    val divisionName: String,
+    val colorHex: String,
+    val isStarred: Boolean,
+    val clubs: List<MlbDirectoryClub>,
+)
+
 data class ScheduledProLineupEntry(
     val mlbPersonId: Int,
     val fullName: String,
@@ -1759,5 +1769,206 @@ object MlbStatsClient {
             standouts.addAll(clubPlayers.sortedByDescending { it.impactScore }.take(3))
         }
         standouts.sortedByDescending { it.impactScore }.take(12)
+    }
+
+    private val LEVEL_ORDER = mapOf(
+        "MLB" to 0,
+        "AAA" to 1,
+        "AA" to 2,
+        "A+" to 3,
+        "A" to 4,
+    )
+
+    /**
+     * v16.1.0: Groups all 150 MLB & MiLB clubs into their 30 distinct MLB Parent Organizations
+     * (`MLB -> AAA -> AA -> A+ -> A`), floating starred organizations (e.g. Phillies, Pirates) to the top.
+     */
+    fun groupDirectoryByOrganization(
+        clubs: List<MlbDirectoryClub>,
+        favoriteMlbIds: Set<Int>,
+        fullDirectory: List<MlbDirectoryClub> = clubs,
+    ): List<MlbDirectoryOrgSection> {
+        if (clubs.isEmpty()) return emptyList()
+        val parentLookup = fullDirectory
+            .filter { it.levelCode == "MLB" }
+            .associateBy { it.mlbId }
+
+        val byOrg = clubs.groupBy { c ->
+            if (c.levelCode == "MLB" || c.parentOrgId <= 0) c.mlbId else c.parentOrgId
+        }
+
+        return byOrg.entries.map { (orgId, orgClubs) ->
+            val parent = parentLookup[orgId]
+                ?: orgClubs.firstOrNull { it.levelCode == "MLB" }
+                ?: orgClubs.first()
+            val ordered = orgClubs.sortedWith(
+                compareBy<MlbDirectoryClub> { LEVEL_ORDER[it.levelCode] ?: 9 }
+                    .thenBy { it.name }
+            )
+            val orgName = if (parent.levelCode == "MLB") {
+                parent.name
+            } else {
+                parent.parentOrgName.ifBlank { parent.name }
+            }
+            val starred = orgId in favoriteMlbIds || ordered.any { it.mlbId in favoriteMlbIds }
+            MlbDirectoryOrgSection(
+                parentOrgId = orgId,
+                orgName = orgName,
+                orgAbbr = parent.abbreviation.take(4),
+                divisionName = parent.divisionName,
+                colorHex = parent.colorHex,
+                isStarred = starred,
+                clubs = ordered,
+            )
+        }.sortedWith(
+            compareByDescending<MlbDirectoryOrgSection> { it.isStarred }
+                .thenBy { it.orgName }
+        )
+    }
+
+    data class ProGameSectionGroup(
+        val sectionKey: String,
+        val title: String,
+        val badge: String,
+        val colorHex: String,
+        val isStarredOrg: Boolean,
+        val games: List<ScheduledProGame>,
+    )
+
+    /**
+     * v16.1.0: Separates a live/scheduled MLB + MiLB slate into clean, dedicated sections so each
+     * starred organization (e.g. Philadelphia Phillies Org, Pittsburgh Pirates Org) or all 30 MLB
+     * organizations get their own uncluttered box instead of a 75-game flat wall.
+     */
+    fun groupScheduledGamesIntoSections(
+        games: List<ScheduledProGame>,
+        directory: List<MlbDirectoryClub>,
+        favoriteMlbIds: Set<Int>,
+        groupAllByOrg: Boolean = false,
+    ): List<ProGameSectionGroup> {
+        if (games.isEmpty()) return emptyList()
+        val clubMap = directory.associateBy { it.mlbId }
+        val mlbParents = directory.filter { it.levelCode == "MLB" }.associateBy { it.mlbId }
+
+        fun parentOrgForClubId(mlbId: Int, fallbackName: String, fallbackAbbr: String, fallbackHex: String): MlbDirectoryClub {
+            val club = clubMap[mlbId]
+            if (club != null) {
+                val pId = if (club.levelCode == "MLB" || club.parentOrgId <= 0) club.mlbId else club.parentOrgId
+                mlbParents[pId]?.let { return it }
+                return club
+            }
+            return MlbDirectoryClub(
+                mlbId = mlbId,
+                sportId = 1,
+                levelCode = "MLB",
+                name = fallbackName,
+                abbreviation = fallbackAbbr,
+                divisionName = "",
+                parentOrgId = mlbId,
+                parentOrgName = fallbackName,
+                colorHex = fallbackHex,
+            )
+        }
+
+        val starredOrgIds = favoriteMlbIds.map { favId ->
+            val c = clubMap[favId]
+            if (c != null && c.levelCode != "MLB" && c.parentOrgId > 0) c.parentOrgId else favId
+        }.toSet()
+
+        if (groupAllByOrg) {
+            val buckets = linkedMapOf<Int, MutableList<ScheduledProGame>>()
+            val meta = mutableMapOf<Int, MlbDirectoryClub>()
+            games.forEach { g ->
+                val awayOrg = parentOrgForClubId(g.awayMlbId, g.awayName, g.awayAbbr, g.awayColorHex)
+                val homeOrg = parentOrgForClubId(g.homeMlbId, g.homeName, g.homeAbbr, g.homeColorHex)
+                val chosenOrg = when {
+                    homeOrg.mlbId in starredOrgIds -> homeOrg
+                    awayOrg.mlbId in starredOrgIds -> awayOrg
+                    else -> homeOrg
+                }
+                meta[chosenOrg.mlbId] = chosenOrg
+                buckets.getOrPut(chosenOrg.mlbId) { mutableListOf() }.add(g)
+            }
+            return buckets.entries.map { (orgId, list) ->
+                val org = meta[orgId]!!
+                val isStar = orgId in starredOrgIds
+                ProGameSectionGroup(
+                    sectionKey = "org_$orgId",
+                    title = "${if (isStar) "★ " else ""}${org.name} Organization",
+                    badge = org.abbreviation,
+                    colorHex = org.colorHex,
+                    isStarredOrg = isStar,
+                    games = list.sortedBy { LEVEL_ORDER[it.levelCode] ?: 9 },
+                )
+            }.sortedWith(
+                compareByDescending<ProGameSectionGroup> { it.isStarredOrg }
+                    .thenBy { it.title.removePrefix("★ ") }
+            )
+        }
+
+        // Default clean mode:
+        // 1) Each Starred Organization gets its OWN separate section at the top (e.g. Phillies Org, Pirates Org)
+        // 2) Remaining unstarred games are separated cleanly by Level (MLB, Triple-A, Double-A, High-A / Single-A)
+        val result = mutableListOf<ProGameSectionGroup>()
+        val claimedGamePks = mutableSetOf<Long>()
+
+        val starredOrgsOrdered = starredOrgIds
+            .mapNotNull { mlbParents[it] ?: clubMap[it] }
+            .distinctBy { if (it.levelCode == "MLB" || it.parentOrgId <= 0) it.mlbId else it.parentOrgId }
+            .sortedBy { it.name }
+
+        starredOrgsOrdered.forEach { org ->
+            val rootOrgId = if (org.levelCode == "MLB" || org.parentOrgId <= 0) org.mlbId else org.parentOrgId
+            val orgGames = games.filter { g ->
+                g.gamePk !in claimedGamePks && (
+                    g.awayMlbId == rootOrgId || g.homeMlbId == rootOrgId ||
+                        clubMap[g.awayMlbId]?.parentOrgId == rootOrgId ||
+                        clubMap[g.homeMlbId]?.parentOrgId == rootOrgId ||
+                        g.awayMlbId in favoriteMlbIds && parentOrgForClubId(g.awayMlbId, g.awayName, g.awayAbbr, g.awayColorHex).mlbId == rootOrgId ||
+                        g.homeMlbId in favoriteMlbIds && parentOrgForClubId(g.homeMlbId, g.homeName, g.homeAbbr, g.homeColorHex).mlbId == rootOrgId
+                    )
+            }.sortedBy { LEVEL_ORDER[it.levelCode] ?: 9 }
+
+            if (orgGames.isNotEmpty()) {
+                orgGames.forEach { claimedGamePks.add(it.gamePk) }
+                val cleanOrgName = if (org.levelCode == "MLB") org.name else org.parentOrgName.ifBlank { org.name }
+                result.add(
+                    ProGameSectionGroup(
+                        sectionKey = "star_org_$rootOrgId",
+                        title = "★ $cleanOrgName Organization",
+                        badge = org.abbreviation,
+                        colorHex = org.colorHex,
+                        isStarredOrg = true,
+                        games = orgGames,
+                    )
+                )
+            }
+        }
+
+        val remaining = games.filterNot { it.gamePk in claimedGamePks }
+        val levelSpecs = listOf(
+            Triple("MLB", "Major League Baseball (MLB)", "#0D3B66"),
+            Triple("AAA", "Triple-A Affiliates (AAA)", "#183829"),
+            Triple("AA", "Double-A Affiliates (AA)", "#4A2C11"),
+            Triple("A+", "High-A & Single-A Affiliates", "#374151"),
+        )
+        levelSpecs.forEach { (code, label, hex) ->
+            val lvlGames = remaining.filter {
+                if (code == "A+") it.levelCode == "A+" || it.levelCode == "A" else it.levelCode == code
+            }
+            if (lvlGames.isNotEmpty()) {
+                result.add(
+                    ProGameSectionGroup(
+                        sectionKey = "lvl_$code",
+                        title = label,
+                        badge = code,
+                        colorHex = hex,
+                        isStarredOrg = false,
+                        games = lvlGames,
+                    )
+                )
+            }
+        }
+        return result
     }
 }

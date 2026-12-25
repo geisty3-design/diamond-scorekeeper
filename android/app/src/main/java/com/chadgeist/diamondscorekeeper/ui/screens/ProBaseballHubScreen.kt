@@ -5,6 +5,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,6 +33,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -172,10 +175,20 @@ fun ProBaseballHubScreen(
     }
     val springCountdown = remember { MlbStatsClient.computeSpringTrainingCountdown() }
 
-    val filteredGames = remember(state.scheduledProGames, levelFilter, state.favoriteMlbIds) {
+    val filteredGames = remember(state.scheduledProGames, levelFilter, state.favoriteMlbIds, state.mlbDirectory) {
+        val clubById = state.mlbDirectory.associateBy { it.mlbId }
+        val starredRootOrgs = state.favoriteMlbIds.map { id ->
+            val c = clubById[id]
+            if (c != null && c.levelCode != "MLB" && c.parentOrgId > 0) c.parentOrgId else id
+        }.toSet()
         state.scheduledProGames.filter { g ->
             when (levelFilter) {
-                "STAR" -> g.awayMlbId in state.favoriteMlbIds || g.homeMlbId in state.favoriteMlbIds
+                "STAR" -> {
+                    val awayOrg = clubById[g.awayMlbId]?.let { if (it.levelCode == "MLB" || it.parentOrgId <= 0) it.mlbId else it.parentOrgId } ?: g.awayMlbId
+                    val homeOrg = clubById[g.homeMlbId]?.let { if (it.levelCode == "MLB" || it.parentOrgId <= 0) it.mlbId else it.parentOrgId } ?: g.homeMlbId
+                    g.awayMlbId in state.favoriteMlbIds || g.homeMlbId in state.favoriteMlbIds ||
+                        awayOrg in starredRootOrgs || homeOrg in starredRootOrgs
+                }
                 "MLB" -> g.levelCode == "MLB"
                 "AAA" -> g.levelCode == "AAA"
                 "AA" -> g.levelCode == "AA"
@@ -485,10 +498,12 @@ private fun ProScoresTabBody(
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             listOf(
                 "ALL" to "All (${state.scheduledProGames.size})",
                 "STAR" to "★ Starred",
+                "BY_ORG" to "30 MLB Orgs",
                 "MLB" to "MLB",
                 "AAA" to "Triple-A",
                 "AA" to "Double-A",
@@ -560,17 +575,95 @@ private fun ProScoresTabBody(
             }
         }
     } else {
-        games.forEach { g ->
-            val isStarred = g.awayMlbId in state.favoriteMlbIds || g.homeMlbId in state.favoriteMlbIds
-            val isPinned = state.pinnedProGamePk == g.gamePk
-            ProScoreboardGameCard(
-                game = g,
-                isStarred = isStarred,
-                isPinned = isPinned,
-                onOpenGameCenter = { vm.openProGameCenter(g.gamePk) },
-                onTogglePin = { vm.togglePinProGameToLockScreen(g) },
-                onScoreAlong = { vm.autoSetupAndLaunchProGame(g) },
+        val sections = remember(games, state.mlbDirectory, state.favoriteMlbIds, levelFilter) {
+            MlbStatsClient.groupScheduledGamesIntoSections(
+                games = games,
+                directory = state.mlbDirectory,
+                favoriteMlbIds = state.favoriteMlbIds,
+                groupAllByOrg = levelFilter == "BY_ORG" || levelFilter == "STAR",
             )
+        }
+        var collapsedKeys by remember(state.scheduleDate, levelFilter) {
+            mutableStateOf(emptySet<String>())
+        }
+
+        sections.forEach { sec ->
+            val isOpen = sec.sectionKey !in collapsedKeys
+            val liveCount = sec.games.count { it.isLive }
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (sec.isStarredOrg) Modifier.border(1.2.dp, Gold400.copy(alpha = 0.65f), RoundedCornerShape(24.dp))
+                        else Modifier
+                    ),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                collapsedKeys = if (isOpen) collapsedKeys + sec.sectionKey else collapsedKeys - sec.sectionKey
+                            }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            TeamCrestBadge(shortName = sec.badge, colorHex = sec.colorHex, size = 34.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = sec.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${sec.games.size} ${if (sec.games.size == 1) "Game" else "Games"}${if (liveCount > 0) "  •  ● $liveCount LIVE" else ""}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (liveCount > 0) BallEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (liveCount > 0) FontWeight.Bold else FontWeight.Normal,
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = if (isOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (isOpen) "Collapse Section" else "Expand Section",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+
+                    AnimatedVisibility(visible = isOpen) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            sec.games.forEach { g ->
+                                val isStarred = g.awayMlbId in state.favoriteMlbIds || g.homeMlbId in state.favoriteMlbIds || sec.isStarredOrg
+                                val isPinned = state.pinnedProGamePk == g.gamePk
+                                ProScoreboardGameCard(
+                                    game = g,
+                                    isStarred = isStarred,
+                                    isPinned = isPinned,
+                                    onOpenGameCenter = { vm.openProGameCenter(g.gamePk) },
+                                    onTogglePin = { vm.togglePinProGameToLockScreen(g) },
+                                    onScoreAlong = { vm.autoSetupAndLaunchProGame(g) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1414,43 +1507,131 @@ private fun ProTransactionsWireBody(
             Text("No official MLB transactions matched this filter over the last 35 days.", style = MaterialTheme.typography.bodyMedium)
         }
     } else {
-        visible.take(60).forEach { tx ->
-            TonalListTile(onClick = { onTapPlayer(tx.personMlbId) }) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.Top,
+        val txByOrg = remember(visible, favoriteIds) {
+            visible.take(90)
+                .groupBy { it.teamName.ifBlank { "MLB League Office" } }
+                .entries
+                .sortedWith(
+                    compareByDescending<Map.Entry<String, List<ProTransactionItem>>> { entry ->
+                        entry.value.any { it.teamMlbId in favoriteIds }
+                    }.thenBy { it.key }
+                )
+        }
+        var expandedTxOrgs by remember(txByOrg.size, starredOnly, categoryFilter) {
+            val defaults = txByOrg
+                .filter { entry -> entry.value.any { it.teamMlbId in favoriteIds } }
+                .map { it.key }
+                .toSet()
+                .ifEmpty { txByOrg.take(2).map { it.key }.toSet() }
+            mutableStateOf(defaults)
+        }
+        val forceExpandTx = searchQuery.isNotBlank() || starredOnly
+
+        txByOrg.forEach { (orgName, orgMoves) ->
+            val isStarOrg = orgMoves.any { it.teamMlbId in favoriteIds }
+            val firstTx = orgMoves.first()
+            val isOpen = forceExpandTx || orgName in expandedTxOrgs
+
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (isStarOrg) Modifier.border(1.1.dp, Gold400.copy(alpha = 0.65f), RoundedCornerShape(20.dp))
+                        else Modifier
+                    ),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (tx.personMlbId > 0) {
-                        PlayerPortraitAvatar(
-                            playerId = "mlb_pl_${tx.personMlbId}",
-                            number = "",
-                            teamColorHex = tx.colorHex,
-                            size = 46.dp,
-                            cornerRadius = 14.dp,
-                            showNumberPill = false,
-                        )
-                    } else {
-                        TeamCrestBadge(shortName = tx.teamName.take(3).uppercase(), colorHex = tx.colorHex, size = 42.dp)
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                expandedTxOrgs = if (orgName in expandedTxOrgs) expandedTxOrgs - orgName else expandedTxOrgs + orgName
+                            },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            StatusCapsule(
-                                text = tx.typeDesc,
-                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            TeamCrestBadge(
+                                shortName = orgName.split(" ").lastOrNull()?.take(3)?.uppercase() ?: "MLB",
+                                colorHex = firstTx.colorHex,
+                                size = 34.dp,
                             )
-                            Text(tx.date, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${if (isStarOrg) "★ " else ""}$orgName",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                                Text(
+                                    text = "${orgMoves.size} Official ${if (orgMoves.size == 1) "Move" else "Moves"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
-                        Text(
-                            text = tx.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
+                        Icon(
+                            imageVector = if (isOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (isOpen) "Collapse" else "Expand",
+                            tint = MaterialTheme.colorScheme.primary,
                         )
+                    }
+
+                    AnimatedVisibility(visible = isOpen) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            orgMoves.forEach { tx ->
+                                TonalListTile(onClick = { onTapPlayer(tx.personMlbId) }) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.Top,
+                                    ) {
+                                        if (tx.personMlbId > 0) {
+                                            PlayerPortraitAvatar(
+                                                playerId = "mlb_pl_${tx.personMlbId}",
+                                                number = "",
+                                                teamColorHex = tx.colorHex,
+                                                size = 44.dp,
+                                                cornerRadius = 13.dp,
+                                                showNumberPill = false,
+                                            )
+                                        } else {
+                                            TeamCrestBadge(shortName = tx.teamName.take(3).uppercase(), colorHex = tx.colorHex, size = 40.dp)
+                                        }
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                StatusCapsule(
+                                                    text = tx.typeDesc,
+                                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                )
+                                                Text(tx.date, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            Text(
+                                                text = tx.description,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

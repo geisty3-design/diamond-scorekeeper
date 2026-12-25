@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,6 +42,8 @@ import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.MenuBook
@@ -149,6 +152,7 @@ fun GamesHomeScreen(
     var coPilotCodeInput by remember { mutableStateOf(state.coPilotJoinedCode) }
     var showTryoutAndExpensesSheet by remember { mutableStateOf(false) }
     var tryoutExpenseTab by remember { mutableStateOf("expenses") }
+    var showMoreFieldTools by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.requestOpenRulebookSheet) {
         if (state.requestOpenRulebookSheet) {
@@ -307,7 +311,7 @@ fun GamesHomeScreen(
             }
         }
 
-        // 1b. v12.0.0: Dugout Field Ops, Bullpen/Practice Horn Timer & Scorekeeper Handoff Strip
+        // 1b. Uncluttered Primary Field Bar + Collapsible Coach & League Drawer
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -326,48 +330,12 @@ fun GamesHomeScreen(
                 },
             )
             SmallActionPill(
-                text = "Rules & Bat Check",
+                text = "Rules & Bats",
                 icon = Icons.Rounded.Gavel,
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 onClick = {
                     fieldOpsInitialTab = "rules"
-                    showFieldOpsSheet = true
-                },
-            )
-            SmallActionPill(
-                text = "Bullpen & Practice",
-                icon = Icons.Rounded.Timer,
-                containerColor = BallEmerald,
-                contentColor = Turf950,
-                onClick = {
-                    bullpenInitialTab = "bullpen"
-                    showBullpenPracticeSheet = true
-                },
-            )
-            SmallActionPill(
-                text = "Winter Cage BP",
-                icon = Icons.Rounded.SportsBaseball,
-                onClick = {
-                    bullpenInitialTab = "cage"
-                    showBullpenPracticeSheet = true
-                },
-            )
-            SmallActionPill(
-                text = "Relay Whiteboard",
-                icon = Icons.Rounded.Explore,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                onClick = {
-                    fieldOpsInitialTab = "whiteboard"
-                    showFieldOpsSheet = true
-                },
-            )
-            SmallActionPill(
-                text = "First-Aid & Gear",
-                icon = Icons.Rounded.CheckCircle,
-                onClick = {
-                    fieldOpsInitialTab = "bag"
                     showFieldOpsSheet = true
                 },
             )
@@ -379,28 +347,84 @@ fun GamesHomeScreen(
                 onClick = { showCoPilotJoinSheet = true },
             )
             SmallActionPill(
-                text = "Tryouts & Draft",
-                icon = Icons.Rounded.Assignment,
-                onClick = {
-                    tryoutExpenseTab = "tryout"
-                    showTryoutAndExpensesSheet = true
-                },
+                text = if (showMoreFieldTools) "Tools ▲" else "Coach Tools ▾",
+                containerColor = BallEmerald,
+                contentColor = Turf950,
+                onClick = { showMoreFieldTools = !showMoreFieldTools },
             )
-            SmallActionPill(
-                text = "Umpire & Tourney Fees",
-                icon = Icons.Rounded.TableChart,
-                onClick = {
-                    tryoutExpenseTab = "expenses"
-                    showTryoutAndExpensesSheet = true
-                },
-            )
-            SmallActionPill(
-                text = "Merge Handoff",
-                icon = Icons.Rounded.SwapHoriz,
-                onClick = {
-                    importHandoffLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                },
-            )
+        }
+
+        AnimatedVisibility(visible = showMoreFieldTools) {
+            BentoCard(contentPadding = PaddingValues(12.dp)) {
+                Text(
+                    text = "Practice, Tryouts, Ledger & Handoff",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SmallActionPill(
+                        text = "Bullpen & Practice",
+                        icon = Icons.Rounded.Timer,
+                        containerColor = BallEmerald,
+                        contentColor = Turf950,
+                        onClick = {
+                            bullpenInitialTab = "bullpen"
+                            showBullpenPracticeSheet = true
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Winter Cage BP",
+                        icon = Icons.Rounded.SportsBaseball,
+                        onClick = {
+                            bullpenInitialTab = "cage"
+                            showBullpenPracticeSheet = true
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Tryouts & Draft",
+                        icon = Icons.Rounded.Assignment,
+                        onClick = {
+                            tryoutExpenseTab = "tryout"
+                            showTryoutAndExpensesSheet = true
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Umpire & Tourney Fees",
+                        icon = Icons.Rounded.TableChart,
+                        onClick = {
+                            tryoutExpenseTab = "expenses"
+                            showTryoutAndExpensesSheet = true
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Relay Whiteboard",
+                        icon = Icons.Rounded.Explore,
+                        onClick = {
+                            fieldOpsInitialTab = "whiteboard"
+                            showFieldOpsSheet = true
+                        },
+                    )
+                    SmallActionPill(
+                        text = "First-Aid & Gear",
+                        icon = Icons.Rounded.CheckCircle,
+                        onClick = {
+                            fieldOpsInitialTab = "bag"
+                            showFieldOpsSheet = true
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Merge Handoff",
+                        icon = Icons.Rounded.SwapHoriz,
+                        onClick = {
+                            importHandoffLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
+                    )
+                }
+            }
         }
 
         if (state.coPilotJoinedCode.length == 6 || state.coPilotHostCode.length == 6) {
@@ -708,99 +732,171 @@ fun GamesHomeScreen(
                             onAction = { vm.selectTab(DiamondTab.NEW_GAME) },
                         )
                     } else {
-                        visibleGames.forEach { game ->
-                            val derived = remember(game) { ScoreEngine.deriveGameState(game) }
-                            val presetBadge = Presets.RULE_PRESETS.find { it.id == game.presetId }?.badge
-                                ?: if (game.sport == "softball") "Softball" else "Baseball"
-                            val isLive = !derived.isOver && game.status == "live"
-
-                            TonalListTile(
-                                cornerRadius = 22.dp,
-                                onClick = { vm.selectGame(game.id, DiamondTab.LIVE) },
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        StatusCapsule(
-                                            text = if (isLive) {
-                                                "LIVE • ${if (derived.half == "top") "▲" else "▼"}${derived.inning}"
-                                            } else {
-                                                derived.endReason.ifBlank { "FINAL" }.uppercase()
-                                            },
-                                            containerColor = if (isLive) BallEmerald else MaterialTheme.colorScheme.surfaceContainerHighest,
-                                            contentColor = if (isLive) Turf950 else MaterialTheme.colorScheme.onSurface,
-                                        )
-                                        StatusCapsule(
-                                            text = presetBadge,
-                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        )
-                                        if (game.rules.bracketRound.isNotBlank()) {
-                                            StatusCapsule(text = game.rules.bracketRound, containerColor = Gold400, contentColor = Turf950)
-                                        } else if (game.rules.seasonTag.isNotBlank()) {
-                                            StatusCapsule(text = game.rules.seasonTag)
-                                        }
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(
-                                            onClick = { vm.selectGame(game.id, DiamondTab.SCOREBOOK) },
-                                            modifier = Modifier.size(30.dp),
-                                        ) {
-                                            Icon(Icons.Rounded.MenuBook, contentDescription = "Scorebook", modifier = Modifier.size(18.dp))
-                                        }
-                                        IconButton(
-                                            onClick = { actionSheetGame = game },
-                                            modifier = Modifier.size(30.dp),
-                                        ) {
-                                            Icon(Icons.Rounded.MoreHoriz, contentDescription = "Actions", modifier = Modifier.size(19.dp))
-                                        }
+                        val groupedGames = remember(visibleGames, state.teams) {
+                            val teamById = state.teams.associateBy { it.id }
+                            visibleGames.groupBy { g ->
+                                val tag = g.rules.seasonTag.trim()
+                                if (tag.isNotBlank()) {
+                                    tag
+                                } else {
+                                    val homeTm = teamById[g.home.teamId]
+                                    val awayTm = teamById[g.away.teamId]
+                                    when {
+                                        homeTm != null && (homeTm.mlbId > 0 || homeTm.proLevel.isNotBlank()) ->
+                                            "${homeTm.parentOrgName.ifBlank { homeTm.name }} Organization"
+                                        awayTm != null && (awayTm.mlbId > 0 || awayTm.proLevel.isNotBlank()) ->
+                                            "${awayTm.parentOrgName.ifBlank { awayTm.name }} Organization"
+                                        else -> Presets.RULE_PRESETS.find { it.id == g.presetId }?.badge
+                                            ?: if (g.sport == "softball") "Fastpitch Softball" else "Youth & Local Baseball"
                                     }
                                 }
+                            }
+                        }
+                        var collapsedGameSections by remember { mutableStateOf(emptySet<String>()) }
 
-                                Spacer(Modifier.height(4.dp))
-
-                                listOf(derived.away, derived.home).forEach { side ->
+                        groupedGames.forEach { (sectionTitle, sectionGames) ->
+                            val isOpen = sectionTitle !in collapsedGameSections
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(vertical = 3.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                collapsedGameSections = if (isOpen) {
+                                                    collapsedGameSections + sectionTitle
+                                                } else {
+                                                    collapsedGameSections - sectionTitle
+                                                }
+                                            }
+                                            .padding(horizontal = 4.dp, vertical = 2.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            TeamCrestBadge(
-                                                shortName = side.shortName,
-                                                colorHex = side.colorHex,
-                                                size = 36.dp,
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = sectionTitle,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.ExtraBold,
                                             )
-                                            Column {
-                                                Text(
-                                                    text = side.name,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                Text(
-                                                    text = "${side.hits} H • ${side.errors} E",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
+                                            Text(
+                                                text = "${sectionGames.size} ${if (sectionGames.size == 1) "Game" else "Games"}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = if (isOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = if (isOpen) "Collapse" else "Expand",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+
+                                    AnimatedVisibility(visible = isOpen) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            sectionGames.forEach { game ->
+                                                val derived = remember(game) { ScoreEngine.deriveGameState(game) }
+                                                val presetBadge = Presets.RULE_PRESETS.find { it.id == game.presetId }?.badge
+                                                    ?: if (game.sport == "softball") "Softball" else "Baseball"
+                                                val isLive = !derived.isOver && game.status == "live"
+
+                                                TonalListTile(
+                                                    cornerRadius = 20.dp,
+                                                    onClick = { vm.selectGame(game.id, DiamondTab.LIVE) },
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
+                                                        Row(
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                        ) {
+                                                            StatusCapsule(
+                                                                text = if (isLive) {
+                                                                    "LIVE • ${if (derived.half == "top") "▲" else "▼"}${derived.inning}"
+                                                                } else {
+                                                                    derived.endReason.ifBlank { "FINAL" }.uppercase()
+                                                                },
+                                                                containerColor = if (isLive) BallEmerald else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                                                contentColor = if (isLive) Turf950 else MaterialTheme.colorScheme.onSurface,
+                                                            )
+                                                            StatusCapsule(
+                                                                text = presetBadge,
+                                                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                            )
+                                                            if (game.rules.bracketRound.isNotBlank()) {
+                                                                StatusCapsule(text = game.rules.bracketRound, containerColor = Gold400, contentColor = Turf950)
+                                                            }
+                                                        }
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            IconButton(
+                                                                onClick = { vm.selectGame(game.id, DiamondTab.SCOREBOOK) },
+                                                                modifier = Modifier.size(30.dp),
+                                                            ) {
+                                                                Icon(Icons.Rounded.MenuBook, contentDescription = "Scorebook", modifier = Modifier.size(18.dp))
+                                                            }
+                                                            IconButton(
+                                                                onClick = { actionSheetGame = game },
+                                                                modifier = Modifier.size(30.dp),
+                                                            ) {
+                                                                Icon(Icons.Rounded.MoreHoriz, contentDescription = "Actions", modifier = Modifier.size(19.dp))
+                                                            }
+                                                        }
+                                                    }
+
+                                                    Spacer(Modifier.height(4.dp))
+
+                                                    listOf(derived.away, derived.home).forEach { side ->
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(vertical = 3.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                        ) {
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                                modifier = Modifier.weight(1f),
+                                                            ) {
+                                                                TeamCrestBadge(
+                                                                    shortName = side.shortName,
+                                                                    colorHex = side.colorHex,
+                                                                    size = 36.dp,
+                                                                )
+                                                                Column {
+                                                                    Text(
+                                                                        text = side.name,
+                                                                        style = MaterialTheme.typography.titleMedium,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis,
+                                                                    )
+                                                                    Text(
+                                                                        text = "${side.hits} H • ${side.errors} E",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    )
+                                                                }
+                                                            }
+                                                            AnimatedScoreNumber(
+                                                                score = side.runs,
+                                                                style = MaterialTheme.typography.headlineMedium,
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
-                                        AnimatedScoreNumber(
-                                            score = side.runs,
-                                            style = MaterialTheme.typography.headlineMedium,
-                                        )
                                     }
                                 }
                             }

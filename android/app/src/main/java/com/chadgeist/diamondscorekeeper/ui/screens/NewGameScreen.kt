@@ -327,19 +327,54 @@ fun NewGameScreen(
                 },
             )
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                presetsForSport.forEach { preset ->
-                    FilterChip(
-                        selected = preset.id == presetId,
-                        onClick = {
-                            presetId = preset.id
-                            rules = preset.rules
-                        },
-                        label = { Text(preset.badge, fontWeight = FontWeight.SemiBold) },
-                    )
+            val proPresets = remember(presetsForSport) { presetsForSport.filter { it.rules.proRules } }
+            val amateurPresets = remember(presetsForSport) { presetsForSport.filterNot { it.rules.proRules } }
+
+            if (amateurPresets.isNotEmpty()) {
+                Text(
+                    text = if (sport == "softball") "FASTPITCH ORGANIZATIONS (REC • TRAVEL • NFHS)" else "YOUTH, TRAVEL & HIGH SCHOOL ORGANIZATIONS",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    amateurPresets.forEach { preset ->
+                        FilterChip(
+                            selected = preset.id == presetId,
+                            onClick = {
+                                presetId = preset.id
+                                rules = preset.rules
+                            },
+                            label = { Text(preset.badge, fontWeight = FontWeight.SemiBold) },
+                        )
+                    }
+                }
+            }
+
+            if (proPresets.isNotEmpty()) {
+                Text(
+                    text = "PRO BASEBALL ORGANIZATIONS (MLB & MiLB)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    proPresets.forEach { preset ->
+                        FilterChip(
+                            selected = preset.id == presetId,
+                            onClick = {
+                                presetId = preset.id
+                                rules = preset.rules
+                            },
+                            label = { Text(preset.badge, fontWeight = FontWeight.SemiBold) },
+                        )
+                    }
                 }
             }
 
@@ -545,6 +580,7 @@ fun NewGameScreen(
             TeamAndPitcherSelector(
                 label = "VISITOR",
                 teams = sportTeams,
+                favoriteMlbIds = state.favoriteMlbIds,
                 selectedTeam = awayTeam,
                 onSelectTeam = { awayTeamId = it.id },
                 selectedPitcherId = awaySpId,
@@ -556,6 +592,7 @@ fun NewGameScreen(
             TeamAndPitcherSelector(
                 label = "HOME",
                 teams = sportTeams,
+                favoriteMlbIds = state.favoriteMlbIds,
                 selectedTeam = homeTeam,
                 onSelectTeam = { homeTeamId = it.id },
                 selectedPitcherId = homeSpId,
@@ -927,28 +964,85 @@ fun PaperLineupOcrSheet(
 private fun TeamAndPitcherSelector(
     label: String,
     teams: List<TeamModel>,
+    favoriteMlbIds: Set<Int> = emptySet(),
     selectedTeam: TeamModel?,
     onSelectTeam: (TeamModel) -> Unit,
     selectedPitcherId: String,
     onSelectPitcher: (String) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.ExtraBold)
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+    val orgSections = remember(teams, favoriteMlbIds) {
+        ScoreEngine.groupTeamsByOrganization(teams, favoriteMlbIds)
+    }
+    val currentOrgKey = remember(selectedTeam, orgSections) {
+        orgSections.firstOrNull { sec -> sec.teams.any { it.id == selectedTeam?.id } }?.orgKey
+            ?: orgSections.firstOrNull()?.orgKey.orEmpty()
+    }
+    var activeOrgKey by remember(currentOrgKey) { mutableStateOf(currentOrgKey) }
+    val activeOrg = orgSections.find { it.orgKey == activeOrgKey } ?: orgSections.firstOrNull()
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            teams.forEach { tm ->
-                FilterChip(
-                    selected = tm.id == selectedTeam?.id,
-                    onClick = { onSelectTeam(tm) },
-                    leadingIcon = {
-                        TeamCrestBadge(shortName = tm.shortName, colorHex = tm.colorHex, size = 22.dp)
-                    },
-                    label = { Text(tm.name) },
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.ExtraBold)
+
+            if (orgSections.size > 1) {
+                Text(
+                    text = "Organization",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
                 )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    orgSections.forEach { sec ->
+                        val shortOrgName = sec.orgTitle.removeSuffix(" Organization")
+                        FilterChip(
+                            selected = sec.orgKey == activeOrg?.orgKey,
+                            onClick = {
+                                activeOrgKey = sec.orgKey
+                                if (sec.teams.none { it.id == selectedTeam?.id }) {
+                                    sec.teams.firstOrNull()?.let(onSelectTeam)
+                                }
+                            },
+                            leadingIcon = {
+                                TeamCrestBadge(shortName = sec.shortBadge, colorHex = sec.colorHex, size = 20.dp)
+                            },
+                            label = {
+                                Text(
+                                    text = "${if (sec.isStarred) "★ " else ""}$shortOrgName",
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            },
+                        )
+                    }
+                }
             }
-        }
+
+            val visibleTeams = activeOrg?.teams ?: teams
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                visibleTeams.forEach { tm ->
+                    val chipText = if (tm.proLevel.isNotBlank()) "[${tm.proLevel}] ${tm.name}" else tm.name
+                    FilterChip(
+                        selected = tm.id == selectedTeam?.id,
+                        onClick = { onSelectTeam(tm) },
+                        leadingIcon = {
+                            TeamCrestBadge(shortName = tm.shortName, colorHex = tm.colorHex, size = 22.dp)
+                        },
+                        label = { Text(chipText) },
+                    )
+                }
+            }
         if (selectedTeam != null && selectedTeam.players.isNotEmpty()) {
             val pitchersFirst = remember(selectedTeam) {
                 selectedTeam.players.sortedBy { if (it.primaryPos == "P" || it.secondaryPos == "P") 0 else 1 }

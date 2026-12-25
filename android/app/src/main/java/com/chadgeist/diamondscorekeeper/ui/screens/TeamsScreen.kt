@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,6 +37,8 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PhotoCamera
@@ -168,6 +171,21 @@ fun TeamsScreen(
     var showLineupOptimizer by remember { mutableStateOf(false) }
     var showTryoutAndDraft by remember { mutableStateOf(false) }
     var tryoutInitialTab by remember { mutableStateOf("tryout") }
+    var showClubToolsDrawer by remember { mutableStateOf(false) }
+
+    val orgSections = remember(filteredTeams, state.favoriteMlbIds) {
+        ScoreEngine.groupTeamsByOrganization(filteredTeams, state.favoriteMlbIds)
+    }
+    val selectedOrgKey = remember(selectedTeam, orgSections) {
+        orgSections.firstOrNull { sec -> sec.teams.any { it.id == selectedTeam?.id } }?.orgKey.orEmpty()
+    }
+    var expandedOrgKeys by remember(selectedOrgKey, orgSections.size) {
+        val defaults = buildSet {
+            if (selectedOrgKey.isNotBlank()) add(selectedOrgKey)
+            if (orgSections.size <= 3) addAll(orgSections.map { it.orgKey })
+        }
+        mutableStateOf(defaults)
+    }
 
     val context = LocalContext.current
     val profilePlayer = selectedTeam?.players?.find { it.id == profilePlayerId }
@@ -179,7 +197,7 @@ fun TeamsScreen(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // 1. Clean Top Action Strip (150 Pro Sync | Mechanics Lab | Scan Paper Roster | + Club)
+        // 1. Clean, Uncluttered Top Bar (Primary Actions + Collapsible Club Tools Drawer)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -188,72 +206,12 @@ fun TeamsScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ExpressivePrimaryButton(
-                text = "150 MLB/MiLB Sync",
+                text = "30 MLB Orgs Sync",
                 icon = Icons.Rounded.CloudDownload,
                 onClick = {
                     vm.loadMlbDirectory()
                     showMlbSyncHub = true
                 },
-            )
-            SmallActionPill(
-                text = "Mechanics Lab",
-                icon = Icons.Rounded.Videocam,
-                containerColor = Gold400,
-                contentColor = Turf950,
-                onClick = {
-                    mechanicsLabTarget = (selectedTeam?.name ?: "Swing & Bullpen Lab") to ""
-                },
-            )
-            SmallActionPill(
-                text = "6-Inn Defense",
-                icon = Icons.Rounded.PictureAsPdf,
-                containerColor = BallEmerald,
-                contentColor = Turf950,
-                enabled = selectedTeam != null,
-                onClick = { showDefenseOptimizer = true },
-            )
-            SmallActionPill(
-                text = "Bullpen & Practice",
-                icon = Icons.Rounded.Timer,
-                containerColor = Gold400,
-                contentColor = Turf950,
-                onClick = { showBullpenPracticeLab = true },
-            )
-            SmallActionPill(
-                text = "Scouting PDF",
-                icon = Icons.Rounded.PictureAsPdf,
-                enabled = selectedTeam != null,
-                onClick = {
-                    if (selectedTeam != null) {
-                        OpponentPositioningExporter.generateAndSharePositioningPdf(
-                            context = context,
-                            opponent = selectedTeam,
-                            allGames = state.games,
-                        ).onFailure { vm.showToast("Scouting PDF error: ${it.message}") }
-                    }
-                },
-            )
-            SmallActionPill(
-                text = "Spray Booklet",
-                icon = Icons.Rounded.PictureAsPdf,
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                enabled = selectedTeam != null,
-                onClick = {
-                    if (selectedTeam != null) {
-                        TeamSprayPacketExporter.generateAndShareTeamSprayPacketPdf(
-                            context = context,
-                            team = selectedTeam,
-                            allGames = state.games,
-                        ).onFailure { vm.showToast("Spray PDF error: ${it.message}") }
-                    }
-                },
-            )
-            SmallActionPill(
-                text = "Lineup Optimizer",
-                icon = Icons.Rounded.AutoAwesome,
-                enabled = selectedTeam != null,
-                onClick = { showLineupOptimizer = true },
             )
             SmallActionPill(
                 text = "Tryouts & Draft",
@@ -266,47 +224,144 @@ fun TeamsScreen(
                 },
             )
             SmallActionPill(
-                text = "Fee Ledger",
-                icon = Icons.Rounded.TableChart,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                onClick = {
-                    tryoutInitialTab = "expenses"
-                    showTryoutAndDraft = true
-                },
-            )
-            SmallActionPill(
-                text = "Yearbook PDF",
-                icon = Icons.Rounded.EmojiEvents,
-                containerColor = Gold400,
-                contentColor = Turf950,
-                enabled = selectedTeam != null,
-                onClick = {
-                    if (selectedTeam != null) {
-                        SeasonYearbookExporter.generateAndShareYearbookPdf(
-                            context = context,
-                            team = selectedTeam,
-                            allGames = state.games,
-                        ).onFailure { vm.showToast("Yearbook PDF error: ${it.message}") }
-                    }
-                },
-            )
-            SmallActionPill(
-                text = "Scan Paper Card",
-                icon = Icons.Rounded.DocumentScanner,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                onClick = { showOcrRosterSheet = true },
-            )
-            SmallActionPill(
                 text = "+ Club",
                 icon = Icons.Rounded.Add,
                 onClick = { isCreatingNewTeam = true },
             )
+            SmallActionPill(
+                text = if (showClubToolsDrawer) "Tools ▲" else "Club Tools ▾",
+                containerColor = Gold400,
+                contentColor = Turf950,
+                onClick = { showClubToolsDrawer = !showClubToolsDrawer },
+            )
         }
 
-        // 2. Club Filter & Crest Strip
+        AnimatedVisibility(visible = showClubToolsDrawer) {
+            BentoCard(contentPadding = PaddingValues(12.dp)) {
+                Text(
+                    text = "Coaching, Analytics & Print Exports",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SmallActionPill(
+                        text = "Lineup Optimizer",
+                        icon = Icons.Rounded.AutoAwesome,
+                        enabled = selectedTeam != null,
+                        onClick = { showLineupOptimizer = true },
+                    )
+                    SmallActionPill(
+                        text = "6-Inn Defense",
+                        icon = Icons.Rounded.PictureAsPdf,
+                        containerColor = BallEmerald,
+                        contentColor = Turf950,
+                        enabled = selectedTeam != null,
+                        onClick = { showDefenseOptimizer = true },
+                    )
+                    SmallActionPill(
+                        text = "Bullpen & Practice",
+                        icon = Icons.Rounded.Timer,
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                        onClick = { showBullpenPracticeLab = true },
+                    )
+                    SmallActionPill(
+                        text = "Mechanics Lab",
+                        icon = Icons.Rounded.Videocam,
+                        onClick = {
+                            mechanicsLabTarget = (selectedTeam?.name ?: "Swing & Bullpen Lab") to ""
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Fee Ledger",
+                        icon = Icons.Rounded.TableChart,
+                        onClick = {
+                            tryoutInitialTab = "expenses"
+                            showTryoutAndDraft = true
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Scouting PDF",
+                        icon = Icons.Rounded.PictureAsPdf,
+                        enabled = selectedTeam != null,
+                        onClick = {
+                            if (selectedTeam != null) {
+                                OpponentPositioningExporter.generateAndSharePositioningPdf(
+                                    context = context,
+                                    opponent = selectedTeam,
+                                    allGames = state.games,
+                                ).onFailure { vm.showToast("Scouting PDF error: ${it.message}") }
+                            }
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Spray Booklet",
+                        icon = Icons.Rounded.PictureAsPdf,
+                        enabled = selectedTeam != null,
+                        onClick = {
+                            if (selectedTeam != null) {
+                                TeamSprayPacketExporter.generateAndShareTeamSprayPacketPdf(
+                                    context = context,
+                                    team = selectedTeam,
+                                    allGames = state.games,
+                                ).onFailure { vm.showToast("Spray PDF error: ${it.message}") }
+                            }
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Yearbook PDF",
+                        icon = Icons.Rounded.EmojiEvents,
+                        enabled = selectedTeam != null,
+                        onClick = {
+                            if (selectedTeam != null) {
+                                SeasonYearbookExporter.generateAndShareYearbookPdf(
+                                    context = context,
+                                    team = selectedTeam,
+                                    allGames = state.games,
+                                ).onFailure { vm.showToast("Yearbook PDF error: ${it.message}") }
+                            }
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Scan Paper Card",
+                        icon = Icons.Rounded.DocumentScanner,
+                        onClick = { showOcrRosterSheet = true },
+                    )
+                }
+            }
+        }
+
+        // 2. Dedicated Per-Organization Sections (Zero Flat-List Clutter!)
         BentoCard(contentPadding = PaddingValues(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Organizations (${orgSections.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                if (orgSections.size > 1) {
+                    val allExpanded = expandedOrgKeys.size >= orgSections.size
+                    SmallActionPill(
+                        text = if (allExpanded) "Collapse Orgs" else "Expand All",
+                        onClick = {
+                            expandedOrgKeys = if (allExpanded) {
+                                setOfNotNull(selectedOrgKey.takeIf { it.isNotBlank() })
+                            } else {
+                                orgSections.map { it.orgKey }.toSet()
+                            }
+                        },
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -325,19 +380,137 @@ fun TeamsScreen(
                 }
             }
 
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                filteredTeams.forEach { tm ->
-                    FilterChip(
-                        selected = tm.id == selectedTeam?.id,
-                        onClick = { selectedTeamId = tm.id },
-                        leadingIcon = {
-                            TeamCrestBadge(shortName = tm.shortName, colorHex = tm.colorHex, size = 22.dp)
-                        },
-                        label = { Text(tm.name) },
-                    )
+            orgSections.forEach { section ->
+                val isOpen = section.orgKey in expandedOrgKeys
+                val containsSelected = section.teams.any { it.id == selectedTeam?.id }
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (containsSelected) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (section.isStarred) {
+                                Modifier.border(1.dp, Gold400.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                            } else Modifier
+                        ),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    expandedOrgKeys = if (isOpen) {
+                                        expandedOrgKeys - section.orgKey
+                                    } else {
+                                        expandedOrgKeys + section.orgKey
+                                    }
+                                }
+                                .padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                TeamCrestBadge(
+                                    shortName = section.shortBadge,
+                                    colorHex = section.colorHex,
+                                    size = 32.dp,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${if (section.isStarred) "★ " else ""}${section.orgTitle}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val tiers = section.teams.map {
+                                        it.proLevel.ifBlank { if (it.sport == "softball") "Fastpitch" else "Club" }
+                                    }.distinct().joinToString(" • ")
+                                    Text(
+                                        text = "${section.teams.size} ${if (section.teams.size == 1) "Club" else "Clubs"}  •  $tiers",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = if (isOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (isOpen) "Collapse" else "Expand",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+
+                        AnimatedVisibility(visible = isOpen) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                section.teams.forEach { tm ->
+                                    val isSel = tm.id == selectedTeam?.id
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { selectedTeamId = tm.id },
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                            ) {
+                                                TeamCrestBadge(
+                                                    shortName = tm.shortName,
+                                                    colorHex = tm.colorHex,
+                                                    size = 28.dp,
+                                                )
+                                                if (tm.proLevel.isNotBlank()) {
+                                                    StatusCapsule(
+                                                        text = tm.proLevel,
+                                                        containerColor = if (isSel) Gold400 else parseHexColor(tm.colorHex),
+                                                        contentColor = if (isSel) Turf950 else Color.White,
+                                                    )
+                                                }
+                                                Text(
+                                                    text = tm.name,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = if (isSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                                    fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            Text(
+                                                text = "${tm.players.size}P",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (isSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1560,9 +1733,21 @@ private fun MlbSyncHubSheet(
     }
 
     val savedMlbIds = remember(state.teams) { state.teams.mapNotNull { it.mlbId.takeIf { id -> id > 0 } }.toSet() }
+    val orgSections = remember(filteredClubs, state.favoriteMlbIds, state.mlbDirectory) {
+        com.chadgeist.diamondscorekeeper.network.MlbStatsClient.groupDirectoryByOrganization(
+            clubs = filteredClubs,
+            favoriteMlbIds = state.favoriteMlbIds,
+            fullDirectory = state.mlbDirectory,
+        )
+    }
+    var expandedOrgIds by remember(orgSections.size) {
+        val defaultStarred = orgSections.filter { it.isStarred }.map { it.parentOrgId }.toSet()
+        mutableStateOf(defaultStarred.ifEmpty { setOfNotNull(orgSections.firstOrNull()?.parentOrgId) })
+    }
 
     ProBottomSheet(
-        title = "150 MLB & MiLB Directory",
+        title = "30 MLB Organizations & 120 Affiliates",
+        subtitle = "Each MLB organization is grouped in its own section (MLB → AAA → AA → A+ → A).",
         onDismiss = onDismiss,
     ) {
         state.syncStatusMessage?.let { msg ->
@@ -1572,7 +1757,7 @@ private fun MlbSyncHubSheet(
         ModernTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            label = "Search Club or Affiliate",
+            label = "Search Organization or Affiliate (e.g. Phillies, Pirates, IronPigs)",
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -1600,15 +1785,31 @@ private fun MlbSyncHubSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("${filteredClubs.size} Clubs", style = MaterialTheme.typography.labelMedium)
-            SmallActionPill(
-                text = "Sync Shown",
-                icon = Icons.Rounded.CloudDownload,
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                enabled = filteredClubs.isNotEmpty() && state.syncingClubIds.isEmpty(),
-                onClick = { vm.syncBulkMlbClubs(filteredClubs, rosterDepth) },
+            Text(
+                text = "${orgSections.size} Organizations • ${filteredClubs.size} Clubs",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
             )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val allOpen = expandedOrgIds.size >= orgSections.size
+                SmallActionPill(
+                    text = if (allOpen) "Collapse" else "Expand All",
+                    onClick = {
+                        expandedOrgIds = if (allOpen) emptySet() else orgSections.map { it.parentOrgId }.toSet()
+                    },
+                )
+                SmallActionPill(
+                    text = "Sync Starred",
+                    icon = Icons.Rounded.CloudDownload,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    enabled = filteredClubs.isNotEmpty() && state.syncingClubIds.isEmpty(),
+                    onClick = {
+                        val starredTargets = orgSections.filter { it.isStarred }.flatMap { it.clubs }.ifEmpty { filteredClubs.take(10) }
+                        vm.syncBulkMlbClubs(starredTargets, rosterDepth)
+                    },
+                )
+            }
         }
 
         if (state.isLoadingDirectory) {
@@ -1617,51 +1818,152 @@ private fun MlbSyncHubSheet(
             }
         }
 
-        filteredClubs.take(60).forEach { club ->
-            val isSyncing = state.syncingClubIds.contains(club.mlbId)
-            val isSaved = savedMlbIds.contains(club.mlbId)
-            val isFav = club.mlbId in state.favoriteMlbIds
-            TonalListTile {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+        val forceAutoExpand = searchQuery.isNotBlank() || levelFilter != "ALL"
+
+        orgSections.forEach { org ->
+            val isOpen = forceAutoExpand || org.parentOrgId in expandedOrgIds
+            val savedCount = org.clubs.count { it.mlbId in savedMlbIds }
+            val anySyncing = org.clubs.any { it.mlbId in state.syncingClubIds }
+
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (org.isStarred) Modifier.border(1.2.dp, Gold400.copy(alpha = 0.65f), RoundedCornerShape(20.dp))
+                        else Modifier
+                    ),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(11.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    // Organization Header Row
                     Row(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                expandedOrgIds = if (org.parentOrgId in expandedOrgIds) {
+                                    expandedOrgIds - org.parentOrgId
+                                } else {
+                                    expandedOrgIds + org.parentOrgId
+                                }
+                            },
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        TeamCrestBadge(shortName = club.abbreviation, colorHex = club.colorHex, size = 36.dp)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                StatusCapsule(text = club.levelCode, containerColor = parseHexColor(club.colorHex), contentColor = Color.White)
-                                Text(club.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            TeamCrestBadge(shortName = org.orgAbbr, colorHex = org.colorHex, size = 38.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${if (org.isStarred) "★ " else ""}${org.orgName}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val subParts = buildList {
+                                    if (org.divisionName.isNotBlank()) add(org.divisionName)
+                                    add("${org.clubs.size} Clubs")
+                                    if (savedCount > 0) add("$savedCount/${org.clubs.size} Saved")
+                                }
+                                Text(
+                                    text = subParts.joinToString(" • "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
-                            val sub = if (club.levelCode == "MLB") club.divisionName else "${club.parentOrgName} • ${club.divisionName}"
-                            Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(onClick = { vm.toggleFavoriteMlbClub(club.mlbId) }, modifier = Modifier.size(30.dp)) {
+
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SmallActionPill(
+                                text = if (anySyncing) "Syncing..." else "Sync Org",
+                                containerColor = if (savedCount == org.clubs.size) BallEmerald.copy(alpha = 0.24f) else Gold400,
+                                contentColor = Turf950,
+                                enabled = !anySyncing,
+                                onClick = { vm.syncBulkMlbClubs(org.clubs, rosterDepth) },
+                            )
                             Icon(
-                                imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                contentDescription = "Star",
-                                tint = if (isFav) Gold400 else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp),
+                                imageVector = if (isOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (isOpen) "Collapse" else "Expand",
+                                tint = MaterialTheme.colorScheme.primary,
                             )
                         }
-                        SmallActionPill(
-                            text = when {
-                                isSyncing -> "..."
-                                isSaved -> "Update"
-                                else -> "Sync"
-                            },
-                            containerColor = if (isSaved) BallEmerald.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = if (isSaved) Turf950 else MaterialTheme.colorScheme.onPrimaryContainer,
-                            enabled = !isSyncing,
-                            onClick = { vm.syncMlbClub(club, rosterDepth) },
-                        )
+                    }
+
+                    // Indented MLB -> AAA -> AA -> A+ -> A Affiliate Rows inside this Organization
+                    AnimatedVisibility(visible = isOpen) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            org.clubs.forEach { club ->
+                                val isSyncing = state.syncingClubIds.contains(club.mlbId)
+                                val isSaved = savedMlbIds.contains(club.mlbId)
+                                val isFav = club.mlbId in state.favoriteMlbIds
+                                TonalListTile {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                        ) {
+                                            StatusCapsule(
+                                                text = club.levelCode,
+                                                containerColor = parseHexColor(club.colorHex),
+                                                contentColor = Color.White,
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${club.name} (${club.abbreviation})",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                if (club.divisionName.isNotBlank()) {
+                                                    Text(
+                                                        text = club.divisionName,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            IconButton(onClick = { vm.toggleFavoriteMlbClub(club.mlbId) }, modifier = Modifier.size(30.dp)) {
+                                                Icon(
+                                                    imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                                    contentDescription = "Star",
+                                                    tint = if (isFav) Gold400 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                            SmallActionPill(
+                                                text = when {
+                                                    isSyncing -> "..."
+                                                    isSaved -> "Update"
+                                                    else -> "Sync"
+                                                },
+                                                containerColor = if (isSaved) BallEmerald.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primaryContainer,
+                                                contentColor = if (isSaved) Turf950 else MaterialTheme.colorScheme.onPrimaryContainer,
+                                                enabled = !isSyncing,
+                                                onClick = { vm.syncMlbClub(club, rosterDepth) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
