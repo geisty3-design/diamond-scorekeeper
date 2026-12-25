@@ -128,6 +128,7 @@ import com.chadgeist.diamondscorekeeper.util.HighlightCardExporter
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GamesHomeScreen(
     state: DiamondUiState,
