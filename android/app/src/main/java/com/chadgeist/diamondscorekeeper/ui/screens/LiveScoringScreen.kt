@@ -904,7 +904,11 @@ fun LiveScoringScreen(
             game = game,
             st = st,
             liveCastEnabled = state.liveCastEnabled,
+            coPilotHostCode = state.coPilotHostCode,
+            coPilotStatusNote = state.coPilotLastSyncNote,
             onToggleLiveCast = { vm.toggleLiveCast() },
+            onStartCoPilotHost = { vm.startHostingCoPilot() },
+            onStopCoPilotHost = { vm.stopHostingCoPilot() },
             onDismiss = { showCastQrSheet = false },
             onToast = { vm.showToast(it) },
         )
@@ -4305,12 +4309,16 @@ private fun LiveGamedayCastSheet(
     game: GameModel,
     st: DerivedGameState,
     liveCastEnabled: Boolean,
+    coPilotHostCode: String = "",
+    coPilotStatusNote: String = "",
     onToggleLiveCast: () -> Unit,
+    onStartCoPilotHost: () -> Unit = {},
+    onStopCoPilotHost: () -> Unit = {},
     onDismiss: () -> Unit,
     onToast: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    var qrMode by remember { mutableStateOf("cast") } // "cast" | "dugout" | "fencecam"
+    var qrMode by remember { mutableStateOf("cast") } // "cast" | "dugout" | "fencecam" | "copilot"
     val activeUrl = remember(game.events.size, st.liveCastId, qrMode) {
         when (qrMode) {
             "dugout" -> GamedayCastPublisher.buildDugoutCoachUrl(game, st)
@@ -4327,11 +4335,13 @@ private fun LiveGamedayCastSheet(
     }
 
     val sheetTitle = when (qrMode) {
+        "copilot" -> "Live Dugout Co-Pilot (6-Digit Sync)"
         "dugout" -> "Dugout Coach Second-Screen QR"
         "fencecam" -> "Two-Phone Backstop Fence Cam QR"
         else -> "Spectator Animated FieldCast QR"
     }
     val sheetSub = when (qrMode) {
+        "copilot" -> "Real-time native Android-to-Android scorebook, spray-chart & Pitch Smart sync."
         "dugout" -> "Channel ${st.liveCastId.uppercase()} • Due Up 1-2-3, Next-Inning Gloves & Bullpen."
         "fencecam" -> "Channel ${st.liveCastId.uppercase()} • Mount spare phone on fence for live Scorebug video."
         else -> "Channel ${st.liveCastId.uppercase()} • Animated FieldCast & pitch-by-pitch scoreboard."
@@ -4346,11 +4356,103 @@ private fun LiveGamedayCastSheet(
             options = listOf(
                 "cast" to "Spectator",
                 "dugout" to "Dugout",
+                "copilot" to "Co-Pilot",
                 "fencecam" to "Fence Cam",
             ),
             selected = qrMode,
             onSelect = { qrMode = it },
         )
+
+        if (qrMode == "copilot") {
+            TonalListTile {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "6-Digit Dugout Room Code",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        StatusCapsule(
+                            text = if (coPilotHostCode.length == 6) "LIVE HOSTING" else "OFF",
+                            containerColor = if (coPilotHostCode.length == 6) BallEmerald else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = if (coPilotHostCode.length == 6) Turf950 else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    if (coPilotHostCode.length == 6) {
+                        val formatted = "${coPilotHostCode.take(3)} - ${coPilotHostCode.takeLast(3)}"
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Turf950,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 14.dp, horizontal = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = formatted,
+                                    color = Gold400,
+                                    fontSize = 30.sp,
+                                    fontWeight = FontWeight.Black,
+                                )
+                                Text(
+                                    text = "Assistant coach opens Games -> Join Co-Pilot -> enters these 6 digits",
+                                    color = Turf100,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                        if (coPilotStatusNote.isNotBlank()) {
+                            Text(
+                                text = coPilotStatusNote,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            ExpressivePrimaryButton(
+                                text = "Copy Room Code",
+                                icon = Icons.Rounded.ContentCopy,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("Dugout Co-Pilot Code", coPilotHostCode))
+                                    onToast("Copied Co-Pilot Room $coPilotHostCode!")
+                                },
+                            )
+                            SmallActionPill(
+                                text = "Stop Hosting",
+                                containerColor = OutCrimson.copy(alpha = 0.2f),
+                                contentColor = OutCrimson,
+                                onClick = onStopCoPilotHost,
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "Host a live 6-digit Dugout Co-Pilot code so your assistant coach gets full native spray charts, pitch counts, Catcher stats, and Pitch Smart alerts automatically on their phone as you score.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        ExpressivePrimaryButton(
+                            text = "Start 6-Digit Dugout Co-Pilot Room",
+                            icon = Icons.Rounded.CloudSync,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = onStartCoPilotHost,
+                        )
+                    }
+                }
+            }
+            return@ProBottomSheet
+        }
 
         TonalListTile {
             Row(

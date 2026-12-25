@@ -710,4 +710,156 @@ class ScoreEngineTest {
         assertTrue(watchSupportsBuiltInOta)
         assertTrue(com.chadgeist.diamondscorekeeper.network.AppUpdater.isRemoteVersionNewer("15.1.0", watchVer))
     }
+
+    @Test
+    fun v160_platoonSplits_multiSeasonProgression_snakeDraft_coPilotCode_andExpenseLedger_useOnlyRealData() {
+        val baseRules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules
+        val awaySide = sampleSide("Frontier Hawks", "FRN")
+        val homeSideRhp = sampleSide("Valley Eagles", "VAL")
+        val homeSideLhp = homeSideRhp.copy(
+            roster = homeSideRhp.roster.map {
+                if (it.playerId == "VAL_sp") it.copy(throwsHand = "L") else it
+            },
+        )
+
+        val frnTeam = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_FRN",
+            name = "Frontier Hawks",
+            shortName = "FRN",
+            players = awaySide.lineup.map { sl ->
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel(
+                    id = sl.playerId,
+                    number = sl.number,
+                    name = sl.name,
+                    bats = sl.bats,
+                    primaryPos = sl.startPos.ifBlank { "CF" },
+                )
+            },
+        )
+        val leadoff = frnTeam.players.first()
+
+        // 1. With 0 scored games, splits show honest "—" (never synthetic .000 averages) and 0 season rows
+        val emptySplits = ScoreEngine.buildPlayerSplitsAndProgression(leadoff, frnTeam, emptyList())
+        assertEquals(0, emptySplits.vsRhp.pa)
+        assertEquals("—", emptySplits.vsRhp.avg)
+        assertEquals("—", emptySplits.vsLhp.ops)
+        assertTrue(emptySplits.seasonProgression.isEmpty())
+
+        // 2. Score 1 road game in "2025 Fall" vs RHP (2B) and 1 home game in "2026 Spring" vs LHP (HR)
+        val fallRoadVsRhp = GameModel(
+            id = "g_2025_fall",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = baseRules.copy(seasonTag = "2025 Fall"),
+            date = "2025-10-04",
+            away = awaySide,
+            home = homeSideRhp,
+            events = listOf(
+                GameEvent(type = "PLAY", code = "2B", batterTo = 2),
+            ),
+        )
+        val springHomeVsLhp = GameModel(
+            id = "g_2026_spring",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = baseRules.copy(seasonTag = "2026 Spring"),
+            date = "2026-04-18",
+            away = homeSideLhp,
+            home = awaySide,
+            events = listOf(
+                GameEvent(type = "END_HALF"),
+                GameEvent(type = "PLAY", code = "HR", batterTo = 4),
+            ),
+        )
+
+        val realSplits = ScoreEngine.buildPlayerSplitsAndProgression(
+            player = leadoff,
+            team = frnTeam,
+            allGames = listOf(fallRoadVsRhp, springHomeVsLhp),
+        )
+        assertEquals(1, realSplits.vsRhp.pa)
+        assertEquals(1, realSplits.vsRhp.xbh)
+        assertEquals("1.000", realSplits.vsRhp.avg)
+        assertEquals(1, realSplits.vsLhp.pa)
+        assertEquals(1, realSplits.vsLhp.hr)
+        assertEquals(1, realSplits.awaySplit.hits)
+        assertEquals(1, realSplits.homeSplit.hr)
+        assertEquals(2, realSplits.last5GamesSplit.pa)
+        assertEquals(2, realSplits.seasonProgression.size)
+        assertEquals("2025 Fall", realSplits.seasonProgression[0].label)
+        assertEquals("2026 Spring", realSplits.seasonProgression[1].label)
+
+        // 3. Tryout Clipboard returns 0.0 when 0 drills are recorded, and Snake-Draft distributes Pitchers & Catchers evenly
+        val unmeasured = com.chadgeist.diamondscorekeeper.domain.TryoutCandidateEntry(
+            id = "c0",
+            bibNumber = "100",
+            name = "New Arrival",
+        )
+        assertEquals(0.0, ScoreEngine.computeTryoutCompositeScore(unmeasured), 0.001)
+        assertEquals("—", unmeasured.fieldingPctText)
+
+        val pool = listOf(
+            com.chadgeist.diamondscorekeeper.domain.TryoutCandidateEntry("c1", "101", "Arm One", primaryPos = "P", pitcherReady = true, fieldingClean = 9, fieldingTotal = 10, hittingBarrels = 8, hittingSwings = 10, homeToFirstSec = 4.30),
+            com.chadgeist.diamondscorekeeper.domain.TryoutCandidateEntry("c2", "102", "Arm Two", primaryPos = "P", pitcherReady = true, fieldingClean = 8, fieldingTotal = 10, hittingBarrels = 7, hittingSwings = 10, homeToFirstSec = 4.45),
+            com.chadgeist.diamondscorekeeper.domain.TryoutCandidateEntry("c3", "103", "Catch One", primaryPos = "C", catcherReady = true, fieldingClean = 8, fieldingTotal = 10, popTimeSec = 2.22),
+            com.chadgeist.diamondscorekeeper.domain.TryoutCandidateEntry("c4", "104", "Catch Two", primaryPos = "C", catcherReady = true, fieldingClean = 7, fieldingTotal = 10, popTimeSec = 2.30),
+            com.chadgeist.diamondscorekeeper.domain.TryoutCandidateEntry("c5", "105", "Shortstop A", primaryPos = "SS", fieldingClean = 9, fieldingTotal = 10, hittingBarrels = 6, hittingSwings = 10),
+            com.chadgeist.diamondscorekeeper.domain.TryoutCandidateEntry("c6", "106", "Centerfield B", primaryPos = "CF", fieldingClean = 7, fieldingTotal = 10, hittingBarrels = 6, hittingSwings = 10),
+        )
+        val drafted = ScoreEngine.buildBalancedSnakeDraft(pool, teamCount = 2)
+        assertEquals(2, drafted.size)
+        assertEquals(3, drafted[0].players.size)
+        assertEquals(3, drafted[1].players.size)
+        assertEquals(1, drafted[0].pitcherCount)
+        assertEquals(1, drafted[1].pitcherCount)
+        assertEquals(1, drafted[0].catcherCount)
+        assertEquals(1, drafted[1].catcherCount)
+
+        // 4. Umpire & Tournament Fee Ledger starts at $0.00 and computes exact integer cents
+        val emptyExpenses = ScoreEngine.summarizeTeamExpenses(emptyList(), scoredGamesCount = 0)
+        assertEquals(0L, emptyExpenses.totalCents)
+        assertEquals("$0.00", ScoreEngine.formatCentsUsd(emptyExpenses.totalCents))
+
+        val loggedExpenses = listOf(
+            com.chadgeist.diamondscorekeeper.domain.TeamExpenseEntry(
+                id = "e1",
+                date = "2026-04-18",
+                teamId = "tm_FRN",
+                teamShort = "FRN",
+                category = "Umpire Fee",
+                description = "Plate + Base Umpire Cash",
+                amountCents = 13000L,
+                paidBy = "Chad",
+                reimbursed = false,
+            ),
+            com.chadgeist.diamondscorekeeper.domain.TeamExpenseEntry(
+                id = "e2",
+                date = "2026-04-19",
+                teamId = "tm_FRN",
+                teamShort = "FRN",
+                category = "Tournament Entry",
+                description = "Spring Opener Pool Entry",
+                amountCents = 47000L,
+                paidBy = "Team Fund",
+                reimbursed = true,
+            ),
+        )
+        val expSummary = ScoreEngine.summarizeTeamExpenses(loggedExpenses, scoredGamesCount = 2)
+        assertEquals(60000L, expSummary.totalCents)
+        assertEquals("$600.00", ScoreEngine.formatCentsUsd(expSummary.totalCents))
+        assertEquals(13000L, expSummary.unreimbursedCents)
+        assertEquals(30000L, expSummary.costPerScoredGameCents)
+
+        // 5. Dugout Co-Pilot 6-digit code normalization & compact single-line handoff JSON
+        val code = com.chadgeist.diamondscorekeeper.util.DugoutCoPilotSync.generateSixDigitCode("g_2026_spring")
+        assertEquals(6, code.length)
+        assertEquals("482917", com.chadgeist.diamondscorekeeper.util.DugoutCoPilotSync.normalizeCode("482 - 917"))
+        val compact = com.chadgeist.diamondscorekeeper.util.GameHandoffManager.buildHandoffJson(
+            game = springHomeVsLhp,
+            awayTeam = null,
+            homeTeam = frnTeam,
+            prettyPrint = false,
+        )
+        assertFalse(compact.contains("\n"))
+    }
 }

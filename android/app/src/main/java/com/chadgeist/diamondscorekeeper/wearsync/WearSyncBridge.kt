@@ -44,6 +44,16 @@ object WearSyncBridge {
         cachedFavoriteIds = favoriteIds
     }
 
+    fun peekFeaturedProGame(): ScheduledProGame? {
+        val favs = cachedFavoriteIds
+        return cachedProSlate.sortedWith(
+            compareByDescending<ScheduledProGame> { (it.awayMlbId in favs || it.homeMlbId in favs) && it.isLive }
+                .thenByDescending { it.awayMlbId in favs || it.homeMlbId in favs }
+                .thenByDescending { it.isLive }
+                .thenBy { if (it.levelCode == "MLB") 0 else 1 }
+        ).firstOrNull()
+    }
+
     fun pushGameStateToWatch(
         context: Context,
         st: DerivedGameState?,

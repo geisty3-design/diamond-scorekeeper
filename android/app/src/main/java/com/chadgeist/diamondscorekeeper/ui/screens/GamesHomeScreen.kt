@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EmojiEvents
@@ -63,6 +64,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -108,6 +110,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
 import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
 import com.chadgeist.diamondscorekeeper.ui.components.TeamCrestBadge
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
+import com.chadgeist.diamondscorekeeper.ui.components.TryoutAndDraftSheet
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
 import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
@@ -142,6 +145,18 @@ fun GamesHomeScreen(
     var fieldOpsInitialTab by remember { mutableStateOf("rules") }
     var showBullpenPracticeSheet by remember { mutableStateOf(false) }
     var bullpenInitialTab by remember { mutableStateOf("bullpen") }
+    var showCoPilotJoinSheet by remember { mutableStateOf(false) }
+    var coPilotCodeInput by remember { mutableStateOf(state.coPilotJoinedCode) }
+    var showTryoutAndExpensesSheet by remember { mutableStateOf(false) }
+    var tryoutExpenseTab by remember { mutableStateOf("expenses") }
+
+    LaunchedEffect(state.requestOpenRulebookSheet) {
+        if (state.requestOpenRulebookSheet) {
+            fieldOpsInitialTab = "rules"
+            showFieldOpsSheet = true
+            vm.consumeRulebookRequest()
+        }
+    }
     var selectedSeasonTag by remember { mutableStateOf("") }
     var hubViewMode by remember { mutableStateOf("games") } // "games" | "standings" | "bracket" | "planner"
 
@@ -357,12 +372,77 @@ fun GamesHomeScreen(
                 },
             )
             SmallActionPill(
+                text = if (state.coPilotJoinedCode.length == 6) "Co-Pilot ${state.coPilotJoinedCode}" else "Join Co-Pilot",
+                icon = Icons.Rounded.CloudSync,
+                containerColor = if (state.coPilotJoinedCode.length == 6) Gold400 else MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = if (state.coPilotJoinedCode.length == 6) Turf950 else MaterialTheme.colorScheme.onSecondaryContainer,
+                onClick = { showCoPilotJoinSheet = true },
+            )
+            SmallActionPill(
+                text = "Tryouts & Draft",
+                icon = Icons.Rounded.Assignment,
+                onClick = {
+                    tryoutExpenseTab = "tryout"
+                    showTryoutAndExpensesSheet = true
+                },
+            )
+            SmallActionPill(
+                text = "Umpire & Tourney Fees",
+                icon = Icons.Rounded.TableChart,
+                onClick = {
+                    tryoutExpenseTab = "expenses"
+                    showTryoutAndExpensesSheet = true
+                },
+            )
+            SmallActionPill(
                 text = "Merge Handoff",
                 icon = Icons.Rounded.SwapHoriz,
                 onClick = {
                     importHandoffLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                 },
             )
+        }
+
+        if (state.coPilotJoinedCode.length == 6 || state.coPilotHostCode.length == 6) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = BallEmerald.copy(alpha = 0.16f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { showCoPilotJoinSheet = true },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (state.coPilotHostCode.length == 6) {
+                                "HOSTING DUGOUT CO-PILOT • ROOM ${state.coPilotHostCode}"
+                            } else {
+                                "JOINED DUGOUT CO-PILOT • ROOM ${state.coPilotJoinedCode}"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        if (state.coPilotLastSyncNote.isNotBlank()) {
+                            Text(
+                                text = state.coPilotLastSyncNote,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (state.coPilotJoinedCode.length == 6) {
+                        SmallActionPill(
+                            text = "Leave",
+                            onClick = { vm.leaveCoPilotRoom() },
+                        )
+                    }
+                }
+            }
         }
 
         // 2. Photographic Matchup Poster Cards Carousel
@@ -1089,6 +1169,70 @@ fun GamesHomeScreen(
             onSavePracticePlan = { vm.savePracticePlan(it) },
             onDeletePracticePlan = { vm.deletePracticePlan(it) },
             onDismiss = { showBullpenPracticeSheet = false },
+        )
+    }
+
+    if (showCoPilotJoinSheet) {
+        ProBottomSheet(
+            title = "Live Dugout Co-Pilot Sync",
+            subtitle = "Enter the primary scorekeeper's 6-digit Dugout Room Code for live native sync.",
+            onDismiss = { showCoPilotJoinSheet = false },
+        ) {
+            ModernTextField(
+                value = coPilotCodeInput,
+                onValueChange = { coPilotCodeInput = it.filter(Char::isDigit).take(6) },
+                label = "6-Digit Dugout Room Code (e.g. 482917)",
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (state.coPilotLastSyncNote.isNotBlank()) {
+                Text(
+                    text = state.coPilotLastSyncNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                ExpressivePrimaryButton(
+                    text = "Join Live Dugout Feed",
+                    icon = Icons.Rounded.CloudSync,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        vm.joinCoPilotRoom(coPilotCodeInput)
+                        showCoPilotJoinSheet = false
+                    },
+                )
+                if (state.coPilotJoinedCode.length == 6) {
+                    SmallActionPill(
+                        text = "Disconnect",
+                        containerColor = OutCrimson.copy(alpha = 0.2f),
+                        contentColor = OutCrimson,
+                        onClick = {
+                            vm.leaveCoPilotRoom()
+                            showCoPilotJoinSheet = false
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    if (showTryoutAndExpensesSheet) {
+        TryoutAndDraftSheet(
+            candidates = state.tryoutCandidates,
+            expenses = state.teamExpenses,
+            teams = state.teams,
+            games = state.games,
+            initialTab = tryoutExpenseTab,
+            onSaveCandidate = { vm.saveTryoutCandidate(it) },
+            onDeleteCandidate = { vm.deleteTryoutCandidate(it) },
+            onCommitDraftedTeams = { buckets, sport ->
+                vm.commitDraftedTeamsToRosters(buckets, sport)
+                showTryoutAndExpensesSheet = false
+            },
+            onSaveExpense = { vm.saveTeamExpense(it) },
+            onDeleteExpense = { vm.deleteTeamExpense(it) },
+            onToast = { vm.showToast(it) },
+            onDismiss = { showTryoutAndExpensesSheet = false },
         )
     }
 }

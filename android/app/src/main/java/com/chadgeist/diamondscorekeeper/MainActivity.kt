@@ -1,6 +1,7 @@
 package com.chadgeist.diamondscorekeeper
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -17,14 +18,28 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.chadgeist.diamondscorekeeper.ui.DiamondApp
 import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
 import com.chadgeist.diamondscorekeeper.ui.theme.DiamondScorekeeperTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
+
+    private val pendingShortcut = MutableStateFlow<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        extractShortcut(intent)
         enableEdgeToEdge()
         setContent {
             val vm: DiamondViewModel = viewModel()
             val uiState by vm.state.collectAsStateWithLifecycle()
+            val shortcutCmd by pendingShortcut.collectAsStateWithLifecycle()
+
+            LaunchedEffect(shortcutCmd, uiState.isReady) {
+                val cmd = shortcutCmd
+                if (!cmd.isNullOrBlank() && uiState.isReady) {
+                    vm.handleLauncherShortcut(cmd)
+                    pendingShortcut.value = null
+                }
+            }
 
             val notifPermLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission()
@@ -48,6 +63,20 @@ class MainActivity : ComponentActivity() {
             ) {
                 DiamondApp(state = uiState, vm = vm)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractShortcut(intent)
+    }
+
+    private fun extractShortcut(intent: Intent?) {
+        val extra = intent?.getStringExtra("extra_shortcut")?.trim().orEmpty()
+        if (extra.isNotBlank()) {
+            pendingShortcut.value = extra
+            intent?.removeExtra("extra_shortcut")
         }
     }
 }

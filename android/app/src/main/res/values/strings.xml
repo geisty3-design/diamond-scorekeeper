@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Diamond Scorekeeper</string>
-    <string name="widget_description">Live Ballpark Scoreboard, Count &amp; Matchup on your Pixel Home Screen</string>
+    <string name="widget_description">Live Ballpark Scoreboard, Starred MLB/MiLB Ticker &amp; Matchup on your Pixel Home Screen</string>
+    <string name="pitch_smart_widget_description">Real-data Pitch Smart Arm Availability &amp; Required Rest Tracker on your Pixel Home Screen</string>
+    <string name="qs_tile_label">Diamond Clicker</string>
+    <string name="shortcut_clicker_short">Clicker</string>
+    <string name="shortcut_clicker_long">Sunlight Backstop Clicker</string>
+    <string name="shortcut_new_game_short">New Game</string>
+    <string name="shortcut_new_game_long">Start New Ballgame</string>
+    <string name="shortcut_pro_hub_short">Pro MLB/MiLB</string>
+    <string name="shortcut_pro_hub_long">Live Pro MLB &amp; MiLB Hub</string>
+    <string name="shortcut_rules_short">Rulebook</string>
+    <string name="shortcut_rules_long">Offline Rulebook &amp; Bat Check</string>
 </resources>

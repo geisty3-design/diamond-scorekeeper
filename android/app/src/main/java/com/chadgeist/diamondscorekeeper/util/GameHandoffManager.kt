@@ -23,19 +23,21 @@ object GameHandoffManager {
         game: GameModel,
         awayTeam: TeamModel?,
         homeTeam: TeamModel?,
+        prettyPrint: Boolean = true,
     ): String {
         val teamsArr = JSONArray().apply {
             awayTeam?.let { put(TeamEntity.fromModel(it).toBackupJson()) }
             homeTeam?.let { put(TeamEntity.fromModel(it).toBackupJson()) }
         }
-        return JSONObject().apply {
+        val obj = JSONObject().apply {
             put("kind", "diamond_game_handoff")
-            put("version", "12.0.0")
+            put("version", "16.0.0")
             put("exportedAt", System.currentTimeMillis())
             put("eventCount", game.events.size)
             put("game", GameEntity.fromModel(game).toBackupJson())
             put("teams", teamsArr)
-        }.toString(2)
+        }
+        return if (prettyPrint) obj.toString(2) else obj.toString()
     }
 
     fun exportAndShareHandoffPacket(

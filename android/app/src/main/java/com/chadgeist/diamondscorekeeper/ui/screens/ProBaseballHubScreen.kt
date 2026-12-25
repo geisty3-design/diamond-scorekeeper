@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Place
@@ -78,6 +79,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.chadgeist.diamondscorekeeper.R
+import com.chadgeist.diamondscorekeeper.domain.BallparkPassportVisit
 import com.chadgeist.diamondscorekeeper.domain.PaPitchDot
 import com.chadgeist.diamondscorekeeper.domain.ProAlertPrefs
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
@@ -144,6 +146,7 @@ fun ProBaseballHubScreen(
     var wireStarredOnly by remember { mutableStateOf(false) }
     var showProAlertsSheet by remember { mutableStateOf(false) }
     var showBallparkPassport by remember { mutableStateOf(false) }
+    var showTimeMachineSheet by remember { mutableStateOf(false) }
 
     // Initial load of today's slate + Standings/Leaders/Transactions
     LaunchedEffect(Unit) {
@@ -315,6 +318,7 @@ fun ProBaseballHubScreen(
                     hubTab = "farm"
                     vm.loadFarmSystemRadar(state.selectedFarmOrgId, force = false)
                 },
+                onOpenTimeMachine = { showTimeMachineSheet = true },
             )
 
             "standings" -> ProStandingsTabBody(
@@ -391,7 +395,28 @@ fun ProBaseballHubScreen(
             visits = state.ballparkPassportVisits,
             onSaveVisit = { vm.saveBallparkPassportVisit(it) },
             onDeleteVisit = { vm.deleteBallparkPassportVisit(it) },
+            onOpenOfficialSlateForDate = { dateIso ->
+                showBallparkPassport = false
+                hubTab = "scores"
+                levelFilter = "ALL"
+                vm.loadProSchedule(dateIso)
+            },
             onDismiss = { showBallparkPassport = false },
+        )
+    }
+
+    if (showTimeMachineSheet) {
+        ProHistoricalTimeMachineSheet(
+            currentDate = state.scheduleDate,
+            passportVisits = state.ballparkPassportVisits,
+            onJumpToDate = { targetIso ->
+                showTimeMachineSheet = false
+                hubTab = "scores"
+                levelFilter = "ALL"
+                vm.loadProSchedule(targetIso)
+            },
+            onToast = { vm.showToast(it) },
+            onDismiss = { showTimeMachineSheet = false },
         )
     }
 }
@@ -407,6 +432,7 @@ private fun ProScoresTabBody(
     springCountdown: MlbSpringCountdown,
     onOpenHotStove: () -> Unit,
     onOpenFarm: () -> Unit,
+    onOpenTimeMachine: () -> Unit = {},
 ) {
     // Date Stepper & Level Filter Card
     BentoCard(contentPadding = PaddingValues(12.dp)) {
@@ -435,6 +461,14 @@ private fun ProScoresTabBody(
             SmallActionPill(
                 text = "Today",
                 onClick = { vm.loadProSchedule(ScoreEngine.todayIso()) },
+            )
+
+            SmallActionPill(
+                text = "History",
+                icon = Icons.Rounded.History,
+                containerColor = Gold400,
+                contentColor = Turf950,
+                onClick = onOpenTimeMachine,
             )
 
             IconButton(
@@ -2348,6 +2382,158 @@ private fun ProAdFreeVideoTheaterCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+    }
+}
+
+private data class HistoricMlbMoment(
+    val dateIso: String,
+    val badge: String,
+    val headline: String,
+    val subline: String,
+)
+
+private val HISTORIC_MLB_MOMENTS = listOf(
+    HistoricMlbMoment("2008-10-29", "PHILLIES WS", "Phillies Win 2008 World Series", "Brad Lidge strikes out Eric Hinske at Citizens Bank Park"),
+    HistoricMlbMoment("2010-10-06", "HALLADAY NO-NO", "Roy Halladay Postseason No-Hitter", "NLDS Game 1 vs. Cincinnati Reds at Citizens Bank Park"),
+    HistoricMlbMoment("2010-05-29", "PERFECT GAME", "Roy Halladay 20th MLB Perfect Game", "Phillies 1, Marlins 0 (11 K)"),
+    HistoricMlbMoment("2022-10-23", "BEDLAM AT BANK", "Bryce Harper 'Swing of His Life' NLCS Clincher", "Phillies clinch 2022 NL Pennant over Padres"),
+    HistoricMlbMoment("1980-10-21", "PHILLIES 1980", "Phillies First World Series Championship", "Tug McGraw fans Willie Wilson in Game 6 vs. Royals"),
+    HistoricMlbMoment("1979-10-17", "WE ARE FAMILY", "Pirates Win 1979 World Series Game 7", "Willie Stargell 2-run HR leads comeback in Baltimore"),
+    HistoricMlbMoment("1971-10-17", "CLEMENTE '71", "Roberto Clemente 1971 World Series Game 7", "Clemente homers as Pirates top Orioles 2-1"),
+    HistoricMlbMoment("1960-10-13", "MAZEROSKI HR", "Bill Mazeroski Game 7 Walk-Off HR", "Pirates beat Yankees 10-9 at Forbes Field"),
+    HistoricMlbMoment("1995-09-06", "2,131", "Cal Ripken Jr. 2,131st Consecutive Game", "Camden Yards Iron Man record night"),
+    HistoricMlbMoment("1956-10-08", "WS PERFECT", "Don Larsen World Series Perfect Game", "Game 5 at Yankee Stadium vs. Brooklyn Dodgers"),
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProHistoricalTimeMachineSheet(
+    currentDate: String,
+    passportVisits: List<BallparkPassportVisit>,
+    onJumpToDate: (String) -> Unit,
+    onToast: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var dateInput by remember(currentDate) { mutableStateOf(currentDate) }
+
+    ProBottomSheet(
+        title = "MLB Historical Box-Score Time Machine",
+        subtitle = "Pull real official MLB box scores & line scores from any date (1901 – Present).",
+        onDismiss = onDismiss,
+    ) {
+        TonalListTile {
+            Text(
+                text = "Jump to Any Historical Date (YYYY-MM-DD)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                ModernTextField(
+                    value = dateInput,
+                    onValueChange = { raw -> dateInput = raw.filter { it.isDigit() || it == '-' }.take(10) },
+                    label = "Date (e.g. 2008-10-29 or 1960-10-13)",
+                    modifier = Modifier.weight(1.3f),
+                )
+                ExpressivePrimaryButton(
+                    text = "Load Box",
+                    icon = Icons.Rounded.History,
+                    modifier = Modifier.weight(0.95f),
+                    onClick = {
+                        val trimmed = dateInput.trim()
+                        val valid = runCatching {
+                            val parsed = java.time.LocalDate.parse(trimmed)
+                            parsed.year in 1901..2100
+                        }.getOrDefault(false)
+                        if (!valid) {
+                            onToast("Enter a valid YYYY-MM-DD date from 1901 onward")
+                        } else {
+                            onJumpToDate(trimmed)
+                        }
+                    },
+                )
+            }
+            DatePickerPillField(
+                label = "Or Pick on Calendar",
+                dateIso = dateInput,
+                onDateSelected = { picked ->
+                    dateInput = picked
+                    onJumpToDate(picked)
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        val proPassportStamps = remember(passportVisits) {
+            passportVisits.filter {
+                it.visitedDate.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) &&
+                    it.levelBadge in setOf("MLB", "PA MiLB", "AAA", "AA", "A+")
+            }.sortedByDescending { it.visitedDate }
+        }
+        if (proPassportStamps.isNotEmpty()) {
+            Text(
+                text = "Your Family Ballpark Passport Visits",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            proPassportStamps.forEach { visit ->
+                TonalListTile(onClick = { onJumpToDate(visit.visitedDate) }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${visit.ballparkName} (${visit.visitedDate})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = visit.matchupAndScore.ifBlank { visit.clubName },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        StatusCapsule(
+                            text = "OPEN BOX →",
+                            containerColor = Gold400,
+                            contentColor = Turf950,
+                        )
+                    }
+                }
+            }
+        }
+
+        Text(
+            text = "Iconic Phillies, Pirates & MLB Classics",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.ExtraBold,
+        )
+        HISTORIC_MLB_MOMENTS.forEach { m ->
+            TonalListTile(onClick = { onJumpToDate(m.dateIso) }) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            StatusCapsule(text = m.badge, containerColor = BallEmerald, contentColor = Turf950)
+                            Text(
+                                text = m.dateIso,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text(m.headline, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                        Text(m.subline, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = "Open", tint = Gold400)
+                }
             }
         }
     }

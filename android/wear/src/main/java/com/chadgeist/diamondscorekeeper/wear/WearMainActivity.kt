@@ -111,7 +111,7 @@ private fun DiamondWearApp(
     ota: WearOtaUiState,
     onKeepAwake: (Boolean) -> Unit,
 ) {
-    val pagerState = rememberPagerState(pageCount = { 6 })
+    val pagerState = rememberPagerState(pageCount = { 7 })
     val scope = rememberCoroutineScope()
 
     Scaffold(
@@ -136,19 +136,20 @@ private fun DiamondWearApp(
                     2 -> WristCoachTendencyPage(st = st)
                     3 -> WristProMlbTickerPage(st = st)
                     4 -> WristPitchClockPage(st = st, onKeepAwake = onKeepAwake)
+                    5 -> WristBallparkDjPage(st = st)
                     else -> WristModeSettingsPage(st = st, ota = ota)
                 }
             }
 
             // Floating Watch OTA Update Ready Capsule (1-tap jump to OTA Page!)
-            if ((ota.isUpdateAvailable || ota.downloading || ota.installing) && pagerState.currentPage != 5) {
+            if ((ota.isUpdateAvailable || ota.downloading || ota.installing) && pagerState.currentPage != 6) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 18.dp)
                         .clip(CircleShape)
                         .background(GoldAccent)
-                        .clickable { scope.launch { pagerState.animateScrollToPage(5) } }
+                        .clickable { scope.launch { pagerState.animateScrollToPage(6) } }
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
@@ -164,7 +165,7 @@ private fun DiamondWearApp(
                 }
             }
 
-            // Round Bottom 6-Dot Page Indicator inside Pixel Watch 4 bezel
+            // Round Bottom 7-Dot Page Indicator inside Pixel Watch 4 bezel
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -172,7 +173,7 @@ private fun DiamondWearApp(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                for (i in 0 until 6) {
+                for (i in 0 until 7) {
                     val active = pagerState.currentPage == i
                     Box(
                         modifier = Modifier
@@ -604,7 +605,95 @@ private fun WristPitchClockPage(
 }
 
 /**
- * Page 5: Paired Pixel 10 Pro XL Bluetooth Mode, Standalone Coach/Umpire Mode & Built-In Watch OTA Auto-Updater
+ * Page 6: v16.0.0 Pixel Watch 4 Remote Ballpark DJ & Dugout Bluetooth Speaker Horn Controller
+ */
+@Composable
+private fun WristBallparkDjPage(st: WearLiveState) {
+    val context = LocalContext.current
+    val listState = rememberScalingLazyListState()
+
+    ScalingLazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 26.dp, bottom = 28.dp, start = 12.dp, end = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        item {
+            Text(
+                text = "BALLPARK DJ REMOTE",
+                color = GoldAccent,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+            )
+        }
+        item {
+            WristActionButton(
+                label = if (st.batterText != "—") "▶ Walk-Up + PA" else "▶ Walk-Up Riff",
+                bg = BallGreen,
+                fg = TurfBg,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { WearStateStore.dispatchAction(context, "DJ_TRIGGER", "stinger", "walkup_pa") },
+            )
+        }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                WristSmallPill(
+                    label = "🎺 Charge!",
+                    bg = GoldAccent,
+                    fg = TurfBg,
+                    modifier = Modifier.weight(1f),
+                    onClick = { WearStateStore.dispatchAction(context, "DJ_TRIGGER", "stinger", "charge") },
+                )
+                WristSmallPill(
+                    label = "🎹 Rally",
+                    bg = TurfCard,
+                    fg = Color.White,
+                    modifier = Modifier.weight(1f),
+                    onClick = { WearStateStore.dispatchAction(context, "DJ_TRIGGER", "stinger", "organ_rally") },
+                )
+            }
+        }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                WristSmallPill(
+                    label = "🚨 HR Horn",
+                    bg = OutRed.copy(alpha = 0.85f),
+                    fg = Color.White,
+                    modifier = Modifier.weight(1f),
+                    onClick = { WearStateStore.dispatchAction(context, "DJ_TRIGGER", "stinger", "hr_horn") },
+                )
+                WristSmallPill(
+                    label = "⚾ 7th Inn",
+                    bg = TurfCard,
+                    fg = Color.White,
+                    modifier = Modifier.weight(1f),
+                    onClick = { WearStateStore.dispatchAction(context, "DJ_TRIGGER", "stinger", "seventh_stretch") },
+                )
+            }
+        }
+        item {
+            WristSmallPill(
+                label = "■ Fade Out Speaker",
+                bg = TurfSurface,
+                fg = StrikeGold,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { WearStateStore.dispatchAction(context, "DJ_TRIGGER", "stinger", "stop") },
+            )
+        }
+        item {
+            Text(
+                text = "Fires Pixel 10 Bluetooth speaker from wrist",
+                color = MutedMint,
+                fontSize = 9.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+/**
+ * Page 7: Paired Pixel 10 Pro XL Bluetooth Mode, Standalone Coach/Umpire Mode & Built-In Watch OTA Auto-Updater
  */
 @Composable
 private fun WristModeSettingsPage(

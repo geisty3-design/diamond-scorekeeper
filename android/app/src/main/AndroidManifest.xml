@@ -42,9 +42,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- Native Pixel Home-Screen Live Scoreboard Widget -->
+        <!-- Native Pixel Home-Screen Live Scoreboard & Starred MLB/MiLB Widget -->
         <receiver
             android:name=".widget.DiamondScoreWidgetProvider"
             android:exported="true"
@@ -56,6 +59,31 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/diamond_widget_info" />
         </receiver>
+
+        <!-- v16.0.0: Native Pixel Home-Screen Pitch Smart Arm-Availability Widget -->
+        <receiver
+            android:name=".widget.PitchSmartArmWidgetProvider"
+            android:exported="true"
+            android:label="Diamond Pitch Smart Arm Board">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/pitch_smart_widget_info" />
+        </receiver>
+
+        <!-- v16.0.0: Pixel 10 Pro XL Pull-Down Quick Settings Tile -->
+        <service
+            android:name=".tile.DiamondQuickSettingsTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_diamond"
+            android:label="@string/qs_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- Background WearableListenerService receiving taps from Pixel Watch 4 -->
         <service

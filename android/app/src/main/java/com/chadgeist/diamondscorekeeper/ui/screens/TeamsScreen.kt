@@ -108,6 +108,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
 import com.chadgeist.diamondscorekeeper.ui.components.TeamColorSwatchPicker
 import com.chadgeist.diamondscorekeeper.ui.components.TeamCrestBadge
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
+import com.chadgeist.diamondscorekeeper.ui.components.TryoutAndDraftSheet
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.ClayDirt
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
@@ -165,6 +166,8 @@ fun TeamsScreen(
     var showDefenseOptimizer by remember { mutableStateOf(false) }
     var showBullpenPracticeLab by remember { mutableStateOf(false) }
     var showLineupOptimizer by remember { mutableStateOf(false) }
+    var showTryoutAndDraft by remember { mutableStateOf(false) }
+    var tryoutInitialTab by remember { mutableStateOf("tryout") }
 
     val context = LocalContext.current
     val profilePlayer = selectedTeam?.players?.find { it.id == profilePlayerId }
@@ -251,6 +254,26 @@ fun TeamsScreen(
                 icon = Icons.Rounded.AutoAwesome,
                 enabled = selectedTeam != null,
                 onClick = { showLineupOptimizer = true },
+            )
+            SmallActionPill(
+                text = "Tryouts & Draft",
+                icon = Icons.Rounded.PersonAdd,
+                containerColor = BallEmerald,
+                contentColor = Turf950,
+                onClick = {
+                    tryoutInitialTab = "tryout"
+                    showTryoutAndDraft = true
+                },
+            )
+            SmallActionPill(
+                text = "Fee Ledger",
+                icon = Icons.Rounded.TableChart,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                onClick = {
+                    tryoutInitialTab = "expenses"
+                    showTryoutAndDraft = true
+                },
             )
             SmallActionPill(
                 text = "Yearbook PDF",
@@ -603,6 +626,26 @@ fun TeamsScreen(
         )
     }
 
+    if (showTryoutAndDraft) {
+        TryoutAndDraftSheet(
+            candidates = state.tryoutCandidates,
+            expenses = state.teamExpenses,
+            teams = state.teams,
+            games = state.games,
+            initialTab = tryoutInitialTab,
+            onSaveCandidate = { vm.saveTryoutCandidate(it) },
+            onDeleteCandidate = { vm.deleteTryoutCandidate(it) },
+            onCommitDraftedTeams = { buckets, sport ->
+                vm.commitDraftedTeamsToRosters(buckets, sport)
+                showTryoutAndDraft = false
+            },
+            onSaveExpense = { vm.saveTeamExpense(it) },
+            onDeleteExpense = { vm.deleteTeamExpense(it) },
+            onToast = { vm.showToast(it) },
+            onDismiss = { showTryoutAndDraft = false },
+        )
+    }
+
     if ((isAddingPlayer || editingPlayer != null) && selectedTeam != null) {
         PlayerEditorSheet(
             initial = editingPlayer,
@@ -806,6 +849,88 @@ private fun PlayerCareerCardSheet(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(lbl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                         Text(v, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+            }
+        }
+
+        // 2B. v16.0.0: 100% Real-Data Platoon Splits (vs. RHP / vs. LHP), Venue Splits, Last 5 & Multi-Season Progression
+        val splitsAndProg = remember(player, team, games) {
+            ScoreEngine.buildPlayerSplitsAndProgression(player, team, games)
+        }
+        TonalListTile {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Platoon Splits & Career Progression",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                StatusCapsule(
+                    text = "100% REAL PA",
+                    containerColor = BallEmerald,
+                    contentColor = Turf950,
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                SeasonTableRow(
+                    playerCol = "SPLIT",
+                    cols = listOf("PA", "AB", "H", "HR", "RBI", "BB", "K", "AVG", "OBP", "SLG", "OPS"),
+                    isHeader = true,
+                )
+                listOf(
+                    splitsAndProg.vsRhp,
+                    splitsAndProg.vsLhp,
+                    splitsAndProg.homeSplit,
+                    splitsAndProg.awaySplit,
+                    splitsAndProg.last5GamesSplit,
+                ).forEach { sp ->
+                    SeasonTableRow(
+                        playerCol = sp.label,
+                        cols = listOf(
+                            "${sp.pa}", "${sp.ab}", "${sp.hits}", "${sp.hr}",
+                            "${sp.rbi}", "${sp.bb}", "${sp.k}",
+                            sp.avg, sp.obp, sp.slg, sp.ops,
+                        ),
+                    )
+                }
+            }
+
+            if (splitsAndProg.seasonProgression.isNotEmpty()) {
+                Text(
+                    text = "Season-by-Season Progression",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    SeasonTableRow(
+                        playerCol = "SEASON",
+                        cols = listOf("GP", "PA", "H", "HR", "RBI", "SB", "AVG", "OBP", "SLG", "OPS"),
+                        isHeader = true,
+                    )
+                    splitsAndProg.seasonProgression.forEach { sr ->
+                        SeasonTableRow(
+                            playerCol = sr.label,
+                            cols = listOf(
+                                "${sr.gp}", "${sr.pa}", "${sr.hits}", "${sr.hr}",
+                                "${sr.rbi}", "${sr.sb}",
+                                sr.avg, sr.obp, sr.slg, sr.ops,
+                            ),
+                        )
                     }
                 }
             }

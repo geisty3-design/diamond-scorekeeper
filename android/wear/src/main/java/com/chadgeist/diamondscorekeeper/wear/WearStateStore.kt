@@ -264,7 +264,7 @@ object WearStateStore {
     fun dispatchAction(context: Context, cmd: String, argKey: String = "", argVal: String = "", delta: Int = 1) {
         val appCtx = context.applicationContext
         buzzEyesFreeAction(appCtx, cmd, argVal, _state.value)
-        if (_state.value.standaloneMode) {
+        if (_state.value.standaloneMode && cmd != "DJ_TRIGGER") {
             applyStandaloneAction(appCtx, cmd, argVal, delta)
             return
         }
@@ -272,9 +272,11 @@ object WearStateStore {
         scope.launch {
             val nodes = runCatching { Wearable.getNodeClient(appCtx).connectedNodes.await() }.getOrDefault(emptyList())
             if (nodes.isEmpty()) {
-                // Automatic graceful fallback to Standalone Wrist Mode if phone is out of Bluetooth range!
-                setStandaloneMode(appCtx, true)
-                applyStandaloneAction(appCtx, cmd, argVal, delta)
+                if (cmd != "DJ_TRIGGER") {
+                    // Automatic graceful fallback to Standalone Wrist Mode if phone is out of Bluetooth range!
+                    setStandaloneMode(appCtx, true)
+                    applyStandaloneAction(appCtx, cmd, argVal, delta)
+                }
                 return@launch
             }
             val payload = JSONObject().apply {

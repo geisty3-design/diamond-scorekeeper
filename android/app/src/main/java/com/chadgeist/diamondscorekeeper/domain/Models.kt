@@ -1495,3 +1495,174 @@ data class BallparkPassportVisit(
         )
     }
 }
+
+// =============================================================================
+// v16.0.0: MULTI-SEASON CAREER PROGRESSION & PLATOON SPLITS,
+//          OFFLINE TRYOUT & SNAKE-DRAFT BALANCER, AND TEAM EXPENSE LEDGER
+// =============================================================================
+
+data class PlayerSplitLine(
+    val label: String,
+    val gp: Int = 0,
+    val pa: Int = 0,
+    val ab: Int = 0,
+    val hits: Int = 0,
+    val xbh: Int = 0,
+    val hr: Int = 0,
+    val rbi: Int = 0,
+    val bb: Int = 0,
+    val k: Int = 0,
+    val sb: Int = 0,
+    val avg: String = "—",
+    val obp: String = "—",
+    val slg: String = "—",
+    val ops: String = "—",
+)
+
+data class PlayerProgressionAndSplits(
+    val vsRhp: PlayerSplitLine,
+    val vsLhp: PlayerSplitLine,
+    val homeSplit: PlayerSplitLine,
+    val awaySplit: PlayerSplitLine,
+    val last5GamesSplit: PlayerSplitLine,
+    val seasonProgression: List<PlayerSplitLine>,
+)
+
+data class TryoutCandidateEntry(
+    val id: String,
+    val bibNumber: String,
+    val name: String,
+    val age: Int = 11,
+    val bats: String = "R",
+    val throwsHand: String = "R",
+    val primaryPos: String = "UTIL",
+    val secondaryPos: String = "",
+    val homeToFirstSec: Double = 0.0,
+    val sixtyYdSec: Double = 0.0,
+    val popTimeSec: Double = 0.0,
+    val armVeloMph: Int = 0,
+    val fieldingClean: Int = 0,
+    val fieldingTotal: Int = 0,
+    val hittingBarrels: Int = 0,
+    val hittingSwings: Int = 0,
+    val pitcherReady: Boolean = false,
+    val catcherReady: Boolean = false,
+    val notes: String = "",
+    val evalDate: String = "",
+) {
+    val fieldingPctText: String
+        get() = if (fieldingTotal > 0) "${(fieldingClean * 100) / fieldingTotal}% ($fieldingClean/$fieldingTotal)" else "—"
+
+    val hittingPctText: String
+        get() = if (hittingSwings > 0) "${(hittingBarrels * 100) / hittingSwings}% ($hittingBarrels/$hittingSwings)" else "—"
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("bibNumber", bibNumber)
+        put("name", name)
+        put("age", age)
+        put("bats", bats)
+        put("throwsHand", throwsHand)
+        put("primaryPos", primaryPos)
+        put("secondaryPos", secondaryPos)
+        put("homeToFirstSec", homeToFirstSec)
+        put("sixtyYdSec", sixtyYdSec)
+        put("popTimeSec", popTimeSec)
+        put("armVeloMph", armVeloMph)
+        put("fieldingClean", fieldingClean)
+        put("fieldingTotal", fieldingTotal)
+        put("hittingBarrels", hittingBarrels)
+        put("hittingSwings", hittingSwings)
+        put("pitcherReady", pitcherReady)
+        put("catcherReady", catcherReady)
+        put("notes", notes)
+        put("evalDate", evalDate)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject) = TryoutCandidateEntry(
+            id = o.optString("id", "try_${System.nanoTime()}"),
+            bibNumber = o.optString("bibNumber", "1"),
+            name = o.optString("name", "Player"),
+            age = o.optInt("age", 11),
+            bats = o.optString("bats", "R"),
+            throwsHand = o.optString("throwsHand", "R"),
+            primaryPos = o.optString("primaryPos", "UTIL"),
+            secondaryPos = o.optString("secondaryPos", ""),
+            homeToFirstSec = o.optDouble("homeToFirstSec", 0.0),
+            sixtyYdSec = o.optDouble("sixtyYdSec", 0.0),
+            popTimeSec = o.optDouble("popTimeSec", 0.0),
+            armVeloMph = o.optInt("armVeloMph", 0),
+            fieldingClean = o.optInt("fieldingClean", 0),
+            fieldingTotal = o.optInt("fieldingTotal", 0),
+            hittingBarrels = o.optInt("hittingBarrels", 0),
+            hittingSwings = o.optInt("hittingSwings", 0),
+            pitcherReady = o.optBoolean("pitcherReady", false),
+            catcherReady = o.optBoolean("catcherReady", false),
+            notes = o.optString("notes", ""),
+            evalDate = o.optString("evalDate", ""),
+        )
+    }
+}
+
+data class DraftedTeamBucket(
+    val teamIndex: Int,
+    val teamName: String,
+    val colorHex: String,
+    val players: List<TryoutCandidateEntry>,
+    val avgCompositeScore: Double,
+    val pitcherCount: Int,
+    val catcherCount: Int,
+)
+
+data class TeamExpenseEntry(
+    val id: String,
+    val date: String,
+    val teamId: String = "",
+    val teamShort: String = "",
+    val category: String, // "Umpire Fee" | "Tournament Entry" | "Game Balls & Gear" | "Cage / Field Rental" | "Team Travel / Other"
+    val description: String,
+    val amountCents: Long,
+    val paidBy: String = "Team Fund",
+    val reimbursed: Boolean = false,
+    val linkedGameId: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("date", date)
+        put("teamId", teamId)
+        put("teamShort", teamShort)
+        put("category", category)
+        put("description", description)
+        put("amountCents", amountCents)
+        put("paidBy", paidBy)
+        put("reimbursed", reimbursed)
+        put("linkedGameId", linkedGameId)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject) = TeamExpenseEntry(
+            id = o.optString("id", "exp_${System.nanoTime()}"),
+            date = o.optString("date", ""),
+            teamId = o.optString("teamId", ""),
+            teamShort = o.optString("teamShort", ""),
+            category = o.optString("category", "Umpire Fee"),
+            description = o.optString("description", ""),
+            amountCents = o.optLong("amountCents", 0L),
+            paidBy = o.optString("paidBy", "Team Fund"),
+            reimbursed = o.optBoolean("reimbursed", false),
+            linkedGameId = o.optString("linkedGameId", ""),
+        )
+    }
+}
+
+data class TeamExpenseSummary(
+    val totalCents: Long,
+    val umpireCents: Long,
+    val tournamentCents: Long,
+    val gearAndBallsCents: Long,
+    val cageAndFieldCents: Long,
+    val otherCents: Long,
+    val unreimbursedCents: Long,
+    val costPerScoredGameCents: Long,
+)

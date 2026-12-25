@@ -3955,4 +3955,339 @@ object ScoreEngine {
             biggestSwing = biggest,
         )
     }
+
+    // =========================================================================
+    // v16.0.0: 100% REAL-DATA MULTI-SEASON CAREER PROGRESSION & PLATOON SPLITS,
+    //          TRYOUT SNAKE-DRAFT BALANCER & COACH/UMPIRE EXPENSE LEDGER
+    // =========================================================================
+
+    /**
+     * Computes 100% real-data `vs. RHP`, `vs. LHP`, `Home`, `Road`, `Last 5 Games`, and
+     * `Season-by-Season` progression rows strictly from scored play-by-play events.
+     * Untracked buckets (`0 PA`) display `"—"` rather than synthetic fallback averages.
+     */
+    fun buildPlayerSplitsAndProgression(
+        player: PlayerModel,
+        team: TeamModel,
+        allGames: List<GameModel>,
+    ): PlayerProgressionAndSplits {
+        class SplitAcc(val label: String) {
+            val gameIds = mutableSetOf<String>()
+            var pa = 0
+            var ab = 0
+            var hits = 0
+            var singles = 0
+            var doubles = 0
+            var triples = 0
+            var hr = 0
+            var rbi = 0
+            var bb = 0
+            var hbp = 0
+            var sf = 0
+            var k = 0
+            var sb = 0
+
+            fun recordPlay(gameId: String, ev: GameEvent) {
+                gameIds.add(gameId)
+                pa += 1
+                val rbiOnPlay = ev.runnerMoves.count { it.scored && it.rbi } +
+                    (if (ev.code == "HR") 1 else 0)
+                rbi += rbiOnPlay
+
+                when (ev.code) {
+                    "BB", "IBB" -> bb += 1
+                    "HBP" -> hbp += 1
+                    "SF" -> sf += 1
+                    "SAC", "CI" -> Unit
+                    else -> {
+                        ab += 1
+                        when (ev.code) {
+                            "1B", "BUNT1B" -> { hits += 1; singles += 1 }
+                            "2B" -> { hits += 1; doubles += 1 }
+                            "3B" -> { hits += 1; triples += 1 }
+                            "HR" -> { hits += 1; hr += 1 }
+                        }
+                        if (ev.code in setOf("K", "KC", "D3K")) k += 1
+                    }
+                }
+            }
+
+            fun toLine(): PlayerSplitLine {
+                if (pa == 0) {
+                    return PlayerSplitLine(
+                        label = label,
+                        gp = gameIds.size,
+                        sb = sb,
+                        avg = "—",
+                        obp = "—",
+                        slg = "—",
+                        ops = "—",
+                    )
+                }
+                val tb = singles + 2 * doubles + 3 * triples + 4 * hr
+                val obpDen = (ab + bb + hbp + sf).toDouble()
+                val obpVal = if (obpDen > 0.0) (hits + bb + hbp) / obpDen else 0.0
+                val slgVal = if (ab > 0) tb.toDouble() / ab else 0.0
+                val avgText = if (ab > 0) fmtRate(hits.toDouble(), ab.toDouble()) else "—"
+                val obpText = if (obpDen > 0.0) fmtRate((hits + bb + hbp).toDouble(), obpDen) else "—"
+                val slgText = if (ab > 0) fmtRate(tb.toDouble(), ab.toDouble()) else "—"
+                val opsText = if (obpDen > 0.0 || ab > 0) fmtRate(obpVal + slgVal, 1.0) else "—"
+                return PlayerSplitLine(
+                    label = label,
+                    gp = gameIds.size,
+                    pa = pa,
+                    ab = ab,
+                    hits = hits,
+                    xbh = doubles + triples + hr,
+                    hr = hr,
+                    rbi = rbi,
+                    bb = bb + hbp,
+                    k = k,
+                    sb = sb,
+                    avg = avgText,
+                    obp = obpText,
+                    slg = slgText,
+                    ops = opsText,
+                )
+            }
+        }
+
+        val vsRhp = SplitAcc("vs. RHP")
+        val vsLhp = SplitAcc("vs. LHP")
+        val homeAcc = SplitAcc("Home Games")
+        val awayAcc = SplitAcc("Road Games")
+        val last5Acc = SplitAcc("Last 5 Games")
+        val seasonAccs = linkedMapOf<String, SplitAcc>()
+
+        val teamGames = allGames
+            .filter { it.away.teamId == team.id || it.home.teamId == team.id }
+            .sortedWith(compareBy<GameModel> { it.date }.thenBy { it.createdAt })
+
+        // Identify the last 5 real games in which this player actually participated
+        val appearedGameIds = teamGames.filter { g ->
+            val st = deriveGameState(g)
+            val side = if (g.away.teamId == team.id) st.away else st.home
+            val bs = side.batterStats[player.id]
+            (bs != null && (bs.pa > 0 || bs.sb > 0))
+        }.takeLast(5).map { it.id }.toSet()
+
+        val pNameNorm = player.name.trim().lowercase()
+
+        teamGames.forEach { g ->
+            val isHome = g.home.teamId == team.id
+            val seasonKey = g.rules.seasonTag.trim().ifBlank {
+                g.date.take(4).ifBlank { "Season" }
+            }
+            val seasonAcc = seasonAccs.getOrPut(seasonKey) { SplitAcc(seasonKey) }
+            val venueAcc = if (isHome) homeAcc else awayAcc
+            val inLast5 = g.id in appearedGameIds
+
+            val running = mutableListOf<GameEvent>()
+            g.events.forEach { ev ->
+                val snap = deriveGameState(g.copy(events = running.toList()))
+                val myIsOffense = (isHome && snap.offenseKey == "home") || (!isHome && snap.offenseKey == "away")
+                if (myIsOffense && ev.type == "PLAY") {
+                    val cb = snap.currentBatter
+                    val isMe = cb != null && (cb.playerId == player.id || cb.name.trim().lowercase() == pNameNorm)
+                    if (isMe) {
+                        venueAcc.recordPlay(g.id, ev)
+                        seasonAcc.recordPlay(g.id, ev)
+                        if (inLast5) last5Acc.recordPlay(g.id, ev)
+
+                        val pHand = snap.currentPitcher?.throwsHand?.trim()?.uppercase().orEmpty()
+                        when (pHand) {
+                            "L" -> vsLhp.recordPlay(g.id, ev)
+                            "R" -> vsRhp.recordPlay(g.id, ev)
+                        }
+                    }
+                } else if (myIsOffense && ev.type == "RUNNER_EVENT" && ev.action == "SB") {
+                    ev.runnerMoves.filter { !it.out }.forEach { mv ->
+                        val runnerOnBase = snap.bases[mv.from]
+                        if (runnerOnBase?.playerId == player.id) {
+                            venueAcc.gameIds.add(g.id)
+                            venueAcc.sb += 1
+                            seasonAcc.gameIds.add(g.id)
+                            seasonAcc.sb += 1
+                            if (inLast5) {
+                                last5Acc.gameIds.add(g.id)
+                                last5Acc.sb += 1
+                            }
+                        }
+                    }
+                }
+                running.add(ev)
+            }
+        }
+
+        val seasonRows = seasonAccs.values
+            .map { it.toLine() }
+            .filter { it.pa > 0 || it.sb > 0 }
+
+        return PlayerProgressionAndSplits(
+            vsRhp = vsRhp.toLine(),
+            vsLhp = vsLhp.toLine(),
+            homeSplit = homeAcc.toLine(),
+            awaySplit = awayAcc.toLine(),
+            last5GamesSplit = last5Acc.toLine(),
+            seasonProgression = seasonRows,
+        )
+    }
+
+    /**
+     * Objective 0..100 Tryout Evaluation Score computed ONLY from real measured drills logged on the player.
+     * If 0 drills have been recorded yet, returns `0.0` (never invents an artificial rating!).
+     */
+    fun computeTryoutCompositeScore(c: TryoutCandidateEntry): Double {
+        val components = mutableListOf<Double>()
+
+        if (c.fieldingTotal > 0) {
+            components.add(((c.fieldingClean.toDouble() / c.fieldingTotal) * 100.0).coerceIn(0.0, 100.0))
+        }
+        if (c.hittingSwings > 0) {
+            components.add(((c.hittingBarrels.toDouble() / c.hittingSwings) * 100.0).coerceIn(0.0, 100.0))
+        }
+        if (c.homeToFirstSec > 0.0) {
+            // 3.8s = 100, 6.2s = 20
+            val spd = ((6.4 - c.homeToFirstSec) / 2.6 * 85.0 + 15.0).coerceIn(10.0, 100.0)
+            components.add(spd)
+        } else if (c.sixtyYdSec > 0.0) {
+            // 6.8s = 100, 10.2s = 20
+            val spd60 = ((10.4 - c.sixtyYdSec) / 3.6 * 85.0 + 15.0).coerceIn(10.0, 100.0)
+            components.add(spd60)
+        }
+        if (c.armVeloMph > 0) {
+            // Normalized 35..80 mph window for youth/HS evaluations
+            val arm = (((c.armVeloMph - 30).toDouble() / 48.0) * 85.0 + 15.0).coerceIn(10.0, 100.0)
+            components.add(arm)
+        }
+        if (c.popTimeSec > 0.0) {
+            // 1.95s = 100, 3.20s = 25
+            val pop = ((3.35 - c.popTimeSec) / 1.40 * 80.0 + 20.0).coerceIn(10.0, 100.0)
+            components.add(pop)
+        }
+
+        if (components.isEmpty()) return 0.0
+        val avg = components.average()
+        return (avg * 10.0).roundToInt() / 10.0
+    }
+
+    /**
+     * Balanced Serpentine Snake-Draft Team Generator (`2..8` rec/league teams):
+     * Distributes scarce Pitchers & Catchers fairly across teams while balancing real measured composite scores.
+     */
+    fun buildBalancedSnakeDraft(
+        candidates: List<TryoutCandidateEntry>,
+        teamCount: Int,
+        customNames: List<String> = emptyList(),
+    ): List<DraftedTeamBucket> {
+        val k = teamCount.coerceIn(2, 8)
+        val palette = listOf(
+            "#0D6B4B", "#1E3A8A", "#991B1B", "#B45309",
+            "#4338CA", "#0F766E", "#7C2D12", "#374151",
+        )
+        val defaultNames = listOf(
+            "Team Emerald", "Team Navy", "Team Crimson", "Team Gold",
+            "Team Royal", "Team Teal", "Team Copper", "Team Slate",
+        )
+        if (candidates.isEmpty()) {
+            return (0 until k).map { idx ->
+                DraftedTeamBucket(
+                    teamIndex = idx,
+                    teamName = customNames.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: defaultNames[idx],
+                    colorHex = palette[idx % palette.size],
+                    players = emptyList(),
+                    avgCompositeScore = 0.0,
+                    pitcherCount = 0,
+                    catcherCount = 0,
+                )
+            }
+        }
+
+        val scoredPool = candidates
+            .map { it to computeTryoutCompositeScore(it) }
+            .sortedWith(
+                compareByDescending<Pair<TryoutCandidateEntry, Double>> { it.second }
+                    .thenBy { it.first.bibNumber.toIntOrNull() ?: Int.MAX_VALUE }
+                    .thenBy { it.first.name }
+            )
+            .toMutableList()
+
+        val rosters = List(k) { mutableListOf<Pair<TryoutCandidateEntry, Double>>() }
+        var round = 0
+
+        while (scoredPool.isNotEmpty()) {
+            val order = if (round % 2 == 0) (0 until k).toList() else (k - 1 downTo 0).toList()
+            for (teamIdx in order) {
+                if (scoredPool.isEmpty()) break
+                val bucket = rosters[teamIdx]
+                val hasPitcher = bucket.any { it.first.pitcherReady || it.first.primaryPos == "P" }
+                val hasCatcher = bucket.any { it.first.catcherReady || it.first.primaryPos == "C" }
+
+                val pickIdx = when {
+                    !hasPitcher -> scoredPool.indexOfFirst { it.first.pitcherReady || it.first.primaryPos == "P" }.takeIf { it >= 0 } ?: 0
+                    !hasCatcher -> scoredPool.indexOfFirst { it.first.catcherReady || it.first.primaryPos == "C" }.takeIf { it >= 0 } ?: 0
+                    else -> 0
+                }
+                val chosen = scoredPool.removeAt(pickIdx)
+                bucket.add(chosen)
+            }
+            round += 1
+        }
+
+        return rosters.mapIndexed { idx, bucket ->
+            val measuredScores = bucket.map { it.second }.filter { it > 0.0 }
+            val avg = if (measuredScores.isNotEmpty()) {
+                ((measuredScores.average() * 10.0).roundToInt() / 10.0)
+            } else 0.0
+            DraftedTeamBucket(
+                teamIndex = idx,
+                teamName = customNames.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: defaultNames[idx],
+                colorHex = palette[idx % palette.size],
+                players = bucket.map { it.first },
+                avgCompositeScore = avg,
+                pitcherCount = bucket.count { it.first.pitcherReady || it.first.primaryPos == "P" },
+                catcherCount = bucket.count { it.first.catcherReady || it.first.primaryPos == "C" },
+            )
+        }
+    }
+
+    /**
+     * Coach & Scorekeeper Umpire / Tournament Fee & Expense Ledger Summary (100% real logged receipts;
+     * starts at 0 cents with 0 synthetic seed entries!).
+     */
+    fun summarizeTeamExpenses(
+        entries: List<TeamExpenseEntry>,
+        scoredGamesCount: Int,
+        teamFilterId: String = "",
+    ): TeamExpenseSummary {
+        val scoped = if (teamFilterId.isBlank()) {
+            entries
+        } else {
+            entries.filter { it.teamId == teamFilterId }
+        }
+        val total = scoped.sumOf { it.amountCents }
+        val ump = scoped.filter { it.category == "Umpire Fee" }.sumOf { it.amountCents }
+        val tourney = scoped.filter { it.category == "Tournament Entry" }.sumOf { it.amountCents }
+        val gear = scoped.filter { it.category == "Game Balls & Gear" }.sumOf { it.amountCents }
+        val cage = scoped.filter { it.category == "Cage / Field Rental" }.sumOf { it.amountCents }
+        val other = (total - ump - tourney - gear - cage).coerceAtLeast(0L)
+        val unreimbursed = scoped.filter { !it.reimbursed }.sumOf { it.amountCents }
+        val perGame = if (scoredGamesCount > 0) total / scoredGamesCount else 0L
+        return TeamExpenseSummary(
+            totalCents = total,
+            umpireCents = ump,
+            tournamentCents = tourney,
+            gearAndBallsCents = gear,
+            cageAndFieldCents = cage,
+            otherCents = other,
+            unreimbursedCents = unreimbursed,
+            costPerScoredGameCents = perGame,
+        )
+    }
+
+    fun formatCentsUsd(cents: Long): String {
+        val sign = if (cents < 0) "-" else ""
+        val absCents = kotlin.math.abs(cents)
+        return String.format(Locale.US, "%s$%d.%02d", sign, absCents / 100L, absCents % 100L)
+    }
 }

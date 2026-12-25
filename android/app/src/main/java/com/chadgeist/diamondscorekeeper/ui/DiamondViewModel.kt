@@ -16,6 +16,7 @@ import com.chadgeist.diamondscorekeeper.domain.BracketMatchupNode
 import com.chadgeist.diamondscorekeeper.domain.BullpenSessionLog
 import com.chadgeist.diamondscorekeeper.domain.CageHittingSessionLog
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
+import com.chadgeist.diamondscorekeeper.domain.DraftedTeamBucket
 import com.chadgeist.diamondscorekeeper.domain.FairPlayStats
 import com.chadgeist.diamondscorekeeper.domain.GameEvent
 import com.chadgeist.diamondscorekeeper.domain.GameModel
@@ -30,7 +31,9 @@ import com.chadgeist.diamondscorekeeper.domain.Presets
 import com.chadgeist.diamondscorekeeper.domain.ProAlertPrefs
 import com.chadgeist.diamondscorekeeper.domain.ScheduledTeamEvent
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
+import com.chadgeist.diamondscorekeeper.domain.TeamExpenseEntry
 import com.chadgeist.diamondscorekeeper.domain.TeamModel
+import com.chadgeist.diamondscorekeeper.domain.TryoutCandidateEntry
 import com.chadgeist.diamondscorekeeper.network.AppUpdater
 import com.chadgeist.diamondscorekeeper.network.BallparkWeatherClient
 import com.chadgeist.diamondscorekeeper.network.BallparkWeatherSnapshot
@@ -48,12 +51,17 @@ import com.chadgeist.diamondscorekeeper.network.ScheduledProLineupEntry
 import com.chadgeist.diamondscorekeeper.util.AutopilotSyncScheduler
 import com.chadgeist.diamondscorekeeper.util.BallparkAudioController
 import com.chadgeist.diamondscorekeeper.util.BallparkDjController
+import com.chadgeist.diamondscorekeeper.util.DugoutCoPilotSync
 import com.chadgeist.diamondscorekeeper.util.GameHandoffManager
 import com.chadgeist.diamondscorekeeper.util.GamedayCastPublisher
 import com.chadgeist.diamondscorekeeper.util.LiveScoreNotifier
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
 import com.chadgeist.diamondscorekeeper.wearsync.WearSyncBridge
+import com.chadgeist.diamondscorekeeper.widget.DiamondScoreWidgetProvider
+import com.chadgeist.diamondscorekeeper.widget.PitchSmartArmWidgetProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -161,7 +169,13 @@ data class DiamondUiState(
     val cageLogs: List<CageHittingSessionLog> = emptyList(),
     val practicePlans: List<PracticePlanScript> = emptyList(),
     val ballparkPassportVisits: List<BallparkPassportVisit> = emptyList(),
+    val tryoutCandidates: List<TryoutCandidateEntry> = emptyList(),
+    val teamExpenses: List<TeamExpenseEntry> = emptyList(),
     val proAlertPrefs: ProAlertPrefs = ProAlertPrefs(),
+    val coPilotHostCode: String = "",
+    val coPilotJoinedCode: String = "",
+    val coPilotLastSyncNote: String = "",
+    val requestOpenRulebookSheet: Boolean = false,
     val connectedWatches: List<String> = emptyList(),
     val pairedWatchVersion: String = "",
     val postGameReport: PostGameAutopilotReport? = null,
@@ -184,6 +198,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
 
     private var startupBgRefreshDone = false
     private var autoWatchOtaAttemptedTag: String = ""
+    private var coPilotPollJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -257,6 +272,8 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                 val decodedCages = decodeCageLogsJson(settingsMap["cage_logs_json"])
                 val decodedPractices = decodePracticePlansJson(settingsMap["practice_plans_json"])
                 val decodedPassport = decodePassportJson(settingsMap["ballpark_passport_json"])
+                val decodedTryouts = decodeTryoutCandidatesJson(settingsMap["tryout_candidates_json"])
+                val decodedExpenses = decodeTeamExpensesJson(settingsMap["team_expenses_json"])
                 val decodedProAlerts = ProAlertPrefs.fromJson(settingsMap["pro_alert_prefs_json"])
 
                 _state.update { prev ->
@@ -281,11 +298,20 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         cageLogs = decodedCages,
                         practicePlans = decodedPractices,
                         ballparkPassportVisits = decodedPassport,
+                        tryoutCandidates = decodedTryouts,
+                        teamExpenses = decodedExpenses,
                         proAlertPrefs = decodedProAlerts,
+                        coPilotHostCode = settingsMap["copilot_host_code"].orEmpty(),
                         pairedWatchVersion = settingsMap["paired_watch_version"].orEmpty().ifBlank { prev.pairedWatchVersion },
                         pitchRules = PitchRulesJson.decode(settingsMap["pitch_rules_json"]),
                     )
                 }
+
+                // Keep both Pixel Home-Screen Widgets synchronized with 100% real data
+                val curPitchRules = PitchRulesJson.decode(settingsMap["pitch_rules_json"])
+                val activeModel = games.find { it.id == resolvedActiveId } ?: games.firstOrNull()
+                DiamondScoreWidgetProvider.pushLiveState(getApplication(), activeModel?.let { ScoreEngine.deriveGameState(it) })
+                PitchSmartArmWidgetProvider.pushArmBoard(getApplication(), games, curPitchRules)
 
                 if (!startupBgRefreshDone) {
                     startupBgRefreshDone = true
@@ -312,6 +338,140 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectTab(tab: DiamondTab) {
         _state.update { it.copy(currentTab = tab) }
+    }
+
+    fun consumeRulebookRequest() {
+        _state.update { it.copy(requestOpenRulebookSheet = false) }
+    }
+
+    fun handleLauncherShortcut(cmd: String) {
+        when (cmd.lowercase()) {
+            "clicker" -> {
+                setScoringMode("clicker")
+                val hasLive = _state.value.activeGame != null
+                _state.update {
+                    it.copy(currentTab = if (hasLive) DiamondTab.LIVE else DiamondTab.NEW_GAME)
+                }
+                if (hasLive) showToast("Sunlight Backstop Clicker Ready")
+            }
+            "new_game" -> _state.update { it.copy(currentTab = DiamondTab.NEW_GAME) }
+            "pro_hub" -> {
+                loadProSchedule()
+                _state.update { it.copy(currentTab = DiamondTab.PRO_HUB) }
+            }
+            "scorebook" -> _state.update { it.copy(currentTab = DiamondTab.SCOREBOOK) }
+            "live" -> _state.update { it.copy(currentTab = DiamondTab.LIVE) }
+            "rules" -> _state.update {
+                it.copy(
+                    currentTab = DiamondTab.GAMES,
+                    requestOpenRulebookSheet = true,
+                )
+            }
+        }
+    }
+
+    // ---- v16.0.0: Live Dugout Co-Pilot Mode (6-Digit Room Code Native Phone-to-Phone Sync) ----
+
+    fun startHostingCoPilot() {
+        val g = _state.value.activeGame
+        if (g == null) {
+            showToast("Start or select a game first to host Dugout Co-Pilot")
+            return
+        }
+        val code = _state.value.coPilotHostCode.takeIf { it.length == 6 }
+            ?: DugoutCoPilotSync.generateSixDigitCode(g.id)
+        _state.update {
+            it.copy(
+                coPilotHostCode = code,
+                coPilotJoinedCode = "",
+                coPilotLastSyncNote = "Hosting Room $code • Broadcasting live events",
+            )
+        }
+        coPilotPollJob?.cancel()
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("copilot_host_code", code))
+            val awayTm = _state.value.teams.find { it.id == g.away.teamId }
+            val homeTm = _state.value.teams.find { it.id == g.home.teamId }
+            DugoutCoPilotSync.publishNow(code, g, awayTm, homeTm)
+                .onSuccess {
+                    _state.update { st -> st.copy(coPilotLastSyncNote = "Room $code live (${g.events.size} events synced)") }
+                }
+                .onFailure { err ->
+                    _state.update { st -> st.copy(coPilotLastSyncNote = "Offline — will sync when connected (${err.message})") }
+                }
+        }
+        showToast("Dugout Co-Pilot Room $code active!")
+    }
+
+    fun stopHostingCoPilot() {
+        _state.update { it.copy(coPilotHostCode = "", coPilotLastSyncNote = "") }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("copilot_host_code", ""))
+        }
+        showToast("Dugout Co-Pilot hosting stopped")
+    }
+
+    fun joinCoPilotRoom(rawCode: String) {
+        val clean = DugoutCoPilotSync.normalizeCode(rawCode)
+        if (clean.length != 6) {
+            showToast("Enter all 6 digits of the Dugout Co-Pilot code")
+            return
+        }
+        coPilotPollJob?.cancel()
+        _state.update {
+            it.copy(
+                coPilotHostCode = "",
+                coPilotJoinedCode = clean,
+                coPilotLastSyncNote = "Connecting to Dugout Room $clean...",
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("copilot_host_code", ""))
+        }
+        coPilotPollJob = viewModelScope.launch {
+            var firstPull = true
+            while (_state.value.coPilotJoinedCode == clean) {
+                val res = DugoutCoPilotSync.fetchLatestRoomPacket(clean)
+                res.onSuccess { pair ->
+                    if (pair != null) {
+                        val (gameEntity, teamEntities) = pair
+                        withContext(Dispatchers.IO) {
+                            if (teamEntities.isNotEmpty()) dao.upsertTeams(teamEntities)
+                            dao.upsertGame(gameEntity)
+                            dao.setSetting(SettingEntity("active_game_id", gameEntity.id))
+                        }
+                        val gm = gameEntity.toModel()
+                        _state.update { st ->
+                            st.copy(
+                                activeGameId = gm.id,
+                                currentTab = if (firstPull) DiamondTab.LIVE else st.currentTab,
+                                coPilotLastSyncNote = "Live Co-Pilot $clean • ${gm.away.shortName} @ ${gm.home.shortName} (${gm.events.size} events)",
+                            )
+                        }
+                        if (firstPull) {
+                            showToast("Joined Co-Pilot $clean — ${gm.away.shortName} @ ${gm.home.shortName}!")
+                            firstPull = false
+                        }
+                    } else if (firstPull) {
+                        _state.update { st ->
+                            st.copy(coPilotLastSyncNote = "Room $clean waiting for primary scorekeeper's first pitch...")
+                        }
+                    }
+                }.onFailure { err ->
+                    _state.update { st ->
+                        st.copy(coPilotLastSyncNote = "Room $clean retry: ${err.message}")
+                    }
+                }
+                delay(6000L)
+            }
+        }
+    }
+
+    fun leaveCoPilotRoom() {
+        coPilotPollJob?.cancel()
+        coPilotPollJob = null
+        _state.update { it.copy(coPilotJoinedCode = "", coPilotLastSyncNote = "") }
+        showToast("Left Dugout Co-Pilot live feed")
     }
 
     fun setScoringMode(mode: String) {
@@ -1641,9 +1801,17 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             dao.upsertGame(GameEntity.fromModel(updated))
         }
         LiveScoreNotifier.update(getApplication(), derived)
-        WearSyncBridge.pushGameStateToWatch(getApplication(), derived, _state.value.pitchRules, _state.value.games)
+        val mergedGames = _state.value.games.filterNot { it.id == updated.id } + updated
+        PitchSmartArmWidgetProvider.pushArmBoard(getApplication(), mergedGames, _state.value.pitchRules)
+        WearSyncBridge.pushGameStateToWatch(getApplication(), derived, _state.value.pitchRules, mergedGames)
         if (_state.value.liveCastEnabled) {
             GamedayCastPublisher.publishSnapshotAsync(updated, derived)
+        }
+        val hostCode = _state.value.coPilotHostCode
+        if (hostCode.length == 6) {
+            val awayTm = _state.value.teams.find { it.id == updated.away.teamId }
+            val homeTm = _state.value.teams.find { it.id == updated.home.teamId }
+            DugoutCoPilotSync.publishRoomPacketAsync(hostCode, updated, awayTm, homeTm)
         }
     }
 
@@ -1883,6 +2051,128 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             dao.setSetting(SettingEntity("ballpark_passport_json", json))
         }
         showToast("Passport stamp removed")
+    }
+
+    // ---- v16.0.0: Offline Tryout Clipboard, Snake-Draft Balancer & Umpire/Tournament Fee Ledger ----
+
+    private fun decodeTryoutCandidatesJson(raw: String?): List<TryoutCandidateEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(TryoutCandidateEntry::fromJson) }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun decodeTeamExpensesJson(raw: String?): List<TeamExpenseEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(TeamExpenseEntry::fromJson) }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveTryoutCandidate(candidate: TryoutCandidateEntry) {
+        val existingIdx = _state.value.tryoutCandidates.indexOfFirst { it.id == candidate.id }
+        val next = if (existingIdx >= 0) {
+            _state.value.tryoutCandidates.map { if (it.id == candidate.id) candidate else it }
+        } else {
+            _state.value.tryoutCandidates + candidate
+        }
+        _state.update { it.copy(tryoutCandidates = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("tryout_candidates_json", json))
+        }
+    }
+
+    fun deleteTryoutCandidate(candidateId: String) {
+        val next = _state.value.tryoutCandidates.filterNot { it.id == candidateId }
+        _state.update { it.copy(tryoutCandidates = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("tryout_candidates_json", json))
+        }
+        showToast("Removed tryout entry")
+    }
+
+    fun commitDraftedTeamsToRosters(buckets: List<DraftedTeamBucket>, sport: String) {
+        val nonEmpty = buckets.filter { it.players.isNotEmpty() }
+        if (nonEmpty.isEmpty()) {
+            showToast("No drafted players to save")
+            return
+        }
+        val ts = System.currentTimeMillis()
+        val entities = nonEmpty.mapIndexed { idx, bucket ->
+            val short = bucket.teamName.split(" ")
+                .lastOrNull()
+                ?.filter(Char::isLetterOrDigit)
+                ?.take(4)
+                ?.uppercase()
+                ?.ifBlank { "DR${idx + 1}" }
+                ?: "DR${idx + 1}"
+            val players = bucket.players.mapIndexed { pIdx, cand ->
+                PlayerModel(
+                    id = "pl_draft_${ts}_${idx}_$pIdx",
+                    number = cand.bibNumber.ifBlank { "${pIdx + 1}" },
+                    name = cand.name,
+                    age = cand.age,
+                    bats = cand.bats,
+                    throwsHand = cand.throwsHand,
+                    primaryPos = cand.primaryPos,
+                    secondaryPos = when {
+                        cand.pitcherReady && cand.primaryPos != "P" -> "P"
+                        cand.catcherReady && cand.primaryPos != "C" -> "C"
+                        else -> cand.secondaryPos
+                    },
+                    isTwoWay = cand.pitcherReady && cand.primaryPos != "P",
+                    bestHomeToFirstSec = cand.homeToFirstSec,
+                    bestSixtyYdSec = cand.sixtyYdSec,
+                    bestPopTimeSec = cand.popTimeSec,
+                )
+            }
+            TeamEntity.fromModel(
+                TeamModel(
+                    id = "tm_draft_${ts}_$idx",
+                    name = bucket.teamName,
+                    shortName = short,
+                    sport = sport,
+                    division = "Snake Draft ${ScoreEngine.todayIso()}",
+                    colorHex = bucket.colorHex,
+                    players = players,
+                )
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.upsertTeams(entities)
+        }
+        showToast("Created ${entities.size} balanced snake-draft clubs in Teams!")
+    }
+
+    fun saveTeamExpense(entry: TeamExpenseEntry) {
+        val exists = _state.value.teamExpenses.any { it.id == entry.id }
+        val next = if (exists) {
+            _state.value.teamExpenses.map { if (it.id == entry.id) entry else it }
+        } else {
+            listOf(entry) + _state.value.teamExpenses
+        }
+        _state.update { it.copy(teamExpenses = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("team_expenses_json", json))
+        }
+        if (!exists) {
+            showToast("Logged ${ScoreEngine.formatCentsUsd(entry.amountCents)} (${entry.category})")
+        }
+    }
+
+    fun deleteTeamExpense(expenseId: String) {
+        val next = _state.value.teamExpenses.filterNot { it.id == expenseId }
+        _state.update { it.copy(teamExpenses = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("team_expenses_json", json))
+        }
+        showToast("Expense entry removed")
     }
 
     fun importOrMergeGameHandoff(rawJson: String) {

@@ -14,6 +14,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.SportsBaseball
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -98,6 +99,7 @@ fun BallparkPassportSheet(
     visits: List<BallparkPassportVisit>,
     onSaveVisit: (BallparkPassportVisit) -> Unit,
     onDeleteVisit: (String) -> Unit,
+    onOpenOfficialSlateForDate: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     var filterTab by remember { mutableStateOf("MLB") } // "MLB" | "PA" | "VISITED" | "CUSTOM"
@@ -313,6 +315,16 @@ fun BallparkPassportSheet(
                                     if (v.memoryNotes.isNotBlank()) {
                                         Text(v.memoryNotes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
+                                    if (onOpenOfficialSlateForDate != null && v.visitedDate.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) && v.levelBadge in setOf("MLB", "PA MiLB", "AAA", "AA", "A+")) {
+                                        Spacer(Modifier.height(5.dp))
+                                        SmallActionPill(
+                                            text = "Official Box Score (${v.visitedDate}) →",
+                                            icon = Icons.Rounded.SportsBaseball,
+                                            containerColor = Gold400,
+                                            contentColor = Turf950,
+                                            onClick = { onOpenOfficialSlateForDate(v.visitedDate) },
+                                        )
+                                    }
                                 }
                                 SmallActionPill(
                                     text = "Del",
@@ -354,6 +366,16 @@ fun BallparkPassportSheet(
                                 if (visit != null) {
                                     val detail = listOf(visit.visitedDate, visit.matchupAndScore, visit.memoryNotes).filter { it.isNotBlank() }.joinToString(" • ")
                                     Text("✓ Visited: $detail", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                    if (onOpenOfficialSlateForDate != null && visit.visitedDate.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) {
+                                        Spacer(Modifier.height(4.dp))
+                                        SmallActionPill(
+                                            text = "Open ${visit.visitedDate} Official Box Score →",
+                                            icon = Icons.Rounded.SportsBaseball,
+                                            containerColor = Gold400,
+                                            contentColor = Turf950,
+                                            onClick = { onOpenOfficialSlateForDate(visit.visitedDate) },
+                                        )
+                                    }
                                 }
                             }
                             SmallActionPill(

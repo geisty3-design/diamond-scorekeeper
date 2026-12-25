@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="sunlight_clicker"
+        android:enabled="true"
+        android:icon="@drawable/ic_qs_diamond"
+        android:shortcutShortLabel="@string/shortcut_clicker_short"
+        android:shortcutLongLabel="@string/shortcut_clicker_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.chadgeist.diamondscorekeeper"
+            android:targetClass="com.chadgeist.diamondscorekeeper.MainActivity">
+            <extra android:name="extra_shortcut" android:value="clicker" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="start_new_game"
+        android:enabled="true"
+        android:icon="@drawable/ic_qs_diamond"
+        android:shortcutShortLabel="@string/shortcut_new_game_short"
+        android:shortcutLongLabel="@string/shortcut_new_game_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.chadgeist.diamondscorekeeper"
+            android:targetClass="com.chadgeist.diamondscorekeeper.MainActivity">
+            <extra android:name="extra_shortcut" android:value="new_game" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="open_pro_hub"
+        android:enabled="true"
+        android:icon="@drawable/ic_qs_diamond"
+        android:shortcutShortLabel="@string/shortcut_pro_hub_short"
+        android:shortcutLongLabel="@string/shortcut_pro_hub_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.chadgeist.diamondscorekeeper"
+            android:targetClass="com.chadgeist.diamondscorekeeper.MainActivity">
+            <extra android:name="extra_shortcut" android:value="pro_hub" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="open_rulebook"
+        android:enabled="true"
+        android:icon="@drawable/ic_qs_diamond"
+        android:shortcutShortLabel="@string/shortcut_rules_short"
+        android:shortcutLongLabel="@string/shortcut_rules_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.chadgeist.diamondscorekeeper"
+            android:targetClass="com.chadgeist.diamondscorekeeper.MainActivity">
+            <extra android:name="extra_shortcut" android:value="rules" />
+        </intent>
+    </shortcut>
+</shortcuts>

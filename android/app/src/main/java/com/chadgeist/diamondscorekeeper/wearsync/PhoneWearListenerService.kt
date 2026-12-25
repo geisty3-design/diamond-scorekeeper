@@ -10,9 +10,11 @@ import com.chadgeist.diamondscorekeeper.domain.RunnerMove
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.network.AppUpdater
 import com.chadgeist.diamondscorekeeper.util.BallparkAudioController
+import com.chadgeist.diamondscorekeeper.util.BallparkDjController
 import com.chadgeist.diamondscorekeeper.util.GamedayCastPublisher
 import com.chadgeist.diamondscorekeeper.util.LiveScoreNotifier
 import com.chadgeist.diamondscorekeeper.util.VoiceScoreAction
+import com.chadgeist.diamondscorekeeper.widget.PitchSmartArmWidgetProvider
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
 import kotlinx.coroutines.CoroutineScope
@@ -53,6 +55,27 @@ class PhoneWearListenerService : WearableListenerService() {
                 context = applicationContext,
                 refreshProIfEmpty = cmd == "REFRESH_PRO_SLATE",
             )
+            return
+        }
+
+        if (cmd == "DJ_TRIGGER") {
+            val stinger = obj.optString("stinger", "charge")
+            when (stinger) {
+                "stop" -> BallparkDjController.fadeOutAndStop()
+                "walkup_pa" -> {
+                    val activeId = dao.getSetting("active_game_id")
+                    val allGames = dao.getAllGames().map { it.toModel() }
+                    val g = allGames.find { it.id == activeId } ?: allGames.firstOrNull()
+                    val st = g?.let { ScoreEngine.deriveGameState(it) }
+                    val batter = st?.currentBatter
+                    if (st != null && batter != null) {
+                        BallparkDjController.playFullWalkupWithPaIntro(applicationContext, st.offense.name, batter)
+                    } else {
+                        BallparkDjController.playStinger(applicationContext, "hype_beat")
+                    }
+                }
+                else -> BallparkDjController.playStinger(applicationContext, stinger)
+            }
             return
         }
 
@@ -202,7 +225,9 @@ class PhoneWearListenerService : WearableListenerService() {
 
         dao.upsertGame(GameEntity.fromModel(finalGame))
         LiveScoreNotifier.update(applicationContext, derived)
-        WearSyncBridge.pushGameStateToWatch(applicationContext, derived, pitchRules)
+        val refreshedGames = dao.getAllGames().map { it.toModel() }
+        PitchSmartArmWidgetProvider.pushArmBoard(applicationContext, refreshedGames, pitchRules)
+        WearSyncBridge.pushGameStateToWatch(applicationContext, derived, pitchRules, refreshedGames)
         if (liveCastOn) {
             GamedayCastPublisher.publishSnapshotAsync(finalGame, derived)
         }
