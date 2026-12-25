@@ -1,5 +1,6 @@
 package com.chadgeist.diamondscorekeeper.wear
 
+import com.google.android.gms.wearable.ChannelClient
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
@@ -25,6 +26,12 @@ class WearDataListenerService : WearableListenerService() {
             if (json.isNotBlank()) {
                 WearStateStore.onPhoneStateJson(applicationContext, json)
             }
+        }
+    }
+
+    override fun onChannelOpened(channel: ChannelClient.Channel) {
+        if (channel.path == WearOtaUpdater.PATH_WATCH_APK_OTA) {
+            WearOtaUpdater.receiveBluetoothApkStream(applicationContext, channel)
         }
     }
 }

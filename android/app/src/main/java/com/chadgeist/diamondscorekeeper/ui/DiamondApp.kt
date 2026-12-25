@@ -858,21 +858,39 @@ fun DiamondApp(
                     )
                 }
 
+                Button(
+                    onClick = { vm.pushWatchOtaOverBluetooth(silent = false) },
+                    enabled = !updateState.downloading,
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (watchOutdated) Gold500 else BallEmerald,
+                        contentColor = Turf950,
+                    ),
+                ) {
+                    Icon(Icons.Rounded.Watch, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (watchOutdated) {
+                            "⬆ Auto-Push v${BuildConfig.VERSION_NAME} OTA to Watch (Bluetooth)"
+                        } else {
+                            "⬆ Push Built-In Watch OTA (Bluetooth)"
+                        },
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+
                 OutlinedButton(
                     onClick = { vm.downloadAndBeamWatchApk() },
                     enabled = !updateState.downloading,
                     shape = CircleShape,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Rounded.Watch, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (watchOutdated) {
-                            "Download & Beam v${BuildConfig.VERSION_NAME} Watch APK"
-                        } else {
-                            "Beam Pixel Watch 4 APK (Wear Installer 2)"
-                        },
-                        fontWeight = FontWeight.Bold,
+                        text = "Share Watch APK (Wear Installer 2 Fallback)",
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
             }

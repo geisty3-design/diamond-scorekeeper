@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +62,7 @@ import androidx.wear.compose.material.TimeText
 import androidx.wear.compose.material.Vignette
 import androidx.wear.compose.material.VignettePosition
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val TurfBg = Color(0xFF071610)
 private val TurfSurface = Color(0xFF112A1F)
@@ -79,9 +81,11 @@ class WearMainActivity : ComponentActivity() {
 
         setContent {
             val st by WearStateStore.state.collectAsStateWithLifecycle()
+            val ota by WearOtaUpdater.state.collectAsStateWithLifecycle()
             MaterialTheme {
                 DiamondWearApp(
                     st = st,
+                    ota = ota,
                     onKeepAwake = { awake ->
                         if (awake) {
                             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -97,15 +101,18 @@ class WearMainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         WearStateStore.requestSyncFromPhone(applicationContext)
+        WearOtaUpdater.autoCheckOnResume(applicationContext)
     }
 }
 
 @Composable
 private fun DiamondWearApp(
     st: WearLiveState,
+    ota: WearOtaUiState,
     onKeepAwake: (Boolean) -> Unit,
 ) {
     val pagerState = rememberPagerState(pageCount = { 6 })
+    val scope = rememberCoroutineScope()
 
     Scaffold(
         modifier = Modifier
@@ -129,7 +136,31 @@ private fun DiamondWearApp(
                     2 -> WristCoachTendencyPage(st = st)
                     3 -> WristProMlbTickerPage(st = st)
                     4 -> WristPitchClockPage(st = st, onKeepAwake = onKeepAwake)
-                    else -> WristModeSettingsPage(st = st)
+                    else -> WristModeSettingsPage(st = st, ota = ota)
+                }
+            }
+
+            // Floating Watch OTA Update Ready Capsule (1-tap jump to OTA Page!)
+            if ((ota.isUpdateAvailable || ota.downloading || ota.installing) && pagerState.currentPage != 5) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 18.dp)
+                        .clip(CircleShape)
+                        .background(GoldAccent)
+                        .clickable { scope.launch { pagerState.animateScrollToPage(5) } }
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = when {
+                            ota.installing -> "⬆ Installing..."
+                            ota.downloading -> "⬆ OTA ${ota.progressPct}%"
+                            else -> "⬆ Update ${ota.latestTag}"
+                        },
+                        color = TurfBg,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
                 }
             }
 
@@ -573,10 +604,13 @@ private fun WristPitchClockPage(
 }
 
 /**
- * Page 4: Paired Pixel 10 Pro XL Bluetooth Mode vs Standalone Coach / Umpire Mode
+ * Page 5: Paired Pixel 10 Pro XL Bluetooth Mode, Standalone Coach/Umpire Mode & Built-In Watch OTA Auto-Updater
  */
 @Composable
-private fun WristModeSettingsPage(st: WearLiveState) {
+private fun WristModeSettingsPage(
+    st: WearLiveState,
+    ota: WearOtaUiState,
+) {
     val context = LocalContext.current
     val listState = rememberScalingLazyListState()
 
@@ -589,11 +623,54 @@ private fun WristModeSettingsPage(st: WearLiveState) {
     ) {
         item {
             Text(
-                text = "WATCH MODE",
+                text = "WATCH v${BuildConfig.VERSION_NAME} • OTA",
                 color = GoldAccent,
-                fontSize = 11.sp,
+                fontSize = 10.5.sp,
                 fontWeight = FontWeight.ExtraBold,
             )
+        }
+        item {
+            WristActionButton(
+                label = when {
+                    ota.installing -> "Installing OTA..."
+                    ota.downloading -> "Downloading ${ota.progressPct}%..."
+                    ota.checking -> "Checking GitHub..."
+                    ota.isUpdateAvailable -> "⬆ Install ${ota.latestTag}"
+                    else -> "⬆ Check OTA Update"
+                },
+                bg = if (ota.isUpdateAvailable) GoldAccent else TurfCard,
+                fg = if (ota.isUpdateAvailable) TurfBg else GoldAccent,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    if (ota.isUpdateAvailable) {
+                        WearOtaUpdater.startWatchOtaUpdate(context)
+                    } else {
+                        WearOtaUpdater.checkForUpdates(context, silent = false)
+                    }
+                },
+            )
+        }
+        if (!ota.isUpdateAvailable && !ota.downloading && !ota.installing) {
+            item {
+                WristSmallPill(
+                    label = "Force OTA Pull via Phone/Wi-Fi",
+                    bg = TurfSurface,
+                    fg = MutedMint,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { WearOtaUpdater.startWatchOtaUpdate(context) },
+                )
+            }
+        }
+        if (ota.statusMessage.isNotBlank()) {
+            item {
+                Text(
+                    text = ota.statusMessage,
+                    color = MutedMint,
+                    fontSize = 9.5.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
         }
         item {
             WristActionButton(

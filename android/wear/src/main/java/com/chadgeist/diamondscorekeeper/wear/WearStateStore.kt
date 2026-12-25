@@ -159,6 +159,10 @@ object WearStateStore {
 
     private fun applyParsedJson(rawJson: String, standaloneOverride: Boolean) {
         val o = runCatching { JSONObject(rawJson) }.getOrNull() ?: return
+        val phoneVer = o.optString("phoneVersion", "")
+        if (phoneVer.isNotBlank()) {
+            WearOtaUpdater.onPairedPhoneVersionReported(phoneVer)
+        }
         val parsedPro = parseProTicker(o.optJSONArray("proTicker"))
         val hasGame = o.optBoolean("hasActiveGame", false)
         if (!hasGame) {

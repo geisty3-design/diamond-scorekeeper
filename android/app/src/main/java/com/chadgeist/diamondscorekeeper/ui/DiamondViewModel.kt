@@ -183,6 +183,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<DiamondUiState> = _state.asStateFlow()
 
     private var startupBgRefreshDone = false
+    private var autoWatchOtaAttemptedTag: String = ""
 
     init {
         viewModelScope.launch {
@@ -364,6 +365,18 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                     connectedWatches = names,
                     pairedWatchVersion = watchVer.ifBlank { it.pairedWatchVersion },
                 )
+            }
+            // v15.0.0: Automatic Bluetooth Watch OTA Push whenever phone updates ahead of a v15.0.0+ watch!
+            val watchSupportsBuiltInOta = watchVer.isNotBlank() && !AppUpdater.isRemoteVersionNewer("15.0.0", watchVer)
+            if (
+                _state.value.autoCheckUpdates &&
+                names.isNotEmpty() &&
+                watchSupportsBuiltInOta &&
+                AppUpdater.isRemoteVersionNewer(BuildConfig.VERSION_NAME, watchVer) &&
+                autoWatchOtaAttemptedTag != BuildConfig.VERSION_NAME
+            ) {
+                autoWatchOtaAttemptedTag = BuildConfig.VERSION_NAME
+                pushWatchOtaOverBluetooth(silent = true)
             }
             if (!silent) {
                 if (names.isNotEmpty()) {
@@ -2180,6 +2193,106 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                             statusMessage = err.message ?: "Watch APK download failed.",
                         )
                     )
+                }
+            }
+        }
+    }
+
+    fun pushWatchOtaOverBluetooth(silent: Boolean = false) {
+        if (_state.value.updateState.downloading) return
+        if (!silent) {
+            _state.update {
+                it.copy(
+                    updateState = it.updateState.copy(
+                        downloading = true,
+                        downloadProgress = 0,
+                        statusMessage = "Downloading Watch OTA & streaming over Bluetooth...",
+                    )
+                )
+            }
+        }
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val repoSlug = _state.value.githubRepo.trim().ifBlank { AppUpdater.DEFAULT_REPO }
+            val resolvedInfo = _state.value.updateState.latestInfo?.takeIf { it.watchApkDownloadUrl.isNotBlank() }
+                ?: withContext(Dispatchers.IO) {
+                    AppUpdater.checkLatestRelease(repoSlug, BuildConfig.VERSION_NAME).getOrNull()
+                }
+            val watchUrl = resolvedInfo?.watchApkDownloadUrl.orEmpty()
+            if (watchUrl.isBlank()) {
+                if (!silent) {
+                    _state.update {
+                        it.copy(
+                            updateState = it.updateState.copy(
+                                downloading = false,
+                                statusMessage = "Release does not contain DiamondScorekeeper-pixelwatch4.apk.",
+                            )
+                        )
+                    }
+                }
+                return@launch
+            }
+
+            val dlRes = withContext(Dispatchers.IO) {
+                AppUpdater.downloadApkToCache(
+                    context = app,
+                    downloadUrl = watchUrl,
+                    targetFileName = "DiamondScorekeeper-pixelwatch4.apk",
+                ) { pct ->
+                    if (!silent) {
+                        _state.update {
+                            it.copy(updateState = it.updateState.copy(downloadProgress = (pct * 55) / 100))
+                        }
+                    }
+                }
+            }
+
+            val apkFile = dlRes.getOrNull()
+            if (apkFile == null) {
+                if (!silent) {
+                    _state.update {
+                        it.copy(
+                            updateState = it.updateState.copy(
+                                downloading = false,
+                                statusMessage = dlRes.exceptionOrNull()?.message ?: "Watch APK download failed.",
+                            )
+                        )
+                    }
+                }
+                return@launch
+            }
+
+            val pushRes = withContext(Dispatchers.IO) {
+                WearSyncBridge.pushWatchApkOverBluetoothChannel(app, apkFile) { btPct ->
+                    if (!silent) {
+                        _state.update {
+                            it.copy(updateState = it.updateState.copy(downloadProgress = 55 + (btPct * 45) / 100))
+                        }
+                    }
+                }
+            }
+            pushRes.onSuccess { count ->
+                _state.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            downloading = false,
+                            downloadProgress = 100,
+                            latestInfo = resolvedInfo,
+                            statusMessage = "Streamed ${resolvedInfo?.tagName ?: ""} Watch OTA over Bluetooth to $count watch!",
+                        )
+                    )
+                }
+                showToast("Watch OTA streamed over Bluetooth to Pixel Watch 4!")
+            }.onFailure { err ->
+                if (!silent) {
+                    _state.update {
+                        it.copy(
+                            updateState = it.updateState.copy(
+                                downloading = false,
+                                statusMessage = "Bluetooth Watch OTA: ${err.message}",
+                            )
+                        )
+                    }
                 }
             }
         }

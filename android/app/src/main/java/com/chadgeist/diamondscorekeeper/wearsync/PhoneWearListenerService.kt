@@ -1,5 +1,6 @@
 package com.chadgeist.diamondscorekeeper.wearsync
 
+import com.chadgeist.diamondscorekeeper.BuildConfig
 import com.chadgeist.diamondscorekeeper.data.DiamondDatabase
 import com.chadgeist.diamondscorekeeper.data.GameEntity
 import com.chadgeist.diamondscorekeeper.data.PitchRulesJson
@@ -7,6 +8,7 @@ import com.chadgeist.diamondscorekeeper.data.SettingEntity
 import com.chadgeist.diamondscorekeeper.domain.GameEvent
 import com.chadgeist.diamondscorekeeper.domain.RunnerMove
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
+import com.chadgeist.diamondscorekeeper.network.AppUpdater
 import com.chadgeist.diamondscorekeeper.util.BallparkAudioController
 import com.chadgeist.diamondscorekeeper.util.GamedayCastPublisher
 import com.chadgeist.diamondscorekeeper.util.LiveScoreNotifier
@@ -51,6 +53,22 @@ class PhoneWearListenerService : WearableListenerService() {
                 context = applicationContext,
                 refreshProIfEmpty = cmd == "REFRESH_PRO_SLATE",
             )
+            return
+        }
+
+        if (cmd == "REQUEST_WATCH_OTA") {
+            val repo = dao.getSetting("github_repo")?.ifBlank { AppUpdater.DEFAULT_REPO } ?: AppUpdater.DEFAULT_REPO
+            val info = AppUpdater.checkLatestRelease(repo, BuildConfig.VERSION_NAME).getOrNull() ?: return
+            if (info.watchApkDownloadUrl.isNotBlank()) {
+                AppUpdater.downloadApkToCache(
+                    context = applicationContext,
+                    downloadUrl = info.watchApkDownloadUrl,
+                    targetFileName = "DiamondScorekeeper-pixelwatch4.apk",
+                    onProgress = {},
+                ).onSuccess { apkFile ->
+                    WearSyncBridge.pushWatchApkOverBluetoothChannel(applicationContext, apkFile)
+                }
+            }
             return
         }
 

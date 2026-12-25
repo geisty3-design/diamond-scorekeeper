@@ -42,12 +42,16 @@ set /p CONN_ADDR="Enter Watch IP address & port (e.g. 192.168.1.55:41567): "
 "%ADB%" connect %CONN_ADDR%
 echo.
 echo Installing signed DiamondScorekeeper-pixelwatch4.apk onto Pixel Watch 4...
-"%ADB%" -s %CONN_ADDR% install -r "%APK%"
+"%ADB%" -s %CONN_ADDR% install -r -i com.chadgeist.diamondscorekeeper "%APK%"
 
 if %ERRORLEVEL% EQU 0 (
+  echo Unlocking built-in on-wrist OTA Auto-Updater permission...
+  "%ADB%" -s %CONN_ADDR% shell appops set com.chadgeist.diamondscorekeeper REQUEST_INSTALL_PACKAGES allow
   echo.
   echo ====================================================================
-  echo  SUCCESS! Diamond Watch is installed on your Pixel Watch 4!
+  echo  SUCCESS! Diamond Watch + Built-In OTA Auto-Updater installed!
+  echo  - Future updates can now install directly on your wrist via Wi-Fi
+  echo    OR stream automatically over Bluetooth from your Pixel 10 Pro XL!
   echo  - Open "Diamond Watch" from your watch app list, OR
   echo  - Long-press/swipe your watch face to add the "Diamond Live Score" Tile!
   echo ====================================================================

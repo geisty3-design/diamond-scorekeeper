@@ -693,4 +693,21 @@ class ScoreEngineTest {
         )
         assertEquals("Citizens Bank Park", com.chadgeist.diamondscorekeeper.domain.BallparkPassportVisit.fromJson(visit.toJson()).ballparkName)
     }
+
+    @Test
+    fun v150_watchBuiltInOtaVersionGate_andBluetoothStatePayload_includePhoneVersion() {
+        val encoded = com.chadgeist.diamondscorekeeper.wearsync.WearSyncBridge.encodeStateJson(
+            st = null,
+            pitchRules = Presets.DEFAULT_PITCH_RULES,
+            allGames = emptyList(),
+        )
+        val obj = org.json.JSONObject(encoded)
+        assertTrue(obj.optString("phoneVersion", "").isNotBlank())
+
+        // Verify v15.0.0+ watch supports automatic Bluetooth ChannelClient OTA push when phone updates to v15.1.0+
+        val watchVer = "15.0.0"
+        val watchSupportsBuiltInOta = !com.chadgeist.diamondscorekeeper.network.AppUpdater.isRemoteVersionNewer("15.0.0", watchVer)
+        assertTrue(watchSupportsBuiltInOta)
+        assertTrue(com.chadgeist.diamondscorekeeper.network.AppUpdater.isRemoteVersionNewer("15.1.0", watchVer))
+    }
 }

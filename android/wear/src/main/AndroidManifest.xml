@@ -3,8 +3,11 @@
 
     <uses-feature android:name="android.hardware.type.watch" />
 
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <application
         android:allowBackup="true"
@@ -34,19 +37,33 @@
             </intent-filter>
         </activity>
 
-        <!-- Receives live scoreboard state from Pixel 10 Pro XL over Bluetooth -->
+        <!-- Receives live scoreboard state & Bluetooth OTA APK streams from Pixel 10 Pro XL -->
         <service
             android:name=".WearDataListenerService"
             android:exported="true">
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
                 <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <action android:name="com.google.android.gms.wearable.CHANNEL_EVENT" />
                 <data
                     android:host="*"
                     android:pathPrefix="/diamond"
                     android:scheme="wear" />
             </intent-filter>
         </service>
+
+        <!-- v15.0.0: Native On-Wrist PackageInstaller OTA Session Callback & Auto-Relaunch -->
+        <receiver
+            android:name=".WearInstallResultReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".WearPackageReplacedReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Quick-Glance Live Ballpark Scoreboard Wear OS Tile -->
         <service

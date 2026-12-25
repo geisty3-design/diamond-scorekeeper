@@ -1,6 +1,7 @@
 package com.chadgeist.diamondscorekeeper.wearsync
 
 import android.content.Context
+import com.chadgeist.diamondscorekeeper.BuildConfig
 import com.chadgeist.diamondscorekeeper.data.DiamondDatabase
 import com.chadgeist.diamondscorekeeper.data.PitchRulesJson
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
@@ -20,12 +21,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
 
 object WearSyncBridge {
 
     const val PATH_STATE = "/diamond/state"
     const val PATH_CMD = "/diamond/cmd"
     const val PATH_WATCH_INFO = "/diamond/watch_info"
+    const val PATH_WATCH_APK_OTA = "/diamond/watch_apk_ota"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -102,6 +106,49 @@ object WearSyncBridge {
         return dao.getSetting("paired_watch_version").orEmpty()
     }
 
+    /**
+     * v15.0.0: Streams `DiamondScorekeeper-pixelwatch4.apk` directly over Bluetooth `ChannelClient`
+     * (`/diamond/watch_apk_ota`) to all connected Pixel Watch 4 nodes so the watch's built-in
+     * `WearOtaUpdater` installs the update without needing Wear Installer 2 or a PC!
+     */
+    suspend fun pushWatchApkOverBluetoothChannel(
+        context: Context,
+        apkFile: File,
+        onProgress: (Int) -> Unit = {},
+    ): Result<Int> = runCatching {
+        val appCtx = context.applicationContext
+        val nodes = Wearable.getNodeClient(appCtx).connectedNodes.await()
+        require(nodes.isNotEmpty()) { "No Pixel Watch 4 connected over Bluetooth." }
+        val channelClient = Wearable.getChannelClient(appCtx)
+        val totalLen = apkFile.length().coerceAtLeast(1L)
+        var pushedNodes = 0
+
+        for (node in nodes) {
+            val channel = channelClient.openChannel(node.id, PATH_WATCH_APK_OTA).await()
+            try {
+                val out = channelClient.getOutputStream(channel).await()
+                var sent = 0L
+                out.use { outs ->
+                    FileInputStream(apkFile).use { ins ->
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val r = ins.read(buf)
+                            if (r <= 0) break
+                            outs.write(buf, 0, r)
+                            sent += r
+                            onProgress(((sent * 100L) / totalLen).toInt().coerceIn(0, 100))
+                        }
+                        outs.flush()
+                    }
+                }
+                pushedNodes++
+            } finally {
+                runCatching { channelClient.close(channel).await() }
+            }
+        }
+        pushedNodes
+    }
+
     suspend fun pushLatestDatabaseGameToWatch(context: Context, refreshProIfEmpty: Boolean = false) {
         val dao = DiamondDatabase.get(context).dao()
         val activeId = dao.getSetting("active_game_id")
@@ -167,6 +214,7 @@ object WearSyncBridge {
         if (st == null) {
             return JSONObject().apply {
                 put("hasActiveGame", false)
+                put("phoneVersion", BuildConfig.VERSION_NAME)
                 put("proTicker", proArr)
             }.toString()
         }
@@ -188,6 +236,7 @@ object WearSyncBridge {
 
         return JSONObject().apply {
             put("hasActiveGame", true)
+            put("phoneVersion", BuildConfig.VERSION_NAME)
             put("sport", st.sport)
             put("isOver", st.isOver)
             put("endReason", st.endReason)
