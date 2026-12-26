@@ -1,6 +1,7 @@
 package com.chadgeist.diamondscorekeeper.ui.components
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
@@ -22,18 +23,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,14 +58,19 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
 import com.chadgeist.diamondscorekeeper.domain.FieldOpsReference
+import com.chadgeist.diamondscorekeeper.domain.GameModel
+import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.ClayDirt
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
 import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
+import com.chadgeist.diamondscorekeeper.ui.theme.StrikeAmber
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf900
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
+import kotlinx.coroutines.delay
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -77,23 +88,27 @@ private const val GEAR_PREFS = "diamond_field_ops_prefs"
  */
 @Composable
 fun FieldOpsToolkitSheet(
-    initialTab: String = "rules", // "plate" | "rules" | "bats" | "whiteboard" | "bag"
+    initialTab: String = "rules", // "plate" | "delay" | "rules" | "bats" | "whiteboard" | "bag"
     currentNoNewInningMin: Int = 0,
     currentDropDeadMin: Int = 0,
     firstPitchEpochMs: Long = 0L,
+    activeGame: GameModel? = null,
+    activeDerived: DerivedGameState? = null,
+    onTriggerGameLightningDelay: ((clear: Boolean) -> Unit)? = null,
     onApplyTimeLimitsAndStamp: ((noNewInningMin: Int, dropDeadMin: Int, resetFirstPitch: Boolean) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     var tab by remember { mutableStateOf(initialTab) }
 
     ProBottomSheet(
-        title = "Field Ops, Plate Meeting & Rules",
-        subtitle = "Plate Ground Rules & Coin Flip, Offline Rulebook, Bat Check & Relays",
+        title = "Field Ops, Lightning Safety & Rules",
+        subtitle = "Plate Ground Rules, 30:00 Lightning Timer & Suspended Game, Rulebook & Bats",
         onDismiss = onDismiss,
     ) {
         SegmentedPillRow(
             options = listOf(
                 "plate" to "Plate",
+                "delay" to "⚡ Delay",
                 "rules" to "Rules",
                 "bats" to "Bats",
                 "whiteboard" to "Relays",
@@ -110,10 +125,173 @@ fun FieldOpsToolkitSheet(
                 firstPitchEpochMs = firstPitchEpochMs,
                 onApplyTimeLimitsAndStamp = onApplyTimeLimitsAndStamp,
             )
+            "delay" -> LightningSafetyAndSuspendedGameTab(
+                activeGame = activeGame,
+                activeDerived = activeDerived,
+                onTriggerGameLightningDelay = onTriggerGameLightningDelay,
+            )
             "rules" -> OfflineRulebookTab()
             "bats" -> BatLegalityCheckerTab()
             "whiteboard" -> RelayCutWhiteboardTab()
             "bag" -> CoachGearAndMedBagTab()
+        }
+    }
+}
+
+@Composable
+private fun LightningSafetyAndSuspendedGameTab(
+    activeGame: GameModel?,
+    activeDerived: DerivedGameState?,
+    onTriggerGameLightningDelay: ((clear: Boolean) -> Unit)?,
+) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences(GEAR_PREFS, Context.MODE_PRIVATE) }
+    var standaloneStrikeEpochMs by remember {
+        mutableLongStateOf(prefs.getLong("lightning_strike_epoch_ms", 0L))
+    }
+    val effectiveStartMs = if ((activeDerived?.lightningDelayEpochMs ?: 0L) > 0L) {
+        activeDerived!!.lightningDelayEpochMs
+    } else {
+        standaloneStrikeEpochMs
+    }
+
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(effectiveStartMs) {
+        while (effectiveStartMs > 0L) {
+            nowMs = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+
+    val totalSec = 30 * 60
+    val elapsedSec = if (effectiveStartMs > 0L) ((nowMs - effectiveStartMs).coerceAtLeast(0L) / 1000L).toInt() else 0
+    val remSec = (totalSec - elapsedSec).coerceAtLeast(0)
+    val safeResumeClock = remember(effectiveStartMs) {
+        if (effectiveStartMs > 0L) {
+            SimpleDateFormat("h:mm a", Locale.US).format(Date(effectiveStartMs + 30L * 60_000L))
+        } else ""
+    }
+
+    ExpressiveHeroCard {
+        StatusCapsule(
+            text = when {
+                effectiveStartMs == 0L -> "NFHS / LITTLE LEAGUE 30-MINUTE RULE"
+                remSec == 0 -> "✓ 30:00 ALL-CLEAR REACHED"
+                else -> "⚡ ACTIVE LIGHTNING HOLD • RESUME AT $safeResumeClock"
+            },
+            containerColor = when {
+                effectiveStartMs == 0L -> Gold400
+                remSec == 0 -> BallEmerald
+                else -> OutCrimson
+            },
+            contentColor = if (effectiveStartMs > 0L && remSec > 0) Color.White else Turf950,
+        )
+        Text(
+            text = if (effectiveStartMs == 0L) {
+                "30:00 Thunder & Lightning Safety Clock"
+            } else {
+                "%02d:%02d Remaining (All-Clear: %s)".format(remSec / 60, remSec % 60, safeResumeClock)
+            },
+            style = MaterialTheme.typography.titleLarge,
+            color = Color.White,
+            fontWeight = FontWeight.ExtraBold,
+        )
+        Text(
+            text = "Every new lightning flash or clap of thunder resets the mandatory 30-minute clear-field timer.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Turf100,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ExpressivePrimaryButton(
+                text = if (effectiveStartMs == 0L) "⚡ Flash / Thunder Seen (Start 30:00)" else "⚡ New Flash (Reset 30:00)",
+                icon = Icons.Rounded.Bolt,
+                containerColor = StrikeAmber,
+                contentColor = Turf950,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    val stamp = System.currentTimeMillis()
+                    standaloneStrikeEpochMs = stamp
+                    prefs.edit().putLong("lightning_strike_epoch_ms", stamp).apply()
+                    onTriggerGameLightningDelay?.invoke(false)
+                },
+            )
+            if (effectiveStartMs > 0L) {
+                SmallActionPill(
+                    text = "Clear Hold",
+                    icon = Icons.Rounded.CheckCircle,
+                    containerColor = BallEmerald,
+                    contentColor = Turf950,
+                    onClick = {
+                        standaloneStrikeEpochMs = 0L
+                        prefs.edit().putLong("lightning_strike_epoch_ms", 0L).apply()
+                        onTriggerGameLightningDelay?.invoke(true)
+                    },
+                )
+            }
+        }
+    }
+
+    if (activeGame != null && activeDerived != null) {
+        val bookmark = remember(activeGame, activeDerived) {
+            ScoreEngine.buildSuspendedGameBookmark(activeGame, activeDerived)
+        }
+        TonalListTile {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Official Suspended-Game Snapshot (OBR 7.02)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.weight(1f),
+                )
+                StatusCapsule(
+                    text = bookmark.inningHalfLabel,
+                    containerColor = Gold400,
+                    contentColor = Turf950,
+                )
+            }
+            Text(
+                text = "${bookmark.awayName} ${bookmark.awayRuns} @ ${bookmark.homeName} ${bookmark.homeRuns}  •  ${bookmark.countAndOutsLabel}",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "Runners: ${bookmark.runnersSummary}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "At Bat: ${bookmark.currentBatterLabel}  •  ${bookmark.elapsedClockLabel}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            bookmark.pitchingLedgerLines.forEach { pLine ->
+                Text(
+                    text = "• $pLine",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            ExpressivePrimaryButton(
+                text = "Share Official Suspended-Game Record",
+                icon = Icons.Rounded.Share,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "Suspended Game Record: ${bookmark.awayName} @ ${bookmark.homeName}")
+                        putExtra(Intent.EXTRA_TEXT, bookmark.shareableOfficialText)
+                    }
+                    context.startActivity(Intent.createChooser(send, "Share Official Suspended-Game Record"))
+                },
+            )
         }
     }
 }

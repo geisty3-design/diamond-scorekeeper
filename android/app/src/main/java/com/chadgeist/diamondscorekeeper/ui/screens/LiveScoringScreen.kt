@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MenuBook
@@ -85,6 +86,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -134,6 +136,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.AtBatSequenceReplaySheet
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.FieldOpsToolkitSheet
+import com.chadgeist.diamondscorekeeper.ui.components.HistoricalPlayEditorSheet
 import com.chadgeist.diamondscorekeeper.ui.components.JerseyAvatarBadge
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
@@ -145,6 +148,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
 import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
 import com.chadgeist.diamondscorekeeper.ui.components.TeamCrestBadge
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
+import com.chadgeist.diamondscorekeeper.ui.components.UmpireZoneReportSheet
 import com.chadgeist.diamondscorekeeper.ui.components.rememberHapticTap
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.ClayDirt
@@ -239,7 +243,29 @@ fun LiveScoringScreen(
     var showScoutSheet by remember { mutableStateOf(false) }
     var showSprayOverlay by remember { mutableStateOf(false) }
     var isVoiceListening by remember { mutableStateOf(false) }
+    var lastVoiceConfirmBanner by remember { mutableStateOf("") }
     var activeAtBatSequenceEvIdx by remember { mutableStateOf<Int?>(null) }
+    var editingPlayEntry by remember { mutableStateOf<PlayLogEntry?>(null) }
+    var showUmpireZoneSheet by remember { mutableStateOf(false) }
+    var liveClockTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(st.isOver, st.firstPitchEpochMs) {
+        while (!st.isOver) {
+            liveClockTickMs = System.currentTimeMillis()
+            delay(15_000L)
+        }
+    }
+
+    LaunchedEffect(lastVoiceConfirmBanner) {
+        if (lastVoiceConfirmBanner.isNotBlank()) {
+            delay(6_500L)
+            lastVoiceConfirmBanner = ""
+        }
+    }
+
+    val timeAndMercyStatus = remember(game, st, liveClockTickMs) {
+        ScoreEngine.evaluateTimeLimitAndMercyStatus(game, st, liveClockTickMs)
+    }
 
     val djPlaying by BallparkDjController.isPlaying.collectAsState()
     val djTrackLabel by BallparkDjController.nowPlaying.collectAsState()
@@ -307,34 +333,56 @@ fun LiveScoringScreen(
             onResult = { transcript, action ->
                 when (action) {
                     is VoiceScoreAction.Pitch -> {
-                        vm.pushEvent(GameEvent(type = "PITCH", call = action.call))
-                        vm.showToast("Voice: ${action.label}")
+                        vm.pushEvent(
+                            GameEvent(
+                                type = "PITCH",
+                                call = action.call,
+                                pitchType = action.pitchType,
+                                velocityMph = action.velocityMph,
+                            )
+                        )
+                        val extra = listOfNotNull(
+                            action.pitchType.takeIf { it.isNotBlank() },
+                            action.velocityMph.takeIf { it > 0 }?.let { "$it MPH" },
+                        ).joinToString(" ")
+                        lastVoiceConfirmBanner = "🎙 \"$transcript\" → ${action.label}${if (extra.isNotBlank()) " ($extra)" else ""}"
                     }
                     is VoiceScoreAction.Play -> {
                         val autoEv = ScoreEngine.buildAutoPlayEvent(action.code, st, fromQuickMode = state.scoringMode == "quick")
                         val coords = if (action.zone.isNotBlank()) {
                             ScoreEngine.defaultSprayCoordsForZone(action.zone, action.code in setOf("2B", "3B", "HR"))
                         } else null
+                        val finalNotation = action.notation.ifBlank { autoEv.notation }
                         vm.pushEvent(
                             autoEv.copy(
                                 location = action.zone.ifBlank { autoEv.location },
-                                notation = action.notation.ifBlank { autoEv.notation },
+                                notation = finalNotation,
                                 sprayX = coords?.first,
                                 sprayY = coords?.second,
                             )
                         )
-                        vm.showToast("Voice Play: \"$transcript\" -> ${action.code}")
+                        lastVoiceConfirmBanner = "🎙 \"$transcript\" → Scored $finalNotation"
+                    }
+                    is VoiceScoreAction.Runner -> {
+                        val runnerEv = BallparkAudioController.resolveRunnerVoiceEvent(action, st)
+                        if (runnerEv != null) {
+                            vm.pushEvent(runnerEv)
+                            lastVoiceConfirmBanner = "🎙 \"$transcript\" → ${action.label}"
+                        } else {
+                            vm.showToast("Heard \"${action.label}\" — no runner currently on base")
+                        }
                     }
                     VoiceScoreAction.Undo -> {
                         vm.undo()
+                        lastVoiceConfirmBanner = ""
                         vm.showToast("Voice: Undid last event")
                     }
                     VoiceScoreAction.EndHalf -> {
                         vm.pushEvent(GameEvent(type = "END_HALF"))
-                        vm.showToast("Voice: Ended half-inning")
+                        lastVoiceConfirmBanner = "🎙 \"$transcript\" → Ended Half-Inning"
                     }
                     is VoiceScoreAction.Unrecognized -> {
-                        vm.showToast("Heard \"${action.raw}\" — try 'Ball', 'Strike swinging', 'Single to left', or '6-3'")
+                        vm.showToast("Heard \"${action.raw}\" — try 'Ball', 'Strike swinging', 'Six to three', or 'Runner steals second'")
                     }
                 }
             },
@@ -467,12 +515,93 @@ fun LiveScoringScreen(
                 },
             )
             SmallActionPill(
+                text = "Ump Zone",
+                icon = Icons.Rounded.MyLocation,
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                onClick = { showUmpireZoneSheet = true },
+            )
+            SmallActionPill(
                 text = "Tools",
                 icon = Icons.Rounded.MoreHoriz,
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 onClick = { showToolsDrawer = true },
             )
+        }
+
+        // Hands-Free Voice Confirmation Pill with 1-Tap Undo
+        if (lastVoiceConfirmBanner.isNotBlank()) {
+            Surface(
+                shape = CircleShape,
+                color = BallEmerald,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = lastVoiceConfirmBanner,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Turf950,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SmallActionPill(
+                        text = "Undo",
+                        icon = Icons.AutoMirrored.Rounded.Undo,
+                        containerColor = Turf950,
+                        contentColor = Gold400,
+                        onClick = {
+                            vm.undo()
+                            lastVoiceConfirmBanner = ""
+                        },
+                    )
+                }
+            }
+        }
+
+        // Live Time-Limit ("No New Inning" / "Drop-Dead") & Mercy Run-Rule Survival / Walk-Off Banner
+        if (timeAndMercyStatus.hasAnyBanner) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = if (timeAndMercyStatus.isNoNewInningReached || timeAndMercyStatus.isDropDeadReached) {
+                    OutCrimson.copy(alpha = 0.20f)
+                } else {
+                    StrikeAmber.copy(alpha = 0.22f)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        width = 1.2.dp,
+                        color = if (timeAndMercyStatus.isNoNewInningReached || timeAndMercyStatus.isDropDeadReached) OutCrimson else Gold400,
+                        shape = RoundedCornerShape(18.dp),
+                    ),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    if (timeAndMercyStatus.hasActiveTimeAlert) {
+                        Text(
+                            text = timeAndMercyStatus.timeBadgeText,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                    }
+                    if (timeAndMercyStatus.hasMercyWatch) {
+                        Text(
+                            text = timeAndMercyStatus.mercyHeadline,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                    }
+                }
+            }
         }
 
         // Live Ballpark DJ Floating Now-Playing Pill (1-Tap Box-Entry Fade Out!)
@@ -515,6 +644,10 @@ fun LiveScoringScreen(
                 delayStartEpochMs = st.lightningDelayEpochMs,
                 onNewFlashReset = { vm.triggerLightningDelay(clear = false) },
                 onResumePlay = { vm.triggerLightningDelay(clear = true) },
+                onOpenSuspendSnapshot = {
+                    fieldOpsInitialTab = "delay"
+                    showFieldOpsToolkit = true
+                },
             )
         }
 
@@ -762,6 +895,17 @@ fun LiveScoringScreen(
                                 modifier = Modifier.weight(1f),
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                if (entry.evIndex in game.events.indices && game.events[entry.evIndex].type in setOf("PLAY", "RUNNER_EVENT")) {
+                                    SmallActionPill(
+                                        text = "✎",
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        contentColor = MaterialTheme.colorScheme.primary,
+                                        onClick = {
+                                            tap()
+                                            editingPlayEntry = entry
+                                        },
+                                    )
+                                }
                                 if (entry.evIndex in game.events.indices && game.events[entry.evIndex].type in setOf("PLAY", "PITCH")) {
                                     SmallActionPill(
                                         text = "🎯 AB",
@@ -1083,12 +1227,47 @@ fun LiveScoringScreen(
         )
     }
 
+    editingPlayEntry?.let { entry ->
+        val rawEv = game.events.getOrNull(entry.evIndex)
+        if (rawEv != null) {
+            HistoricalPlayEditorSheet(
+                evIndex = entry.evIndex,
+                originalSummary = entry.summary,
+                event = rawEv,
+                onApplyEdit = { newCode, newNotation, newLoc, newNote, awardRbi ->
+                    vm.editHistoricalPlayEvent(
+                        evIndex = entry.evIndex,
+                        newCode = newCode,
+                        newNotation = newNotation,
+                        newLocation = newLoc,
+                        newNote = newNote,
+                        awardRbi = awardRbi,
+                    )
+                    editingPlayEntry = null
+                },
+                onDismiss = { editingPlayEntry = null },
+            )
+        } else {
+            editingPlayEntry = null
+        }
+    }
+
+    if (showUmpireZoneSheet) {
+        UmpireZoneReportSheet(
+            game = game,
+            onDismiss = { showUmpireZoneSheet = false },
+        )
+    }
+
     if (showFieldOpsToolkit) {
         FieldOpsToolkitSheet(
             initialTab = fieldOpsInitialTab,
             currentNoNewInningMin = st.rules.noNewInningMin,
             currentDropDeadMin = st.rules.dropDeadMin,
             firstPitchEpochMs = st.firstPitchEpochMs,
+            activeGame = game,
+            activeDerived = st,
+            onTriggerGameLightningDelay = { clear -> vm.triggerLightningDelay(clear = clear) },
             onApplyTimeLimitsAndStamp = { nniMin, dropMin, restamp ->
                 vm.updateActiveGameTimeLimits(nniMin, dropMin, restamp)
                 showFieldOpsToolkit = false
@@ -1269,6 +1448,7 @@ private fun LightningDelayBanner(
     delayStartEpochMs: Long,
     onNewFlashReset: () -> Unit,
     onResumePlay: () -> Unit,
+    onOpenSuspendSnapshot: () -> Unit = {},
 ) {
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(delayStartEpochMs) {
@@ -1283,6 +1463,9 @@ private fun LightningDelayBanner(
     val mm = remSec / 60
     val ss = remSec % 60
     val cleared = remSec == 0
+    val safeAtText = remember(delayStartEpochMs) {
+        java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date(delayStartEpochMs + 30L * 60_000L))
+    }
 
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -1314,17 +1497,24 @@ private fun LightningDelayBanner(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = if (cleared) "30:00 All-Clear Reached" else "30:00 Lightning Safety Hold",
+                    text = if (cleared) "30:00 All-Clear Reached" else "30:00 Hold • Resume $safeAtText",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.ExtraBold,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     SmallActionPill(
                         text = "New Flash (30:00)",
                         icon = Icons.Rounded.Bolt,
                         containerColor = StrikeAmber,
                         contentColor = Turf950,
                         onClick = onNewFlashReset,
+                    )
+                    SmallActionPill(
+                        text = "Suspend Card",
+                        onClick = onOpenSuspendSnapshot,
                     )
                     SmallActionPill(
                         text = "Resume",

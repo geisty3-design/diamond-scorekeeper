@@ -2260,12 +2260,20 @@ object ScoreEngine {
     fun buildTournamentStandings(
         games: List<GameModel>,
         seasonFilter: String = "",
+        maxRunDiffCap: Int = 8,
+        poolOnly: Boolean = false,
     ): List<StandingsClubRow> {
-        val scoped = if (seasonFilter.isBlank()) {
+        val seasonScoped = if (seasonFilter.isBlank()) {
             games
         } else {
             games.filter { it.rules.seasonTag.equals(seasonFilter, ignoreCase = true) }
         }
+        val poolCandidates = if (poolOnly) {
+            seasonScoped.filter { it.rules.bracketRound.isBlank() || it.rules.bracketRound.equals("POOL", ignoreCase = true) }
+        } else {
+            seasonScoped
+        }
+        val scoped = if (poolOnly && poolCandidates.isEmpty()) seasonScoped else poolCandidates
         if (scoped.isEmpty()) return emptyList()
 
         class ClubAcc(
@@ -2279,9 +2287,13 @@ object ScoreEngine {
             var gp: Int = 0,
             var rf: Int = 0,
             var ra: Int = 0,
+            var cappedDiff: Int = 0,
+            val h2hWinsAgainst: MutableMap<String, Int> = mutableMapOf(),
+            val h2hGamesAgainst: MutableMap<String, Int> = mutableMapOf(),
         )
 
         val map = linkedMapOf<String, ClubAcc>()
+        val cap = if (maxRunDiffCap > 0) maxRunDiffCap else Int.MAX_VALUE
 
         scoped.forEach { g ->
             val st = deriveGameState(g)
@@ -2297,39 +2309,142 @@ object ScoreEngine {
             hAcc.rf += st.home.runs
             hAcc.ra += st.away.runs
 
+            val rawMargin = (st.away.runs - st.home.runs).coerceIn(-cap, cap)
+            aAcc.cappedDiff += rawMargin
+            hAcc.cappedDiff -= rawMargin
+
             if (st.isOver || g.status == "final") {
+                aAcc.h2hGamesAgainst[hKey] = (aAcc.h2hGamesAgainst[hKey] ?: 0) + 1
+                hAcc.h2hGamesAgainst[aKey] = (hAcc.h2hGamesAgainst[aKey] ?: 0) + 1
                 when {
-                    st.away.runs > st.home.runs -> { aAcc.w++; hAcc.l++ }
-                    st.home.runs > st.away.runs -> { hAcc.w++; aAcc.l++ }
-                    else -> { aAcc.t++; hAcc.t++ }
+                    st.away.runs > st.home.runs -> {
+                        aAcc.w++
+                        hAcc.l++
+                        aAcc.h2hWinsAgainst[hKey] = (aAcc.h2hWinsAgainst[hKey] ?: 0) + 1
+                    }
+                    st.home.runs > st.away.runs -> {
+                        hAcc.w++
+                        aAcc.l++
+                        hAcc.h2hWinsAgainst[aKey] = (hAcc.h2hWinsAgainst[aKey] ?: 0) + 1
+                    }
+                    else -> {
+                        aAcc.t++
+                        hAcc.t++
+                    }
                 }
             }
         }
 
-        return map.values.map { c ->
+        data class RankedSeed(
+            val acc: ClubAcc,
+            val pctKey: Int,
+        )
+
+        val byRecordBucket = map.values.map { c ->
             val decisions = c.w + c.l + c.t
             val pctNum = if (decisions > 0) (c.w + 0.5 * c.t) / decisions else 0.0
-            val raPerG = if (c.gp > 0) String.format(Locale.US, "%.1f", c.ra.toDouble() / c.gp) else "0.0"
-            StandingsClubRow(
-                clubKey = c.key,
-                teamName = c.name,
-                shortName = c.shortName,
-                colorHex = c.colorHex,
-                wins = c.w,
-                losses = c.l,
-                ties = c.t,
-                gp = c.gp,
-                winPct = fmtRate(c.w + 0.5 * c.t, decisions.toDouble()),
-                runsFor = c.rf,
-                runsAgainst = c.ra,
-                runDiff = c.rf - c.ra,
-                raPerGame = raPerG,
-            ) to pctNum
-        }.sortedWith(
-            compareByDescending<Pair<StandingsClubRow, Double>> { it.second }
-                .thenBy { it.first.runsAgainst }
-                .thenByDescending { it.first.runDiff }
-        ).map { it.first }
+            RankedSeed(c, (pctNum * 10000.0).roundToInt())
+        }.groupBy { it.pctKey }
+            .toSortedMap(compareByDescending { it })
+
+        val orderedRows = mutableListOf<StandingsClubRow>()
+
+        byRecordBucket.values.forEach { tiedGroup ->
+            if (tiedGroup.size == 1) {
+                val c = tiedGroup.first().acc
+                val decisions = c.w + c.l + c.t
+                val raPerG = if (c.gp > 0) String.format(Locale.US, "%.1f", c.ra.toDouble() / c.gp) else "0.0"
+                orderedRows.add(
+                    StandingsClubRow(
+                        clubKey = c.key,
+                        teamName = c.name,
+                        shortName = c.shortName,
+                        colorHex = c.colorHex,
+                        wins = c.w,
+                        losses = c.l,
+                        ties = c.t,
+                        gp = c.gp,
+                        winPct = if (decisions > 0) fmtRate(c.w + 0.5 * c.t, decisions.toDouble()) else "—",
+                        runsFor = c.rf,
+                        runsAgainst = c.ra,
+                        runDiff = c.rf - c.ra,
+                        raPerGame = raPerG,
+                        cappedRunDiff = c.cappedDiff,
+                        tiebreakNote = "",
+                    )
+                )
+            } else {
+                val tiedKeys = tiedGroup.map { it.acc.key }.toSet()
+                val sortedTied = if (tiedGroup.size == 2) {
+                    val a = tiedGroup[0].acc
+                    val b = tiedGroup[1].acc
+                    val aWinsVsB = a.h2hWinsAgainst[b.key] ?: 0
+                    val bWinsVsA = b.h2hWinsAgainst[a.key] ?: 0
+                    when {
+                        aWinsVsB > bWinsVsA -> listOf(a to "Won H2H vs. ${b.shortName}", b to "Lost H2H vs. ${a.shortName}")
+                        bWinsVsA > aWinsVsB -> listOf(b to "Won H2H vs. ${a.shortName}", a to "Lost H2H vs. ${b.shortName}")
+                        a.ra != b.ra -> if (a.ra < b.ra) {
+                            listOf(a to "Tiebreak: ${a.ra} RA", b to "Tiebreak: ${b.ra} RA")
+                        } else {
+                            listOf(b to "Tiebreak: ${b.ra} RA", a to "Tiebreak: ${a.ra} RA")
+                        }
+                        a.cappedDiff != b.cappedDiff -> if (a.cappedDiff > b.cappedDiff) {
+                            listOf(a to "Tiebreak: ±$maxRunDiffCap Diff (${if (a.cappedDiff >= 0) "+${a.cappedDiff}" else "${a.cappedDiff}"})", b to "")
+                        } else {
+                            listOf(b to "Tiebreak: ±$maxRunDiffCap Diff (${if (b.cappedDiff >= 0) "+${b.cappedDiff}" else "${b.cappedDiff}"})", a to "")
+                        }
+                        else -> listOf(a, b).sortedByDescending { it.rf }.map { it to "Tiebreak: ${it.rf} RS" }
+                    }
+                } else {
+                    val sweeper = tiedGroup.map { it.acc }.firstOrNull { cand ->
+                        val others = tiedKeys - cand.key
+                        others.all { opp ->
+                            (cand.h2hWinsAgainst[opp] ?: 0) > (map[opp]?.h2hWinsAgainst?.get(cand.key) ?: 0) &&
+                                (cand.h2hGamesAgainst[opp] ?: 0) > 0
+                        }
+                    }
+                    val remaining = tiedGroup.map { it.acc }.filter { it.key != sweeper?.key }
+                        .sortedWith(
+                            compareBy<ClubAcc> { it.ra }
+                                .thenByDescending { it.cappedDiff }
+                                .thenByDescending { it.rf }
+                        )
+                    buildList {
+                        if (sweeper != null) add(sweeper to "Swept H2H Tiebreak")
+                        remaining.forEachIndexed { idx, c ->
+                            val note = if (idx == 0 && sweeper == null) "Tiebreak: ${c.ra} RA" else "Pool Tiebreak (${c.ra} RA)"
+                            add(c to note)
+                        }
+                    }
+                }
+
+                sortedTied.forEach { (c, note) ->
+                    val decisions = c.w + c.l + c.t
+                    val raPerG = if (c.gp > 0) String.format(Locale.US, "%.1f", c.ra.toDouble() / c.gp) else "0.0"
+                    orderedRows.add(
+                        StandingsClubRow(
+                            clubKey = c.key,
+                            teamName = c.name,
+                            shortName = c.shortName,
+                            colorHex = c.colorHex,
+                            wins = c.w,
+                            losses = c.l,
+                            ties = c.t,
+                            gp = c.gp,
+                            winPct = if (decisions > 0) fmtRate(c.w + 0.5 * c.t, decisions.toDouble()) else "—",
+                            runsFor = c.rf,
+                            runsAgainst = c.ra,
+                            runDiff = c.rf - c.ra,
+                            raPerGame = raPerG,
+                            cappedRunDiff = c.cappedDiff,
+                            tiebreakNote = note,
+                        )
+                    )
+                }
+            }
+        }
+
+        return orderedRows
     }
 
     /**
@@ -2576,34 +2691,29 @@ object ScoreEngine {
         games: List<GameModel>,
         teams: List<TeamModel>,
         seasonFilter: String = "",
+        maxRunDiffCap: Int = 8,
+        includeConsolation: Boolean = false,
     ): List<BracketMatchupNode> {
-        val standings = buildTournamentStandings(games, seasonFilter)
-        val seeds: List<BracketSeedClub> = if (standings.size >= 4) {
-            standings.take(4).mapIndexed { idx, row ->
-                val matchedTm = teams.find { it.id == row.clubKey || it.name == row.teamName }
-                BracketSeedClub(idx + 1, matchedTm?.id, row.teamName, row.shortName, row.colorHex)
-            }
-        } else {
-            val merged = mutableListOf<BracketSeedClub>()
-            standings.forEachIndexed { idx, row ->
-                val matchedTm = teams.find { it.id == row.clubKey || it.name == row.teamName }
-                merged.add(BracketSeedClub(idx + 1, matchedTm?.id, row.teamName, row.shortName, row.colorHex))
-            }
-            teams.filter { tm -> merged.none { it.teamId == tm.id || it.name == tm.name } }
-                .take(4 - merged.size)
-                .forEach { tm ->
-                    merged.add(BracketSeedClub(merged.size + 1, tm.id, tm.name, tm.shortName, tm.colorHex))
-                }
-            merged
+        val standings = buildTournamentStandings(
+            games = games,
+            seasonFilter = seasonFilter,
+            maxRunDiffCap = maxRunDiffCap,
+            poolOnly = true,
+        )
+        // Strict 100% Real Data Rule: Only seed clubs that actually played in the scoped games!
+        if (standings.size < 2) return emptyList()
+
+        val seeds: List<BracketSeedClub> = standings.take(6).mapIndexed { idx, row ->
+            val matchedTm = teams.find { it.id == row.clubKey || it.name == row.teamName }
+            BracketSeedClub(idx + 1, matchedTm?.id, row.teamName, row.shortName, row.colorHex)
         }
-        if (seeds.size < 2) return emptyList()
 
         val scopedGames = if (seasonFilter.isBlank()) games else games.filter {
             it.rules.seasonTag.equals(seasonFilter, ignoreCase = true)
         }
 
         fun resolveNode(code: String, title: String, sTop: BracketSeedClub?, sBot: BracketSeedClub?): BracketMatchupNode {
-            val g = scopedGames.firstOrNull { it.rules.bracketRound == code }
+            val g = scopedGames.firstOrNull { it.rules.bracketRound.equals(code, ignoreCase = true) }
             if (g == null) {
                 return BracketMatchupNode(code, title, sTop, sBot)
             }
@@ -2629,15 +2739,31 @@ object ScoreEngine {
             )
         }
 
-        val sf1 = resolveNode("SF1", "SEMIFINAL 1", seeds.getOrNull(0), seeds.getOrNull(3) ?: seeds.getOrNull(1))
-        val sf2 = if (seeds.size >= 4) {
-            resolveNode("SF2", "SEMIFINAL 2", seeds.getOrNull(1), seeds.getOrNull(2))
-        } else null
-        val champTop = sf1.winner
-        val champBot = if (sf2 != null) sf2.winner else seeds.getOrNull(1)
-        val champ = resolveNode("CHAMP", "CHAMPIONSHIP", champTop, champBot)
-
-        return listOfNotNull(sf1, sf2, champ)
+        return when {
+            seeds.size == 2 -> {
+                listOf(resolveNode("CHAMP", "CHAMPIONSHIP (#1 vs #2)", seeds[0], seeds[1]))
+            }
+            seeds.size == 3 -> {
+                val sf = resolveNode("SF1", "SEMIFINAL (#2 vs #3 • #1 BYE)", seeds[1], seeds[2])
+                val champ = resolveNode("CHAMP", "CHAMPIONSHIP", seeds[0], sf.winner)
+                listOf(sf, champ)
+            }
+            else -> {
+                val sf1 = resolveNode("SF1", "SEMIFINAL 1 (#1 vs #4)", seeds[0], seeds[3])
+                val sf2 = resolveNode("SF2", "SEMIFINAL 2 (#2 vs #3)", seeds[1], seeds[2])
+                val sf1Loser = if (sf1.isFinal && sf1.winner != null) {
+                    if (sf1.winner == sf1.topSeed) sf1.bottomSeed else sf1.topSeed
+                } else null
+                val sf2Loser = if (sf2.isFinal && sf2.winner != null) {
+                    if (sf2.winner == sf2.topSeed) sf2.bottomSeed else sf2.topSeed
+                } else null
+                val consol = if (includeConsolation || scopedGames.any { it.rules.bracketRound.equals("CONSOL", ignoreCase = true) }) {
+                    resolveNode("CONSOL", "3RD-PLACE CONSOLATION", sf1Loser, sf2Loser)
+                } else null
+                val champ = resolveNode("CHAMP", "CHAMPIONSHIP", sf1.winner, sf2.winner)
+                listOfNotNull(sf1, sf2, consol, champ)
+            }
+        }
     }
 
     // =========================================================================
@@ -4744,6 +4870,442 @@ object ScoreEngine {
             resultNotation = terminalEv.notation.ifBlank { terminalEv.code.ifBlank { terminalEv.call } },
             resultSummary = summaryLine,
             steps = steps,
+        )
+    }
+
+    // =========================================================================
+    // v18.0.0 (WAVE 1): NON-DESTRUCTIVE PLAY EDITOR, TIME-LIMIT & MERCY WATCH,
+    //                   PLATE UMPIRE STRIKE-ZONE CONSISTENCY, & SUSPENDED GAME
+    // =========================================================================
+
+    private val ON_BASE_CODES_TO_BASE = mapOf(
+        "1B" to 1,
+        "BUNT1B" to 1,
+        "2B" to 2,
+        "3B" to 3,
+        "HR" to 4,
+        "ROE" to 1,
+        "FC" to 1,
+        "BB" to 1,
+        "IBB" to 1,
+        "HBP" to 1,
+        "CI" to 1,
+    )
+
+    private val BATTER_OUT_PLAY_CODES = setOf(
+        "GO", "FO", "LO", "PO", "IFF", "K", "KC", "D3K", "SF", "SAC", "DP",
+    )
+
+    /**
+     * Non-destructively edits an earlier `PLAY` (or `RUNNER_EVENT`) at [evIndex] in [game]
+     * without undoing or losing any subsequent plays!
+     */
+    fun applyNonDestructivePlayEdit(
+        game: GameModel,
+        evIndex: Int,
+        newCode: String? = null,
+        newNotation: String? = null,
+        newLocation: String? = null,
+        newNote: String? = null,
+        awardRbiOnScoredRuns: Boolean? = null,
+    ): GameModel {
+        if (evIndex !in game.events.indices) return game
+        val oldEv = game.events[evIndex]
+        if (oldEv.type !in setOf("PLAY", "RUNNER_EVENT")) return game
+
+        val updatedEv = if (oldEv.type == "PLAY") {
+            val targetCode = newCode?.trim()?.uppercase()?.takeIf { it.isNotBlank() } ?: oldEv.code
+            val newBatterOut = when {
+                targetCode in BATTER_OUT_PLAY_CODES -> true
+                targetCode in ON_BASE_CODES_TO_BASE -> false
+                else -> oldEv.batterOut
+            }
+            val newBatterTo = when {
+                targetCode in BATTER_OUT_PLAY_CODES -> 0
+                targetCode == "HR" -> 4
+                targetCode == "3B" -> 3
+                targetCode == "2B" -> 2
+                targetCode in ON_BASE_CODES_TO_BASE -> if (oldEv.batterTo in 1..3 && targetCode == oldEv.code) oldEv.batterTo else 1
+                else -> oldEv.batterTo
+            }
+            val resolvedLoc = (newLocation ?: oldEv.location).trim().uppercase()
+            val resolvedNotation = newNotation?.trim()?.ifBlank {
+                defaultNotationForEditedPlay(targetCode, resolvedLoc)
+            } ?: if (targetCode != oldEv.code && (oldEv.notation.isBlank() || oldEv.notation.equals(oldEv.code, ignoreCase = true))) {
+                defaultNotationForEditedPlay(targetCode, resolvedLoc)
+            } else {
+                oldEv.notation
+            }
+            val coords = if (resolvedLoc.isNotBlank() && resolvedLoc != oldEv.location) {
+                defaultSprayCoordsForZone(resolvedLoc, targetCode in setOf("2B", "3B", "HR"))
+            } else {
+                null
+            }
+            val effectiveRbiFlag = awardRbiOnScoredRuns ?: when {
+                targetCode in setOf("ROE", "DP") -> false
+                targetCode != oldEv.code && targetCode in setOf("1B", "BUNT1B", "2B", "3B", "HR", "BB", "IBB", "HBP", "SF", "SAC", "GO", "FC") -> true
+                else -> null
+            }
+            val adjustedMoves = if (effectiveRbiFlag != null) {
+                oldEv.runnerMoves.map { mv ->
+                    if (mv.scored) mv.copy(rbi = effectiveRbiFlag) else mv
+                }
+            } else {
+                oldEv.runnerMoves
+            }
+
+            oldEv.copy(
+                code = targetCode,
+                notation = resolvedNotation,
+                location = resolvedLoc,
+                batterOut = newBatterOut,
+                batterTo = newBatterTo,
+                runnerMoves = adjustedMoves,
+                sprayX = coords?.first ?: oldEv.sprayX,
+                sprayY = coords?.second ?: oldEv.sprayY,
+                note = newNote?.trim() ?: oldEv.note,
+            )
+        } else {
+            val targetAct = newCode?.trim()?.uppercase()?.takeIf { it.isNotBlank() } ?: oldEv.action
+            oldEv.copy(
+                action = targetAct,
+                note = newNote?.trim() ?: newNotation?.trim() ?: oldEv.note,
+            )
+        }
+
+        val nextEvents = game.events.toMutableList().apply { set(evIndex, updatedEv) }
+        val candidate = game.copy(
+            events = nextEvents,
+            updatedAt = System.currentTimeMillis(),
+        )
+        val rederived = deriveGameState(candidate)
+        return if (rederived.isOver) {
+            candidate.copy(status = "final")
+        } else if (candidate.status == "final" && candidate.events.none { it.type == "END_GAME" }) {
+            candidate.copy(status = "live")
+        } else {
+            candidate
+        }
+    }
+
+    private fun defaultNotationForEditedPlay(code: String, loc: String): String = when (code) {
+        "ROE" -> when (loc) {
+            "P" -> "E1"
+            "C" -> "E2"
+            "1B" -> "E3"
+            "2B" -> "E4"
+            "3B" -> "E5"
+            "SS" -> "E6"
+            "LF" -> "E7"
+            "CF", "LCF", "RCF" -> "E8"
+            "RF" -> "E9"
+            else -> "E6"
+        }
+        "GO" -> when (loc) {
+            "P" -> "1-3"
+            "C" -> "2-3"
+            "1B" -> "3U"
+            "2B" -> "4-3"
+            "3B" -> "5-3"
+            "SS" -> "6-3"
+            else -> "6-3"
+        }
+        "FO" -> when (loc) {
+            "LF" -> "F7"
+            "RF" -> "F9"
+            else -> "F8"
+        }
+        "LO" -> when (loc) {
+            "3B" -> "L5"
+            "2B" -> "L4"
+            "1B" -> "L3"
+            else -> "L6"
+        }
+        "KC" -> "ꓘ"
+        else -> code
+    }
+
+    /**
+     * Evaluates live Tournament Time-Limit ("No New Inning" / "Drop-Dead") AND Mercy Run-Rule
+     * clinch / survival math in real time for `LiveScoringScreen`.
+     */
+    fun evaluateTimeLimitAndMercyStatus(
+        game: GameModel,
+        st: DerivedGameState,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): TimeLimitAndMercyStatus {
+        if (st.isOver) return TimeLimitAndMercyStatus()
+
+        val rules = st.rules
+        var hasTimeAlert = false
+        var timeBadge = ""
+        var nniReached = false
+        var dropReached = false
+        var elapsedMin = 0
+        var remNni: Int? = null
+
+        if (st.firstPitchEpochMs > 0L && (rules.noNewInningMin > 0 || rules.dropDeadMin > 0)) {
+            val elapsedMs = (nowEpochMs - st.firstPitchEpochMs).coerceAtLeast(0L)
+            elapsedMin = (elapsedMs / 60_000L).toInt()
+
+            if (rules.dropDeadMin > 0) {
+                val remDrop = rules.dropDeadMin - elapsedMin
+                if (remDrop <= 0) {
+                    dropReached = true
+                    hasTimeAlert = true
+                    timeBadge = "🚨 DROP-DEAD ${rules.dropDeadMin}m LIMIT REACHED (${elapsedMin}m elapsed)"
+                } else if (remDrop <= 15 && rules.noNewInningMin <= 0) {
+                    hasTimeAlert = true
+                    timeBadge = "⏱ ${remDrop}m left until ${rules.dropDeadMin}m Drop-Dead limit"
+                }
+            }
+
+            if (!dropReached && rules.noNewInningMin > 0) {
+                val rem = rules.noNewInningMin - elapsedMin
+                remNni = rem
+                when {
+                    rem <= 0 -> {
+                        nniReached = true
+                        hasTimeAlert = true
+                        timeBadge = "🚨 NO NEW INNING CUTOFF REACHED (${elapsedMin}m / ${rules.noNewInningMin}m) — Final Regulation Inning"
+                    }
+                    rem <= 20 -> {
+                        hasTimeAlert = true
+                        timeBadge = "⏱ ${rem}m until ${rules.noNewInningMin}m No-New-Inning cutoff (${elapsedMin}m elapsed)"
+                    }
+                }
+            }
+        }
+
+        var hasMercy = false
+        var mercyText = ""
+        var neededToExtend = 0
+        var neededForWalkOff = 0
+
+        if (rules.mercyRules.isNotEmpty()) {
+            val activeRule = rules.mercyRules
+                .filter { st.inning >= it.inning }
+                .minByOrNull { it.diff }
+
+            if (activeRule != null) {
+                val margin = st.home.runs - st.away.runs
+                if (st.half == "top") {
+                    if (margin >= activeRule.diff) {
+                        neededToExtend = (margin - activeRule.diff) + 1
+                        hasMercy = true
+                        val outsLeft = (3 - st.outs).coerceAtLeast(1)
+                        mercyText = "🔥 Mercy Survival: ${st.away.shortName} needs $neededToExtend ${if (neededToExtend == 1) "run" else "runs"} before $outsLeft ${if (outsLeft == 1) "out" else "outs"} to avoid ${activeRule.diff}-run rule"
+                    }
+                } else {
+                    when {
+                        -margin >= activeRule.diff -> {
+                            neededToExtend = (-margin - activeRule.diff) + 1
+                            hasMercy = true
+                            val outsLeft = (3 - st.outs).coerceAtLeast(1)
+                            mercyText = "🔥 Mercy Survival: ${st.home.shortName} needs $neededToExtend ${if (neededToExtend == 1) "run" else "runs"} before $outsLeft ${if (outsLeft == 1) "out" else "outs"} to extend past ${activeRule.diff}-run rule"
+                        }
+                        margin in (activeRule.diff - 2) until activeRule.diff -> {
+                            neededForWalkOff = activeRule.diff - margin
+                            hasMercy = true
+                            mercyText = "⚡ Walk-Off Mercy Watch: ${st.home.shortName} needs $neededForWalkOff ${if (neededForWalkOff == 1) "run" else "runs"} for ${activeRule.diff}-run mercy rule"
+                        }
+                    }
+                }
+            }
+        }
+
+        return TimeLimitAndMercyStatus(
+            hasActiveTimeAlert = hasTimeAlert,
+            timeBadgeText = timeBadge,
+            isNoNewInningReached = nniReached,
+            isDropDeadReached = dropReached,
+            elapsedMin = elapsedMin,
+            remainingNoNewInningMin = remNni,
+            hasMercyWatch = hasMercy,
+            mercyHeadline = mercyText,
+            runsNeededToExtend = neededToExtend,
+            runsNeededForWalkOffMercy = neededForWalkOff,
+        )
+    }
+
+    /**
+     * Builds the 100% real-data Plate Umpire Strike-Zone Consistency & "Expanded Corner" Report.
+     * Evaluates ONLY taken pitches (`BALL` and `CALLED_STRIKE`) where `pitchZone in 1..13`,
+     * never inventing or estimating coordinates for swings, fouls, or un-zoned (`pitchZone == 0`) pitches!
+     */
+    fun buildUmpireZoneConsistencyReport(
+        game: GameModel,
+    ): UmpireZoneConsistencyReport {
+        val zoneLabels = mapOf(
+            1 to "Up-Left (1)",
+            2 to "Up-Mid (2)",
+            3 to "Up-Right (3)",
+            4 to "Mid-Left (4)",
+            5 to "Heart (5)",
+            6 to "Mid-Right (6)",
+            7 to "Low-Left (7)",
+            8 to "Low-Mid (8)",
+            9 to "Low-Right (9)",
+            10 to "High Chase",
+            11 to "Low Dirt",
+            12 to "Inside Edge",
+            13 to "Outside Edge",
+        )
+        val strikeCounts = IntArray(14)
+        val ballCounts = IntArray(14)
+        var awayExpandedAgainst = 0
+        var homeExpandedAgainst = 0
+        var absTotal = 0
+        var absOverturns = 0
+
+        val running = mutableListOf<GameEvent>()
+        game.events.forEach { ev ->
+            if (ev.type == "PITCH" && ev.pitchZone in 1..13 && ev.call in setOf("BALL", "CALLED_STRIKE")) {
+                val snap = deriveGameState(game.copy(events = running.toList()))
+                if (ev.call == "CALLED_STRIKE") {
+                    strikeCounts[ev.pitchZone] += 1
+                    if (ev.pitchZone in 10..13) {
+                        if (snap.offenseKey == "away") awayExpandedAgainst += 1 else homeExpandedAgainst += 1
+                    }
+                } else {
+                    ballCounts[ev.pitchZone] += 1
+                }
+            } else if (ev.type == "PRO_EVENT" && ev.action == "ABS_CHALLENGE") {
+                absTotal += 1
+                if (ev.overturned) absOverturns += 1
+            }
+            running.add(ev)
+        }
+
+        val cells = (1..13).map { z ->
+            UmpireZoneCellStat(
+                zoneId = z,
+                zoneLabel = zoneLabels.getValue(z),
+                isRulebookStrikeZone = z in 1..9,
+                calledStrikes = strikeCounts[z],
+                calledBalls = ballCounts[z],
+            )
+        }
+
+        val inZoneStrikes = (1..9).sumOf { strikeCounts[it] }
+        val inZoneBalls = (1..9).sumOf { ballCounts[it] }
+        val inZoneTotal = inZoneStrikes + inZoneBalls
+
+        val shadowStrikes = (10..13).sumOf { strikeCounts[it] }
+        val shadowBalls = (10..13).sumOf { ballCounts[it] }
+        val shadowTotal = shadowStrikes + shadowBalls
+
+        val totalCharted = inZoneTotal + shadowTotal
+        val inZoneAccTxt = if (inZoneTotal > 0) "${((inZoneStrikes * 100.0) / inZoneTotal).roundToInt()}%" else "—"
+        val shadowDiscTxt = if (shadowTotal > 0) "${((shadowBalls * 100.0) / shadowTotal).roundToInt()}%" else "—"
+
+        val topExpandedZone = (10..13).maxByOrNull { strikeCounts[it] }?.takeIf { strikeCounts[it] > 0 }
+        val headline = when {
+            totalCharted == 0 ->
+                "0 zone-charted taken pitches yet — tap a 1–9 box or High/Low/In/Out chase pill before Ball or Called Strike to map this umpire's live zone."
+            topExpandedZone != null && strikeCounts[topExpandedZone] >= 2 ->
+                "Expanded ${zoneLabels.getValue(topExpandedZone)} (${strikeCounts[topExpandedZone]} called strikes off the plate — protect with 2 strikes!)"
+            inZoneBalls >= 2 && shadowStrikes == 0 ->
+                "Tight Zone ($inZoneBalls pitches inside Zones 1–9 called Balls — hitters can wait for middle-in)"
+            shadowStrikes == 1 ->
+                "Mostly True Zone (1 borderline call on ${zoneLabels.getValue(topExpandedZone ?: 13)})"
+            else ->
+                "True Rulebook Strike Zone ($inZoneAccTxt in-box strikes, 0 expanded chase calls)"
+        }
+
+        return UmpireZoneConsistencyReport(
+            totalChartedCalledPitches = totalCharted,
+            inZoneCalledStrikes = inZoneStrikes,
+            inZoneCalledBalls = inZoneBalls,
+            inZoneAccuracyPctText = inZoneAccTxt,
+            shadowExpandedStrikes = shadowStrikes,
+            shadowCalledBalls = shadowBalls,
+            shadowDisciplinePctText = shadowDiscTxt,
+            awayExpandedStrikesAgainst = awayExpandedAgainst,
+            homeExpandedStrikesAgainst = homeExpandedAgainst,
+            absChallengesTotal = absTotal,
+            absOverturns = absOverturns,
+            headlineTendency = headline,
+            zoneCells = cells,
+        )
+    }
+
+    /**
+     * Captures a rulebook-complete Suspended-Game Bookmark (`OBR 7.02` / Little League Reg X)
+     * so when a storm or darkness halts play, every runner, count, batter index, and Pitch Smart pitch count is preserved verbatim.
+     */
+    fun buildSuspendedGameBookmark(
+        game: GameModel,
+        st: DerivedGameState = deriveGameState(game),
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): SuspendedGameBookmark {
+        val stampFmt = java.text.SimpleDateFormat("MMM d, yyyy 'at' h:mm a", Locale.US)
+        val capturedAt = stampFmt.format(java.util.Date(nowEpochMs))
+        val innLabel = if (st.isOver) "Final" else "${if (st.half == "top") "▲ Top" else "▼ Bottom"} ${st.inning}"
+        val countOuts = "${st.balls} Balls • ${st.strikes} Strikes • ${st.outs} ${if (st.outs == 1) "Out" else "Outs"}"
+
+        val runnerParts = listOf(1 to "1B", 2 to "2B", 3 to "3B").mapNotNull { (b, lbl) ->
+            st.bases[b]?.let { r -> "$lbl: #${r.number} ${r.name}" }
+        }
+        val runnersText = if (runnerParts.isEmpty()) "Bases Empty" else runnerParts.joinToString("  •  ")
+
+        val currBatter = st.currentBatter?.let { "#${it.number} ${it.name} (${st.offense.shortName})" } ?: "—"
+        val nextAway = st.away.lineup.getOrNull(st.away.batterIdx % st.away.lineup.size.coerceAtLeast(1))
+            ?.let { "Slot #${(st.away.batterIdx % st.away.lineup.size) + 1}: #${it.number} ${it.name}" } ?: "—"
+        val nextHome = st.home.lineup.getOrNull(st.home.batterIdx % st.home.lineup.size.coerceAtLeast(1))
+            ?.let { "Slot #${(st.home.batterIdx % st.home.lineup.size) + 1}: #${it.number} ${it.name}" } ?: "—"
+
+        val pitcherLines = buildList {
+            listOf(st.away, st.home).forEach { side ->
+                side.pitcherOrder.mapNotNull { side.pitcherStats[it] }.forEach { ps ->
+                    val activeTag = if (side.defense["P"] == ps.playerId) " [ON MOUND]" else ""
+                    add("${side.shortName} #${ps.number} ${ps.name}$activeTag: ${formatIp(ps.outsRecorded)} IP • ${ps.pitches} Pitches (${ps.strikes}S) • ${ps.k}K / ${ps.bb}BB")
+                }
+            }
+        }
+
+        val elapsedLabel = if (st.firstPitchEpochMs > 0L) {
+            val mins = ((nowEpochMs - st.firstPitchEpochMs).coerceAtLeast(0L) / 60_000L).toInt()
+            "${mins / 60}h ${mins % 60}m elapsed since First Pitch"
+        } else {
+            "First-pitch clock not stamped"
+        }
+
+        val officialText = buildString {
+            appendLine("🔖 OFFICIAL SUSPENDED-GAME RECORD (OBR 7.02)")
+            appendLine("Captured: $capturedAt")
+            appendLine("Matchup: ${st.away.name} ${st.away.runs} @ ${st.home.name} ${st.home.runs} (${game.date} • ${game.location.ifBlank { "Ballpark" }})")
+            appendLine("R/H/E: ${st.away.shortName} ${st.away.runs}-${st.away.hits}-${st.away.errors}  |  ${st.home.shortName} ${st.home.runs}-${st.home.hits}-${st.home.errors}")
+            appendLine("Situation: $innLabel  •  $countOuts")
+            appendLine("Base Runners: $runnersText")
+            appendLine("At Bat: $currBatter")
+            appendLine("Due Up (${st.away.shortName}): $nextAway")
+            appendLine("Due Up (${st.home.shortName}): $nextHome")
+            appendLine("Game Clock: $elapsedLabel")
+            if (pitcherLines.isNotEmpty()) {
+                appendLine("Official Pitch Counts:")
+                pitcherLines.forEach { appendLine("  • $it") }
+            }
+        }.trim()
+
+        return SuspendedGameBookmark(
+            gameId = game.id,
+            capturedAtLabel = capturedAt,
+            dateIso = game.date,
+            location = game.location,
+            awayName = st.away.name,
+            homeName = st.home.name,
+            awayRuns = st.away.runs,
+            homeRuns = st.home.runs,
+            inningHalfLabel = innLabel,
+            countAndOutsLabel = countOuts,
+            runnersSummary = runnersText,
+            currentBatterLabel = currBatter,
+            nextDueAwayLabel = nextAway,
+            nextDueHomeLabel = nextHome,
+            pitchingLedgerLines = pitcherLines,
+            elapsedClockLabel = elapsedLabel,
+            shareableOfficialText = officialText,
         )
     }
 }

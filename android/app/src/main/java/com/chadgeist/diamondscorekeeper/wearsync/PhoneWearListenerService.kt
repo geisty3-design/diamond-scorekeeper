@@ -166,11 +166,39 @@ class PhoneWearListenerService : WearableListenerService() {
                     return
                 }
                 is VoiceScoreAction.Pitch -> {
-                    handleWatchCommand(JSONObject().put("cmd", "PITCH").put("call", act.call).toString())
+                    handleWatchCommand(
+                        JSONObject()
+                            .put("cmd", "PITCH")
+                            .put("call", act.call)
+                            .put("pitchType", act.pitchType)
+                            .put("velocityMph", act.velocityMph)
+                            .toString()
+                    )
                     return
                 }
                 is VoiceScoreAction.Play -> {
-                    handleWatchCommand(JSONObject().put("cmd", "QUICK_PLAY").put("code", act.code).toString())
+                    handleWatchCommand(
+                        JSONObject()
+                            .put("cmd", "QUICK_PLAY")
+                            .put("code", act.code)
+                            .put("zone", act.zone)
+                            .put("notation", act.notation)
+                            .toString()
+                    )
+                    return
+                }
+                is VoiceScoreAction.Runner -> {
+                    val runnerEv = BallparkAudioController.resolveRunnerVoiceEvent(act, prevDerived) ?: return
+                    val mutEvs = (game.events + runnerEv).toMutableList()
+                    val cand = game.copy(events = mutEvs, redoStack = emptyList(), updatedAt = System.currentTimeMillis())
+                    val der = ScoreEngine.deriveGameState(cand)
+                    val fin = if (der.isOver && cand.status != "final") cand.copy(status = "final") else cand
+                    dao.upsertGame(GameEntity.fromModel(fin))
+                    LiveScoreNotifier.update(applicationContext, der)
+                    val refreshed = dao.getAllGames().map { it.toModel() }
+                    PitchSmartArmWidgetProvider.pushArmBoard(applicationContext, refreshed, pitchRules)
+                    WearSyncBridge.pushGameStateToWatch(applicationContext, der, pitchRules, refreshed)
+                    if (liveCastOn) GamedayCastPublisher.publishSnapshotAsync(fin, der)
                     return
                 }
                 is VoiceScoreAction.Unrecognized -> return
@@ -180,13 +208,29 @@ class PhoneWearListenerService : WearableListenerService() {
         val newEvent: GameEvent = when (cmd) {
             "PITCH" -> {
                 BallparkDjController.autoFadeIfInningBreak()
-                GameEvent(type = "PITCH", call = obj.optString("call", "BALL"))
+                GameEvent(
+                    type = "PITCH",
+                    call = obj.optString("call", "BALL"),
+                    pitchType = obj.optString("pitchType", ""),
+                    velocityMph = obj.optInt("velocityMph", 0),
+                )
             }
             "FIRST_PITCH" -> GameEvent(type = "FIRST_PITCH_STAMP", epochMs = System.currentTimeMillis())
             "QUICK_PLAY" -> {
                 BallparkDjController.autoFadeIfInningBreak()
                 val code = obj.optString("code", "1B")
-                ScoreEngine.buildAutoPlayEvent(code, prevDerived, fromQuickMode = false)
+                val zone = obj.optString("zone", "")
+                val notation = obj.optString("notation", "")
+                val baseEv = ScoreEngine.buildAutoPlayEvent(code, prevDerived, fromQuickMode = false)
+                val coords = if (zone.isNotBlank()) {
+                    ScoreEngine.defaultSprayCoordsForZone(zone, code in setOf("2B", "3B", "HR"))
+                } else null
+                baseEv.copy(
+                    location = zone.ifBlank { baseEv.location },
+                    notation = notation.ifBlank { baseEv.notation },
+                    sprayX = coords?.first ?: baseEv.sprayX,
+                    sprayY = coords?.second ?: baseEv.sprayY,
+                )
             }
             "STEAL_LEAD" -> {
                 val leadBase = listOf(3, 2, 1).firstOrNull { prevDerived.bases[it] != null } ?: return

@@ -909,6 +909,8 @@ data class StandingsClubRow(
     val runsAgainst: Int,
     val runDiff: Int,
     val raPerGame: String,
+    val cappedRunDiff: Int = runDiff,
+    val tiebreakNote: String = "",
 )
 
 data class PlayerCareerCard(
@@ -1763,3 +1765,72 @@ data class YouthSkillProgressEntry(
         )
     }
 }
+
+// =============================================================================
+// v18.0.0 (WAVE 1): TIME-LIMIT & MERCY LIVE ALERTS, PLATE UMPIRE STRIKE-ZONE
+//                   CONSISTENCY REPORT, & SUSPENDED-GAME BOOKMARK SNAPSHOT
+// =============================================================================
+
+data class TimeLimitAndMercyStatus(
+    val hasActiveTimeAlert: Boolean = false,
+    val timeBadgeText: String = "",
+    val isNoNewInningReached: Boolean = false,
+    val isDropDeadReached: Boolean = false,
+    val elapsedMin: Int = 0,
+    val remainingNoNewInningMin: Int? = null,
+    val hasMercyWatch: Boolean = false,
+    val mercyHeadline: String = "",
+    val runsNeededToExtend: Int = 0,
+    val runsNeededForWalkOffMercy: Int = 0,
+) {
+    val hasAnyBanner: Boolean
+        get() = hasActiveTimeAlert || hasMercyWatch
+}
+
+data class UmpireZoneCellStat(
+    val zoneId: Int, // 1..9 rulebook box, 10=High, 11=Low, 12=Inside, 13=Outside
+    val zoneLabel: String,
+    val isRulebookStrikeZone: Boolean,
+    val calledStrikes: Int,
+    val calledBalls: Int,
+) {
+    val totalCalled: Int get() = calledStrikes + calledBalls
+    val calledStrikePctText: String
+        get() = if (totalCalled > 0) "${(calledStrikes * 100) / totalCalled}%" else "—"
+}
+
+data class UmpireZoneConsistencyReport(
+    val totalChartedCalledPitches: Int,
+    val inZoneCalledStrikes: Int,
+    val inZoneCalledBalls: Int,
+    val inZoneAccuracyPctText: String,
+    val shadowExpandedStrikes: Int,
+    val shadowCalledBalls: Int,
+    val shadowDisciplinePctText: String,
+    val awayExpandedStrikesAgainst: Int,
+    val homeExpandedStrikesAgainst: Int,
+    val absChallengesTotal: Int,
+    val absOverturns: Int,
+    val headlineTendency: String,
+    val zoneCells: List<UmpireZoneCellStat>,
+)
+
+data class SuspendedGameBookmark(
+    val gameId: String,
+    val capturedAtLabel: String,
+    val dateIso: String,
+    val location: String,
+    val awayName: String,
+    val homeName: String,
+    val awayRuns: Int,
+    val homeRuns: Int,
+    val inningHalfLabel: String,
+    val countAndOutsLabel: String,
+    val runnersSummary: String,
+    val currentBatterLabel: String,
+    val nextDueAwayLabel: String,
+    val nextDueHomeLabel: String,
+    val pitchingLedgerLines: List<String>,
+    val elapsedClockLabel: String,
+    val shareableOfficialText: String,
+)

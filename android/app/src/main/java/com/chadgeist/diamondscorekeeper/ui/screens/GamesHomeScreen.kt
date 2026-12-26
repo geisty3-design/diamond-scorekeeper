@@ -114,7 +114,9 @@ import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
 import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
 import com.chadgeist.diamondscorekeeper.ui.components.TeamCrestBadge
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
+import com.chadgeist.diamondscorekeeper.ui.components.TournamentPoolAndBracketSheet
 import com.chadgeist.diamondscorekeeper.ui.components.TryoutAndDraftSheet
+import com.chadgeist.diamondscorekeeper.ui.components.VaultBackupSheet
 import com.chadgeist.diamondscorekeeper.ui.components.YouthDiamondClinicSheet
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
@@ -158,6 +160,8 @@ fun GamesHomeScreen(
     var showMoreFieldTools by remember { mutableStateOf(false) }
     var showBoxPhotoImporter by remember { mutableStateOf(false) }
     var showYouthClinicSheet by remember { mutableStateOf(false) }
+    var showTournamentSheet by remember { mutableStateOf(false) }
+    var showVaultBackupSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.requestOpenRulebookSheet) {
         if (state.requestOpenRulebookSheet) {
@@ -436,6 +440,29 @@ fun GamesHomeScreen(
                         onClick = { showYouthClinicSheet = true },
                     )
                     SmallActionPill(
+                        text = "Tourney & Brackets",
+                        icon = Icons.Rounded.AccountTree,
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                        onClick = { showTournamentSheet = true },
+                    )
+                    SmallActionPill(
+                        text = "⚡ Lightning 30:00",
+                        icon = Icons.Rounded.Bolt,
+                        containerColor = StrikeAmber.copy(alpha = 0.28f),
+                        onClick = {
+                            fieldOpsInitialTab = "delay"
+                            showFieldOpsSheet = true
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Full-Vault .dskbackup",
+                        icon = Icons.Rounded.Download,
+                        containerColor = BallEmerald,
+                        contentColor = Turf950,
+                        onClick = { showVaultBackupSheet = true },
+                    )
+                    SmallActionPill(
                         text = "Merge Handoff",
                         icon = Icons.Rounded.SwapHoriz,
                         onClick = {
@@ -689,6 +716,14 @@ fun GamesHomeScreen(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(row.teamName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text("RF ${row.runsFor} • RA ${row.runsAgainst} (${row.raPerGame}/G)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            if (row.tiebreakNote.isNotBlank()) {
+                                                Text(
+                                                    text = "✓ ${row.tiebreakNote}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                )
+                                            }
                                         }
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1371,6 +1406,45 @@ fun GamesHomeScreen(
             onDeleteProgress = { vm.deleteYouthSkillProgress(it) },
             onToast = { vm.showToast(it) },
             onDismiss = { showYouthClinicSheet = false },
+        )
+    }
+
+    if (showTournamentSheet) {
+        TournamentPoolAndBracketSheet(
+            games = state.games,
+            teams = state.teams,
+            initialSeasonTag = selectedSeasonTag,
+            onAssignGameTournamentTag = { gId, tag, rnd -> vm.assignGameTournamentTag(gId, tag, rnd) },
+            onLaunchBracketMatchup = { node, tag ->
+                showTournamentSheet = false
+                vm.launchBracketMatchup(node, tag)
+            },
+            onOpenExistingGame = { gId ->
+                showTournamentSheet = false
+                vm.selectGame(gId, DiamondTab.LIVE)
+            },
+            onDismiss = { showTournamentSheet = false },
+        )
+    }
+
+    if (showVaultBackupSheet) {
+        VaultBackupSheet(
+            teamsCount = state.teams.size,
+            gamesCount = state.games.size,
+            onExportToUri = { uri ->
+                vm.exportFullVaultToUri(uri)
+                showVaultBackupSheet = false
+            },
+            onShareVaultFile = {
+                vm.shareFullVaultFile()
+                showVaultBackupSheet = false
+            },
+            onRestoreVault = { bundle, replaceAll ->
+                vm.restoreFullVault(bundle, replaceAll)
+                showVaultBackupSheet = false
+            },
+            onToast = { vm.showToast(it) },
+            onDismiss = { showVaultBackupSheet = false },
         )
     }
 }

@@ -52,11 +52,13 @@ import com.chadgeist.diamondscorekeeper.network.ScheduledProLineupEntry
 import com.chadgeist.diamondscorekeeper.util.AutopilotSyncScheduler
 import com.chadgeist.diamondscorekeeper.util.BallparkAudioController
 import com.chadgeist.diamondscorekeeper.util.BallparkDjController
+import com.chadgeist.diamondscorekeeper.util.DecodedVaultBundle
 import com.chadgeist.diamondscorekeeper.util.DugoutCoPilotSync
 import com.chadgeist.diamondscorekeeper.util.GameHandoffManager
 import com.chadgeist.diamondscorekeeper.util.GamedayCastPublisher
 import com.chadgeist.diamondscorekeeper.util.LiveScoreNotifier
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
+import com.chadgeist.diamondscorekeeper.util.VaultBackupManager
 import com.chadgeist.diamondscorekeeper.wearsync.WearSyncBridge
 import com.chadgeist.diamondscorekeeper.widget.DiamondScoreWidgetProvider
 import com.chadgeist.diamondscorekeeper.widget.PitchSmartArmWidgetProvider
@@ -2242,6 +2244,131 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         showToast("Imported ${game.away.shortName} @ ${game.home.shortName} box score & updated Pitch Smart!")
+    }
+
+    // ---- v18.0.0 (Wave 1): Non-Destructive Play Editor, Tournament Tagging & Full-Vault .dskbackup ----
+
+    fun editHistoricalPlayEvent(
+        evIndex: Int,
+        newCode: String,
+        newNotation: String,
+        newLocation: String,
+        newNote: String,
+        awardRbi: Boolean?,
+    ) {
+        val game = _state.value.activeGame ?: return
+        val updated = ScoreEngine.applyNonDestructivePlayEdit(
+            game = game,
+            evIndex = evIndex,
+            newCode = newCode,
+            newNotation = newNotation,
+            newLocation = newLocation,
+            newNote = newNote,
+            awardRbiOnScoredRuns = awardRbi,
+        )
+        val derived = ScoreEngine.deriveGameState(updated)
+        saveActiveGame(updated, derived)
+        showToast("Updated Play #${evIndex + 1} — box score & fielding stats recalculated!")
+    }
+
+    fun assignGameTournamentTag(
+        gameId: String,
+        seasonTag: String,
+        bracketRound: String,
+    ) {
+        val target = _state.value.games.find { it.id == gameId } ?: return
+        val updated = target.copy(
+            rules = target.rules.copy(
+                seasonTag = seasonTag.trim(),
+                bracketRound = bracketRound.trim(),
+            ),
+            updatedAt = System.currentTimeMillis(),
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.upsertGame(GameEntity.fromModel(updated))
+        }
+        showToast("Tagged ${updated.away.shortName} @ ${updated.home.shortName} → ${seasonTag.ifBlank { "Pool" }} ${bracketRound.ifBlank { "(Pool)" }}")
+    }
+
+    fun exportFullVaultToUri(targetUri: android.net.Uri) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val teams = dao.getAllTeams()
+                    val games = dao.getAllGames()
+                    val settings = dao.getAllSettings()
+                    val json = VaultBackupManager.encodeFullVaultJson(teams, games, settings)
+                    VaultBackupManager.writeVaultToUri(app, targetUri, json).getOrThrow()
+                    Triple(teams.size, games.size, settings.size)
+                }
+            }.onSuccess { (tCnt, gCnt, _) ->
+                showToast("Saved Full Vault (.dskbackup): $tCnt clubs & $gCnt games!")
+            }.onFailure { err ->
+                showToast("Vault export failed: ${err.message}")
+            }
+        }
+    }
+
+    fun shareFullVaultFile() {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val teams = dao.getAllTeams()
+                    val games = dao.getAllGames()
+                    val settings = dao.getAllSettings()
+                    VaultBackupManager.encodeFullVaultJson(teams, games, settings)
+                }
+            }.onSuccess { json ->
+                VaultBackupManager.shareVaultFile(app, json, ScoreEngine.todayIso())
+                    .onFailure { showToast("Share failed: ${it.message}") }
+            }.onFailure { err ->
+                showToast("Vault export failed: ${err.message}")
+            }
+        }
+    }
+
+    fun restoreFullVault(bundle: DecodedVaultBundle, replaceEntireVault: Boolean) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    if (replaceEntireVault) {
+                        dao.deleteAllTeams()
+                        dao.deleteAllGames()
+                        if (bundle.teams.isNotEmpty()) dao.upsertTeams(bundle.teams)
+                        if (bundle.games.isNotEmpty()) dao.upsertGames(bundle.games)
+                        if (bundle.settings.isNotEmpty()) dao.upsertSettings(bundle.settings)
+                    } else {
+                        if (bundle.teams.isNotEmpty()) dao.upsertTeams(bundle.teams)
+                        val localGamesById = dao.getAllGames().associateBy { it.id }
+                        val gamesToUpsert = bundle.games.filter { inc ->
+                            val cur = localGamesById[inc.id]
+                            cur == null || inc.updatedAt >= cur.updatedAt || inc.eventsJson.length >= cur.eventsJson.length
+                        }
+                        if (gamesToUpsert.isNotEmpty()) dao.upsertGames(gamesToUpsert)
+                        val localSettingKeys = dao.getAllSettings().map { it.key }.toSet()
+                        val safeSettings = bundle.settings.filter { it.key !in localSettingKeys || it.value.isNotBlank() }
+                        if (safeSettings.isNotEmpty()) dao.upsertSettings(safeSettings)
+                    }
+                    val refreshedGames = dao.getAllGames().map { it.toModel() }
+                    val rules = PitchRulesJson.decode(dao.getSetting("pitch_rules_json"))
+                    PitchSmartArmWidgetProvider.pushArmBoard(app, refreshedGames, rules)
+                    WearSyncBridge.pushLatestDatabaseGameToWatch(app)
+                }
+            }.onSuccess {
+                showToast(
+                    if (replaceEntireVault) {
+                        "Restored Full Vault: ${bundle.teams.size} clubs & ${bundle.games.size} games!"
+                    } else {
+                        "Smart-merged ${bundle.teams.size} clubs & ${bundle.games.size} games from .dskbackup!"
+                    }
+                )
+            }.onFailure { err ->
+                showToast("Vault restore error: ${err.message}")
+            }
+        }
     }
 
     fun importOrMergeGameHandoff(rawJson: String) {

@@ -85,6 +85,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
 import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
 import com.chadgeist.diamondscorekeeper.ui.components.TeamCrestBadge
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
+import com.chadgeist.diamondscorekeeper.ui.components.UmpireZoneReportSheet
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
 import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
@@ -108,6 +109,7 @@ fun ScorebookScreen(
     val st = state.activeDerived
     val context = LocalContext.current
     var showExportsSheet by remember { mutableStateOf(false) }
+    var showUmpireZoneSheet by remember { mutableStateOf(false) }
 
     if (game == null || st == null) {
         Column(
@@ -212,6 +214,12 @@ fun ScorebookScreen(
                     PdfScorebookExporter.generateAndSharePdf(context, game)
                         .onFailure { vm.showToast("PDF export error: ${it.message}") }
                 },
+            )
+            SmallActionPill(
+                text = "Ump Zone",
+                containerColor = Gold400,
+                contentColor = Turf950,
+                onClick = { showUmpireZoneSheet = true },
             )
             SmallActionPill(
                 text = "Exports",
@@ -666,6 +674,13 @@ fun ScorebookScreen(
                 }
             }
         }
+    }
+
+    if (showUmpireZoneSheet) {
+        UmpireZoneReportSheet(
+            game = game,
+            onDismiss = { showUmpireZoneSheet = false },
+        )
     }
 }
 

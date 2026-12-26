@@ -1088,4 +1088,177 @@ class ScoreEngineTest {
         val roundTrip = com.chadgeist.diamondscorekeeper.domain.YouthSkillProgressEntry.fromJson(progress.toJson())
         assertEquals("4.68s", roundTrip.latestValue)
     }
+
+    @Test
+    fun v180_wave1_nonDestructivePlayEdit_voiceParser_tourneyTiebreakers_mercyClock_umpireZone_suspendedGame_andVaultBackup() {
+        val baseRules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules.copy(
+            noNewInningMin = 105,
+            mercyRules = listOf(com.chadgeist.diamondscorekeeper.domain.MercyRule(inning = 4, diff = 10)),
+        )
+        val awaySide = sampleSide("Frontier Hawks", "FRN")
+        val homeSide = sampleSide("Valley Eagles", "VAL")
+
+        // 1. Non-Destructive Mid-Game Play Editor: flip Inning-1 1B -> ROE (E6) without undoing later plays!
+        val gInitial = GameModel(
+            id = "g_v18_edit",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = baseRules,
+            date = "2026-07-11",
+            location = "Frontier Field 1",
+            away = awaySide,
+            home = homeSide,
+            events = listOf(
+                GameEvent(type = "FIRST_PITCH_STAMP", epochMs = 1_000_000L),
+                GameEvent(type = "PLAY", code = "1B", notation = "1B", location = "SS", batterTo = 1),
+                GameEvent(type = "END_HALF"),
+                GameEvent(type = "PLAY", code = "2B", notation = "2B", location = "LCF", batterTo = 2),
+            ),
+        )
+        val beforeEdit = ScoreEngine.deriveGameState(gInitial)
+        assertEquals(1, beforeEdit.away.hits)
+        assertEquals(0, beforeEdit.home.errors)
+        assertEquals(1, beforeEdit.home.hits)
+
+        val gEdited = ScoreEngine.applyNonDestructivePlayEdit(
+            game = gInitial,
+            evIndex = 1,
+            newCode = "ROE",
+            newNotation = "E6",
+            newLocation = "SS",
+            newNote = "Scorer changed 1B to E6",
+        )
+        val afterEdit = ScoreEngine.deriveGameState(gEdited)
+        assertEquals(0, afterEdit.away.hits)
+        assertEquals(1, afterEdit.home.errors)
+        // Subsequent bottom-1st 2B remains completely intact!
+        assertEquals(1, afterEdit.home.hits)
+        val homeDefRows = ScoreEngine.buildGameDefensiveStats(gEdited, "home")
+        assertEquals(1, homeDefRows.first { it.playerId == homeSide.defense.getValue("SS") }.errors)
+
+        // 2. Upgraded Hands-Free Voice Scoring Parser & Runner Resolution
+        val vGo = com.chadgeist.diamondscorekeeper.util.BallparkAudioController.parseVoiceCommand("six to three")
+        assertTrue(vGo is com.chadgeist.diamondscorekeeper.util.VoiceScoreAction.Play)
+        assertEquals("6-3", (vGo as com.chadgeist.diamondscorekeeper.util.VoiceScoreAction.Play).notation)
+
+        val vDp = com.chadgeist.diamondscorekeeper.util.BallparkAudioController.parseVoiceCommand("four six three double play")
+        assertEquals("4-6-3", (vDp as com.chadgeist.diamondscorekeeper.util.VoiceScoreAction.Play).notation)
+
+        val vPitch = com.chadgeist.diamondscorekeeper.util.BallparkAudioController.parseVoiceCommand("fastball swinging strike 67")
+        assertTrue(vPitch is com.chadgeist.diamondscorekeeper.util.VoiceScoreAction.Pitch)
+        assertEquals("4SFB", (vPitch as com.chadgeist.diamondscorekeeper.util.VoiceScoreAction.Pitch).pitchType)
+        assertEquals(67, vPitch.velocityMph)
+
+        val vSteal = com.chadgeist.diamondscorekeeper.util.BallparkAudioController.parseVoiceCommand("runner steals second")
+        assertTrue(vSteal is com.chadgeist.diamondscorekeeper.util.VoiceScoreAction.Runner)
+        // Before END_HALF, runner is on 1B -> resolveRunnerVoiceEvent builds exact SB 1->2
+        val snapWithR1 = ScoreEngine.deriveGameState(gInitial.copy(events = gInitial.events.take(2)))
+        val sbEv = com.chadgeist.diamondscorekeeper.util.BallparkAudioController.resolveRunnerVoiceEvent(
+            vSteal as com.chadgeist.diamondscorekeeper.util.VoiceScoreAction.Runner,
+            snapWithR1,
+        )
+        assertNotNull(sbEv)
+        assertEquals("SB", sbEv!!.action)
+        assertEquals(2, sbEv.runnerMoves.first().to)
+
+        // 3. Tournament Pool-Play Official Tiebreaker Cascade (Win% -> H2H -> RA -> ±8 Capped Diff) & Bracket
+        assertTrue(ScoreEngine.buildChampionshipBracket(emptyList(), emptyList(), "SummerCup").isEmpty())
+        fun quickFinalGame(id: String, aName: String, aShort: String, aRuns: Int, hName: String, hShort: String, hRuns: Int): GameModel {
+            return GameModel(
+                id = id,
+                sport = "baseball",
+                presetId = "bb-ll-majors",
+                rules = baseRules.copy(seasonTag = "SummerCup"),
+                date = "2026-07-11",
+                status = "final",
+                away = sampleSide(aName, aShort),
+                home = sampleSide(hName, hShort),
+                events = listOf(
+                    GameEvent(type = "BOOTH_ADJUST", target = "AWAY_RUN", delta = aRuns),
+                    GameEvent(type = "BOOTH_ADJUST", target = "HOME_RUN", delta = hRuns),
+                    GameEvent(type = "END_GAME", note = "Final"),
+                ),
+            )
+        }
+        val poolGames = listOf(
+            // Team C goes 2-0 (including a 17-1 win capped to +8!)
+            quickFinalGame("pg1", "Cedar Sharks", "CED", 17, "Delta Cubs", "DEL", 1),
+            quickFinalGame("pg2", "Cedar Sharks", "CED", 5, "Alpha Hawks", "ALP", 4),
+            // Alpha Hawks (1-1) beats Bravo Bears (1-1) head-to-head 6-5, even though Bravo beats Delta 9-0 (fewer total RA for Bravo: 6 vs 9)
+            quickFinalGame("pg3", "Alpha Hawks", "ALP", 6, "Bravo Bears", "BRV", 5),
+            quickFinalGame("pg4", "Bravo Bears", "BRV", 9, "Delta Cubs", "DEL", 0),
+        )
+        val standings = ScoreEngine.buildTournamentStandings(poolGames, "SummerCup", maxRunDiffCap = 8, poolOnly = true)
+        assertEquals(listOf("CED", "ALP", "BRV", "DEL"), standings.map { it.shortName })
+        assertEquals(9, standings[0].cappedRunDiff) // +8 capped + +1 = +9 (instead of raw +17)
+        assertTrue(standings[1].tiebreakNote.contains("Won H2H"))
+
+        val bracket = ScoreEngine.buildChampionshipBracket(poolGames, emptyList(), "SummerCup", includeConsolation = true)
+        assertEquals(4, bracket.size) // SF1, SF2, CONSOL, CHAMP
+        assertEquals("CED", bracket[0].topSeed?.shortName)
+        assertEquals("DEL", bracket[0].bottomSeed?.shortName)
+
+        // 4. Time-Limit ("No New Inning") & Mercy Run-Rule Survival Alert
+        val mercyStateGame = gEdited.copy(
+            events = listOf(
+                GameEvent(type = "FIRST_PITCH_STAMP", epochMs = 1_000_000L),
+                GameEvent(type = "BOOTH_ADJUST", target = "HOME_RUN", delta = 11),
+                // Advance to Top 4
+                GameEvent(type = "END_HALF"), GameEvent(type = "END_HALF"),
+                GameEvent(type = "END_HALF"), GameEvent(type = "END_HALF"),
+                GameEvent(type = "END_HALF"), GameEvent(type = "END_HALF"),
+            ),
+        )
+        val mercySt = ScoreEngine.deriveGameState(mercyStateGame)
+        assertEquals(4, mercySt.inning)
+        assertEquals("top", mercySt.half)
+        val alertStatus = ScoreEngine.evaluateTimeLimitAndMercyStatus(
+            game = mercyStateGame,
+            st = mercySt,
+            nowEpochMs = 1_000_000L + 93L * 60_000L, // 93m elapsed -> 12m remaining until 105m cutoff
+        )
+        assertTrue(alertStatus.hasActiveTimeAlert)
+        assertEquals(12, alertStatus.remainingNoNewInningMin)
+        assertTrue(alertStatus.hasMercyWatch)
+        assertEquals(2, alertStatus.runsNeededToExtend) // Trailing 0-11 with 10-run rule -> needs 2 runs to reach 2-11 (9-run diff)
+
+        // 5. Plate Umpire Strike-Zone Consistency Report & Official Suspended-Game Bookmark
+        val emptyUmp = ScoreEngine.buildUmpireZoneConsistencyReport(gEdited)
+        assertEquals(0, emptyUmp.totalChartedCalledPitches)
+        assertEquals("—", emptyUmp.inZoneAccuracyPctText)
+
+        val zonedGame = gEdited.copy(
+            events = gEdited.events + listOf(
+                GameEvent(type = "PITCH", call = "CALLED_STRIKE", pitchZone = 5),
+                GameEvent(type = "PITCH", call = "CALLED_STRIKE", pitchZone = 6),
+                GameEvent(type = "PITCH", call = "CALLED_STRIKE", pitchZone = 9),
+                GameEvent(type = "PITCH", call = "BALL", pitchZone = 4),
+                GameEvent(type = "PITCH", call = "CALLED_STRIKE", pitchZone = 13),
+                GameEvent(type = "PITCH", call = "CALLED_STRIKE", pitchZone = 13),
+                GameEvent(type = "PRO_EVENT", action = "ABS_CHALLENGE", overturned = true),
+            ),
+        )
+        val umpReport = ScoreEngine.buildUmpireZoneConsistencyReport(zonedGame)
+        assertEquals(6, umpReport.totalChartedCalledPitches)
+        assertEquals("75%", umpReport.inZoneAccuracyPctText)
+        assertEquals(2, umpReport.shadowExpandedStrikes)
+        assertEquals(1, umpReport.absOverturns)
+        assertTrue(umpReport.headlineTendency.contains("Outside Edge"))
+
+        val bookmark = ScoreEngine.buildSuspendedGameBookmark(zonedGame, nowEpochMs = 1_000_000L + 45L * 60_000L)
+        assertTrue(bookmark.shareableOfficialText.contains("OFFICIAL SUSPENDED-GAME RECORD"))
+        assertTrue(bookmark.elapsedClockLabel.contains("45m"))
+
+        // 6. Full-Vault .dskbackup Lossless Round-Trip
+        val vaultJson = com.chadgeist.diamondscorekeeper.util.VaultBackupManager.encodeFullVaultJson(
+            teams = listOf(com.chadgeist.diamondscorekeeper.data.TeamEntity.fromModel(com.chadgeist.diamondscorekeeper.data.SeedData.starterTeams().first())),
+            games = listOf(com.chadgeist.diamondscorekeeper.data.GameEntity.fromModel(zonedGame)),
+            settings = listOf(com.chadgeist.diamondscorekeeper.data.SettingEntity("youth_skill_progress_json", "[]")),
+        )
+        val decodedVault = com.chadgeist.diamondscorekeeper.util.VaultBackupManager.decodeFullVaultJson(vaultJson).getOrThrow()
+        assertEquals(18, decodedVault.schemaVersion)
+        assertEquals(1, decodedVault.teams.size)
+        assertEquals(1, decodedVault.games.size)
+        assertEquals(1, decodedVault.settings.size)
+    }
 }
