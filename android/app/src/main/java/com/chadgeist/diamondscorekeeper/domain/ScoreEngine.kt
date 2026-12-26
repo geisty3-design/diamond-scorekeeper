@@ -5245,7 +5245,10 @@ object ScoreEngine {
         val countOuts = "${st.balls} Balls • ${st.strikes} Strikes • ${st.outs} ${if (st.outs == 1) "Out" else "Outs"}"
 
         val runnerParts = listOf(1 to "1B", 2 to "2B", 3 to "3B").mapNotNull { (b, lbl) ->
-            st.bases[b]?.let { r -> "$lbl: #${r.number} ${r.name}" }
+            st.bases[b]?.let { r ->
+                val pl = st.offense.findPlayer(r.playerId)
+                "$lbl: #${pl?.number ?: "?"} ${pl?.name ?: "Runner"}"
+            }
         }
         val runnersText = if (runnerParts.isEmpty()) "Bases Empty" else runnerParts.joinToString("  •  ")
 
