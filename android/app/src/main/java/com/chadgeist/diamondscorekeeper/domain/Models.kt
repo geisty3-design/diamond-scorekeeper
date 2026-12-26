@@ -1834,3 +1834,87 @@ data class SuspendedGameBookmark(
     val elapsedClockLabel: String,
     val shareableOfficialText: String,
 )
+
+// =============================================================================
+// v19.0.0 (WAVE 2): REMATCH SCOUTING CARD, OBR 6.03(b) & RE-ENTRY GUARDRAILS,
+//                   COURTESY RUNNER TRACKER, & DEFENSIVE SHIFT / DEPTH CARD
+// =============================================================================
+
+data class OpponentBatterRematchRow(
+    val playerId: String,
+    val number: String,
+    val name: String,
+    val bats: String,
+    val primaryPos: String,
+    val pa: Int,
+    val ab: Int,
+    val hits: Int,
+    val avgText: String,
+    val pullPct: Int,
+    val centerPct: Int,
+    val oppoPct: Int,
+    val sprayDirectionLabel: String,
+    val firstPitchSwingPctText: String,
+    val twoStrikeWhiffPctText: String,
+    val stealGreenLightText: String,
+    val dugoutPlanNote: String,
+)
+
+data class OpponentRematchScoutingCard(
+    val teamId: String,
+    val teamName: String,
+    val shortName: String,
+    val colorHex: String,
+    val priorGamesAnalysed: Int,
+    val totalTrackedPa: Int,
+    val rows: List<OpponentBatterRematchRow>,
+)
+
+data class LineupSubLegalityCheck(
+    val isAllowed: Boolean,
+    val hasRulebookWarning: Boolean,
+    val badgeText: String,
+    val warningExplanation: String,
+)
+
+data class BattingOutOfOrderResolution(
+    val properSlotIdx: Int,
+    val properBatterLabel: String,
+    val improperSlotIdx: Int,
+    val improperBatterLabel: String,
+    val timing: String, // "DURING_AB" | "APPEALED_BEFORE_NEXT_PITCH" | "AFTER_NEXT_PITCH"
+    val recordProperBatterOut: Boolean,
+    val nextProperSlotIdx: Int,
+    val nextProperBatterLabel: String,
+    val rulingHeadline: String,
+    val rulingExplanation: String,
+)
+
+data class RunnerReplacementCandidate(
+    val player: LineupSlot,
+    val crEligible: Boolean,
+    val isRecommendedCr: Boolean,
+    val crBadgeText: String,
+    val prEligible: Boolean,
+)
+
+data class RunnerReplacementGuidance(
+    val runnerOnBase: LineupSlot?,
+    val runnerDefensiveRole: String, // "P" | "C" | ""
+    val isBatteryCourtesyEligible: Boolean,
+    val ruleSummaryBanner: String,
+    val candidates: List<RunnerReplacementCandidate>,
+)
+
+data class DefensivePositioningCard(
+    val batterLabel: String,
+    val batterHand: String,
+    val situationLabel: String,
+    val infieldAlignment: String,
+    val outfieldAlignment: String,
+    val coachingRationale: String,
+    val hasRealSprayHistory: Boolean,
+    val spraySummaryText: String,
+    val defenderNormalizedCoords: Map<String, Pair<Float, Float>>,
+    val historicalSprayPoints: List<SprayPoint>,
+)

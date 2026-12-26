@@ -1,6 +1,7 @@
 package com.chadgeist.diamondscorekeeper.util
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -66,6 +67,8 @@ object BallparkDjController {
     private var masterGain: Float = 1.0f
     @Volatile
     private var inningBreakPlaying: Boolean = false
+    @Volatile
+    private var walkupAutoFadeEligible: Boolean = false
 
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
@@ -75,6 +78,15 @@ object BallparkDjController {
 
     fun labelForWalkup(theme: String): String =
         WALKUP_OPTIONS.find { it.first == theme }?.second ?: "No Walk-Up"
+
+    fun takePersistableReadPermission(context: Context, uri: Uri) {
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
+    }
 
     fun playBatterWalkup(context: Context, batter: LineupSlot) {
         val theme = batter.walkupTheme
@@ -86,28 +98,43 @@ object BallparkDjController {
                 label = "Walk-Up: #${batter.number} ${batter.name}",
                 startSec = batter.walkupStartSec,
                 maxSeconds = batter.walkupDurationSec.coerceIn(6, 25),
+                isWalkup = true,
             )
         } else {
             val cleanKey = if (theme == "custom") "hype_beat" else theme
             playStinger(context, cleanKey, customLabel = "Walk-Up: #${batter.number} ${batter.name}")
+            walkupAutoFadeEligible = true
         }
     }
 
     /**
      * Full BallparkDJ Bluetooth Dugout Experience:
-     * Drops the custom MP3 at the player's chorus start timestamp, lets the intro hit for 1.5s,
-     * auto-ducks music volume to 22% while the Stadium PA Announcer calls the batter, then swells & fades out.
+     * Plays the custom .MP3/.M4A clip from `walkupStartSec` and either ducks smoothly under
+     * the PA voice intro or fades directly into the PA voice intro (`fadeThenPa = true`).
      */
     fun playFullWalkupWithPaIntro(
         context: Context,
         teamName: String,
         batter: LineupSlot,
+        fadeThenPa: Boolean = false,
     ) {
         if (batter.walkupTheme.isNotBlank()) {
-            playBatterWalkup(context, batter)
-            scope.launch {
-                delay(1450L)
-                BallparkAudioController.announceBatter(context, teamName, batter)
+            if (fadeThenPa) {
+                playBatterWalkup(context, batter)
+                val waitMs = ((batter.walkupDurationSec.coerceIn(6, 20) - 2) * 1000L).coerceAtLeast(3500L)
+                scope.launch {
+                    delay(waitMs)
+                    if (_isPlaying.value) {
+                        fadeOutAndStopInternal()
+                    }
+                    BallparkAudioController.announceBatter(context, teamName, batter)
+                }
+            } else {
+                playBatterWalkup(context, batter)
+                scope.launch {
+                    delay(1450L)
+                    BallparkAudioController.announceBatter(context, teamName, batter)
+                }
             }
         } else {
             BallparkAudioController.announceBatter(context, teamName, batter)
@@ -120,8 +147,10 @@ object BallparkDjController {
         label: String = "Custom Walk-Up Clip",
         startSec: Int = 0,
         maxSeconds: Int = 12,
+        isWalkup: Boolean = true,
     ) {
         stopImmediate()
+        walkupAutoFadeEligible = isWalkup
         playbackJob = scope.launch {
             runCatching {
                 val uri = Uri.parse(uriStr)
@@ -228,8 +257,9 @@ object BallparkDjController {
     }
 
     fun autoFadeIfInningBreak() {
-        if (inningBreakPlaying && _isPlaying.value) {
+        if ((inningBreakPlaying || walkupAutoFadeEligible) && _isPlaying.value) {
             inningBreakPlaying = false
+            walkupAutoFadeEligible = false
             fadeOutAndStop()
         }
     }
@@ -272,6 +302,7 @@ object BallparkDjController {
         activeTrack = null
         masterGain = 1.0f
         inningBreakPlaying = false
+        walkupAutoFadeEligible = false
         _isPlaying.value = false
         _nowPlaying.value = ""
     }

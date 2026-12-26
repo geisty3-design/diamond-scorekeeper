@@ -168,45 +168,75 @@ object FieldOpsReference {
     )
 
     fun checkBatLegality(
-        leagueCode: String,   // "LL_MAJORS" | "LL_5070_JR" | "USSSA" | "NFHS_HS" | "FASTPITCH"
+        leagueCode: String,   // "LL_MAJORS" | "LL_5070_JR" | "CAL_RIPKEN" | "PONY" | "USSSA" | "NFHS_HS" | "WOOD_ONLY" | "FASTPITCH"
         stampCode: String,    // "USABAT" | "USSSA_115" | "BBCOR" | "WOOD" | "FP_120"
         dropWeight: Int,      // e.g. -10, -8, -5, -3
+        barrelCode: String = "2_5_8", // "2_1_4" | "2_5_8" | "2_3_4"
     ): BatLegalityResult {
+        if (barrelCode == "2_3_4" && leagueCode in setOf("LL_MAJORS", "LL_5070_JR", "CAL_RIPKEN", "PONY", "NFHS_HS", "FASTPITCH")) {
+            return BatLegalityResult(
+                isLegal = false,
+                headline = "✕ ILLEGAL 2 3/4\" BIG BARREL FOR THIS DIVISION!",
+                explanation = "2 3/4\" big-barrel bats are only permitted in USSSA Travel Baseball — Little League, Cal Ripken, PONY, and NFHS cap baseball barrels at 2 5/8\" (and Fastpitch at 2 1/4\").",
+                penaltyIfIllegal = "Remove bat before stepping into the batter's box to avoid automatic out / coach restriction penalties.",
+            )
+        }
         return when (leagueCode) {
-            "LL_MAJORS" -> {
+            "LL_MAJORS", "CAL_RIPKEN" -> {
+                val divTitle = if (leagueCode == "CAL_RIPKEN") "CAL RIPKEN / BABE RUTH (12U)" else "LITTLE LEAGUE (46/60)"
                 val ok = stampCode == "USABAT" || stampCode == "WOOD"
                 if (ok) {
                     BatLegalityResult(
                         isLegal = true,
-                        headline = "✓ LEGAL FOR LITTLE LEAGUE (46/60)",
-                        explanation = "USABat and one-piece solid wood bats (up to 2 5/8\" barrel, max 33\" length) are approved for Little League Minors & Majors.",
+                        headline = "✓ LEGAL FOR $divTitle",
+                        explanation = "USABat and one-piece solid wood bats (up to 2 5/8\" barrel) are approved.",
                         penaltyIfIllegal = "",
                     )
                 } else {
                     BatLegalityResult(
                         isLegal = false,
-                        headline = "✕ ILLEGAL BAT IN LITTLE LEAGUE!",
-                        explanation = "USSSA 1.15 BPF, BBCOR (in Majors/below without USABat stamp), and Fastpitch bats are strictly banned in Little League Majors & Minors.",
-                        penaltyIfIllegal = "LL Rule 6.06(d): Once batter enters box, defense may elect batter OUT or take play result; bat removed + manager loses 1 adult base coach (2nd offense = manager ejected).",
+                        headline = "✕ ILLEGAL BAT IN $divTitle!",
+                        explanation = "USSSA 1.15 BPF, BBCOR (in 12U/Majors without USABat stamp), and Fastpitch bats are strictly prohibited.",
+                        penaltyIfIllegal = "Rule 6.06(d): Once batter enters box, defense may elect batter OUT or take play result; bat removed from game.",
                     )
                 }
             }
 
-            "LL_5070_JR" -> {
+            "LL_5070_JR", "PONY" -> {
+                val divTitle = if (leagueCode == "PONY") "PONY BASEBALL (13U/14U)" else "LL 50/70 & JUNIOR LEAGUE"
                 val ok = stampCode in setOf("USABAT", "BBCOR", "WOOD")
                 if (ok) {
                     BatLegalityResult(
                         isLegal = true,
-                        headline = "✓ LEGAL FOR LL 50/70 & JUNIOR LEAGUE",
-                        explanation = "USABat, BBCOR .50, and Wood bats (up to 2 5/8\" barrel, max 34\" length) are legal. (Note: Senior League requires BBCOR .50 -3 or Wood ONLY).",
+                        headline = "✓ LEGAL FOR $divTitle",
+                        explanation = "USABat, BBCOR .50, and Wood bats (up to 2 5/8\" barrel, max 34\" length) are legal.",
                         penaltyIfIllegal = "",
                     )
                 } else {
                     BatLegalityResult(
                         isLegal = false,
-                        headline = "✕ ILLEGAL BAT IN LL 50/70 & JUNIORS",
-                        explanation = "USSSA 1.15 BPF thumbprint bats are NOT legal in Little League Intermediate 50/70 or Junior League.",
-                        penaltyIfIllegal = "LL Rule 6.06(d): Illegal bat penalty — defense option of Out or play result + adult base-coach penalty.",
+                        headline = "✕ ILLEGAL BAT IN $divTitle",
+                        explanation = "USSSA 1.15 BPF thumbprint bats are NOT legal in $divTitle.",
+                        penaltyIfIllegal = "Illegal bat penalty — defense option of Out or play result + bat removed.",
+                    )
+                }
+            }
+
+            "WOOD_ONLY" -> {
+                val ok = stampCode == "WOOD"
+                if (ok) {
+                    BatLegalityResult(
+                        isLegal = true,
+                        headline = "✓ LEGAL FOR WOOD-BAT TOURNAMENT",
+                        explanation = "Solid 1-piece wood (or tournament-approved composite wood with BBCOR/wood certification) is ready for play.",
+                        penaltyIfIllegal = "",
+                    )
+                } else {
+                    BatLegalityResult(
+                        isLegal = false,
+                        headline = "✕ ALLOY / COMPOSITE BARREL NOT PERMITTED",
+                        explanation = "Wood-bat tournaments prohibit USABat, USSSA 1.15, and metal BBCOR barrels.",
+                        penaltyIfIllegal = "Batter declared out upon entering box and bat removed from dugout.",
                     )
                 }
             }
@@ -383,5 +413,16 @@ object FieldOpsReference {
         "pm_courtesy" to "🏃 Courtesy Runner Rule Confirmed (P & C • 2 Outs / Last Out)",
         "pm_deadball" to "🚧 Out-of-Play Lines Confirmed (Dugouts, Fence Gaps, Overhang)",
         "pm_mercy" to "⚖️ Per-Inning Run Cap & Mercy Rule Confirmed (15/3 • 10/4 • 8/5)",
+    )
+
+    val PRE_GAME_EQUIPMENT_SAFETY_CHECKLIST: List<Pair<String, String>> = listOf(
+        "safe_helmets" to "⛑️ Batting Helmets: NOCSAE stamp intact, double earflaps, zero cracks/missing foam, C-flaps factory-mounted",
+        "safe_catcher" to "🛡️ Catcher Gear: Dangling throat guard attached (mandatory in LL/youth even on hockey masks!), ear coverage & chest protector",
+        "safe_bats" to "🏏 Bat Rack Inspection: Correct league barrel stamp, no dents/rattles/flat spots, tight endcaps & intact grip tape",
+        "safe_cleats" to "👟 Footwear Check: Molded/rubber cleats only for 12U & 46/60 turf mounds (metal spikes only in 13U+ where permitted)",
+        "safe_bases" to "⬜ Field & Bases: Breakaway/disengaging bases seated flush, double 1B (if used), zero exposed anchor stakes",
+        "safe_jewelry" to "⌚ Player Check: Dangling jewelry removed, medical alert tags taped, hard casts/splints padded & cleared",
+        "safe_cup" to "🧤 Protective Cup & Heart Guard: Verified for all catchers & youth infielders/pitchers per league safety code",
+        "safe_aed" to "🚑 Emergency Readiness: First-aid ice packs in dugout, complex AED location & lightning shelter noted",
     )
 }

@@ -616,12 +616,18 @@ private fun OfflineRulebookTab() {
 
 @Composable
 private fun BatLegalityCheckerTab() {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences(GEAR_PREFS, Context.MODE_PRIVATE) }
     var league by remember { mutableStateOf("LL_MAJORS") }
     var stamp by remember { mutableStateOf("USABAT") }
     var drop by remember { mutableIntStateOf(-10) }
+    var barrel by remember { mutableStateOf("2_5_8") }
+    var safetyChecked by remember {
+        mutableStateOf(prefs.getStringSet("safety_checked_ids", emptySet())?.toSet() ?: emptySet())
+    }
 
-    val res = remember(league, stamp, drop) {
-        FieldOpsReference.checkBatLegality(league, stamp, drop)
+    val res = remember(league, stamp, drop, barrel) {
+        FieldOpsReference.checkBatLegality(league, stamp, drop, barrel)
     }
 
     Text("1. League / Tournament Ruleset", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold)
@@ -631,12 +637,22 @@ private fun BatLegalityCheckerTab() {
     ) {
         listOf(
             "LL_MAJORS" to "Little League (46/60)",
+            "CAL_RIPKEN" to "Cal Ripken / Babe Ruth",
             "LL_5070_JR" to "LL 50/70 & Junior",
+            "PONY" to "PONY (13U/14U)",
             "USSSA" to "USSSA Travel",
             "NFHS_HS" to "NFHS High School",
+            "WOOD_ONLY" to "Wood-Bat Tourney",
             "FASTPITCH" to "Fastpitch Softball",
         ).forEach { (code, lbl) ->
-            FilterChip(selected = league == code, onClick = { league = code }, label = { Text(lbl) })
+            FilterChip(
+                selected = league == code,
+                onClick = {
+                    league = code
+                    if (code == "FASTPITCH") barrel = "2_1_4"
+                },
+                label = { Text(lbl) },
+            )
         }
     }
 
@@ -650,13 +666,25 @@ private fun BatLegalityCheckerTab() {
             "USSSA_115" to "USSSA 1.15 BPF",
             "BBCOR" to "BBCOR .50",
             "WOOD" to "1-Piece Wood",
-            "FP_120" to "Fastpitch 1.20 / ASA",
+            "FP_120" to "Fastpitch 1.20 / USA",
         ).forEach { (code, lbl) ->
             FilterChip(selected = stamp == code, onClick = { stamp = code }, label = { Text(lbl) })
         }
     }
 
-    Text("3. Length-to-Weight Drop", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold)
+    Text("3. Barrel Diameter & Length-to-Weight Drop", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold)
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        listOf(
+            "2_1_4" to "2 1/4\" Barrel",
+            "2_5_8" to "2 5/8\" Standard",
+            "2_3_4" to "2 3/4\" Big Barrel",
+        ).forEach { (bCode, lbl) ->
+            FilterChip(selected = barrel == bCode, onClick = { barrel = bCode }, label = { Text(lbl) })
+        }
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(-12, -10, -8, -5, -3).forEach { d ->
             FilterChip(selected = drop == d, onClick = { drop = d }, label = { Text("$d") })
@@ -688,6 +716,80 @@ private fun BatLegalityCheckerTab() {
                 color = Gold400,
                 fontWeight = FontWeight.Bold,
             )
+        }
+    }
+
+    // 4. Pre-Game Equipment & Dugout Safety Inspection Card
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Pre-Game Gear & Field Safety (${safetyChecked.size}/${FieldOpsReference.PRE_GAME_EQUIPMENT_SAFETY_CHECKLIST.size})",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.ExtraBold,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SmallActionPill(
+                text = "Reset",
+                icon = Icons.Rounded.Refresh,
+                onClick = {
+                    safetyChecked = emptySet()
+                    prefs.edit().putStringSet("safety_checked_ids", emptySet()).apply()
+                },
+            )
+            SmallActionPill(
+                text = "Share Sign-Off",
+                icon = Icons.Rounded.Share,
+                containerColor = Gold400,
+                contentColor = Turf950,
+                onClick = {
+                    val txt = buildString {
+                        appendLine("🛡️ PRE-GAME EQUIPMENT & DUGOUT SAFETY INSPECTION (${safetyChecked.size}/${FieldOpsReference.PRE_GAME_EQUIPMENT_SAFETY_CHECKLIST.size} VERIFIED)")
+                        FieldOpsReference.PRE_GAME_EQUIPMENT_SAFETY_CHECKLIST.forEach { (id, lbl) ->
+                            appendLine("${if (id in safetyChecked) "[✓]" else "[ ]"} $lbl")
+                        }
+                    }.trim()
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, txt)
+                    }
+                    context.startActivity(Intent.createChooser(send, "Share Safety Inspection Sign-Off"))
+                },
+            )
+        }
+    }
+
+    FieldOpsReference.PRE_GAME_EQUIPMENT_SAFETY_CHECKLIST.forEach { (id, label) ->
+        val checked = id in safetyChecked
+        TonalListTile(
+            onClick = {
+                val next = if (checked) safetyChecked - id else safetyChecked + id
+                safetyChecked = next
+                prefs.edit().putStringSet("safety_checked_ids", next).apply()
+            },
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Checkbox(
+                    checked = checked,
+                    onCheckedChange = { on ->
+                        val next = if (on) safetyChecked + id else safetyChecked - id
+                        safetyChecked = next
+                        prefs.edit().putStringSet("safety_checked_ids", next).apply()
+                    },
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = if (checked) FontWeight.Normal else FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }

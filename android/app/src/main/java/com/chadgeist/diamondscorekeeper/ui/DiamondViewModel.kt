@@ -163,6 +163,7 @@ data class DiamondUiState(
     val isLoadingFarmStandouts: Boolean = false,
     val paAnnouncerEnabled: Boolean = false,
     val djAutoWalkupEnabled: Boolean = true,
+    val walkupFadeIntoPaEnabled: Boolean = false,
     val inningBreakMusicEnabled: Boolean = false,
     val liveCastEnabled: Boolean = false,
     val activeRecordingUri: String = "",
@@ -298,6 +299,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         lastAutopilotSyncNote = lastSyncNote,
                         paAnnouncerEnabled = (settingsMap["pa_announcer"] ?: "false") == "true",
                         djAutoWalkupEnabled = (settingsMap["dj_auto_walkup"] ?: "true") != "false",
+                        walkupFadeIntoPaEnabled = (settingsMap["walkup_fade_into_pa"] ?: "false") == "true",
                         inningBreakMusicEnabled = (settingsMap["inning_break_music"] ?: "false") == "true",
                         liveCastEnabled = (settingsMap["live_cast_enabled"] ?: "false") == "true",
                         scheduledTeamEvents = schedEvents,
@@ -1191,6 +1193,58 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         showToast(if (next) "Between-Innings Dugout Bumper ON (Auto-fades on 1st pitch)" else "Between-Innings Bumper OFF")
     }
 
+    fun toggleWalkupFadeIntoPa() {
+        val next = !_state.value.walkupFadeIntoPaEnabled
+        _state.update { it.copy(walkupFadeIntoPaEnabled = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("walkup_fade_into_pa", next.toString()))
+        }
+        showToast(if (next) "Walk-Up Song will fade smoothly into PA Intro" else "Walk-Up Song will duck under PA Intro")
+    }
+
+    fun assignActiveBatterCustomWalkup(
+        uriStr: String,
+        startSec: Int = 0,
+        durationSec: Int = 10,
+    ) {
+        val game = _state.value.activeGame ?: return
+        val st = _state.value.activeDerived ?: return
+        val cb = st.currentBatter ?: return
+
+        fun patchSetup(setup: com.chadgeist.diamondscorekeeper.domain.GameSideSetup): com.chadgeist.diamondscorekeeper.domain.GameSideSetup {
+            return setup.copy(
+                lineup = setup.lineup.map { sl ->
+                    if (sl.playerId == cb.playerId) sl.copy(walkupTheme = "custom", walkupUri = uriStr, walkupStartSec = startSec, walkupDurationSec = durationSec) else sl
+                },
+                roster = setup.roster.map { sl ->
+                    if (sl.playerId == cb.playerId) sl.copy(walkupTheme = "custom", walkupUri = uriStr, walkupStartSec = startSec, walkupDurationSec = durationSec) else sl
+                },
+            )
+        }
+
+        val updatedGame = if (st.offenseKey == "away") {
+            game.copy(away = patchSetup(game.away), updatedAt = System.currentTimeMillis())
+        } else {
+            game.copy(home = patchSetup(game.home), updatedAt = System.currentTimeMillis())
+        }
+        val derived = ScoreEngine.deriveGameState(updatedGame)
+        saveActiveGame(updatedGame, derived)
+
+        val teamId = if (st.offenseKey == "away") game.away.teamId else game.home.teamId
+        val savedTeam = _state.value.teams.find { it.id == teamId }
+        if (savedTeam != null) {
+            val updatedPlayers = savedTeam.players.map { pl ->
+                if (pl.id == cb.playerId) {
+                    pl.copy(walkupTheme = "custom", walkupUri = uriStr, walkupStartSec = startSec, walkupDurationSec = durationSec)
+                } else pl
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                dao.upsertTeam(TeamEntity.fromModel(savedTeam.copy(players = updatedPlayers)))
+            }
+        }
+        showToast("Attached custom .MP3/.M4A walk-up to #${cb.number} ${cb.name}!")
+    }
+
     fun toggleLiveCast() {
         val next = !_state.value.liveCastEnabled
         _state.update { it.copy(liveCastEnabled = next) }
@@ -1680,7 +1734,12 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             if (nextBatter != null) {
                 when {
                     _state.value.djAutoWalkupEnabled && _state.value.paAnnouncerEnabled && nextBatter.walkupTheme.isNotBlank() -> {
-                        BallparkDjController.playFullWalkupWithPaIntro(getApplication(), derived.offense.name, nextBatter)
+                        BallparkDjController.playFullWalkupWithPaIntro(
+                            context = getApplication(),
+                            teamName = derived.offense.name,
+                            batter = nextBatter,
+                            fadeThenPa = _state.value.walkupFadeIntoPaEnabled,
+                        )
                     }
                     _state.value.djAutoWalkupEnabled && nextBatter.walkupTheme.isNotBlank() -> {
                         BallparkDjController.playBatterWalkup(getApplication(), nextBatter)

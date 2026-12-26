@@ -1261,4 +1261,186 @@ class ScoreEngineTest {
         assertEquals(1, decodedVault.games.size)
         assertEquals(1, decodedVault.settings.size)
     }
+
+    @Test
+    fun v190_wave2_rematchScoutingCard_obr603bAndReEntry_courtesyRunner_defensiveShift_batSafety_andCustomWalkup() {
+        val llRules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules
+        // sampleSide places Batter 1 at "C" and Batter 2 at "1B" — let's swap so Batter 2 is the Catcher ("C")!
+        val baseAway = sampleSide("Frontier Hawks", "FRN")
+        val awayWithCatcherSlot2 = baseAway.copy(
+            teamId = "tm_FRN",
+            defense = baseAway.defense.toMutableMap().apply {
+                put("1B", "FRN_p1")
+                put("C", "FRN_p2")
+            },
+        )
+        val homeSide = sampleSide("Valley Eagles", "VAL")
+
+        val frnTeam = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_FRN",
+            name = "Frontier Hawks",
+            shortName = "FRN",
+            players = awayWithCatcherSlot2.lineup.map { sl ->
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel(
+                    id = sl.playerId,
+                    number = sl.number,
+                    name = sl.name,
+                    bats = "R",
+                    primaryPos = awayWithCatcherSlot2.defense.entries.firstOrNull { it.value == sl.playerId }?.key ?: "DH",
+                    walkupTheme = "custom",
+                    walkupUri = "content://media/external/audio/media/77",
+                    walkupStartSec = 32,
+                    walkupDurationSec = 12,
+                )
+            },
+        )
+
+        // 1. Custom .MP3/.M4A Walk-Up Metadata Lossless JSON Round-Trip
+        val rtPlayer = com.chadgeist.diamondscorekeeper.domain.PlayerModel.fromJson(frnTeam.players.first().toJson())
+        assertEquals("custom", rtPlayer.walkupTheme)
+        assertEquals("content://media/external/audio/media/77", rtPlayer.walkupUri)
+        assertEquals(32, rtPlayer.walkupStartSec)
+        assertEquals(12, rtPlayer.walkupDurationSec)
+
+        // 2. 1-Page Opponent Rematch Scouting Card: 0 prior games -> honest "—" everywhere
+        val emptyScout = ScoreEngine.buildOpponentRematchScoutingCard(frnTeam, emptyList())
+        assertEquals(0, emptyScout.priorGamesAnalysed)
+        assertTrue(emptyScout.rows.all { it.avgText == "—" && it.sprayDirectionLabel == "—" && it.dugoutPlanNote == "No prior at-bats recorded" })
+
+        // Score 1 real game:
+        // - Batter #1 swings 0-0 (FOUL), thengrounds out 6-3 to LF-side (SS) -> becomes Last Batted Out!
+        // - Batter #2 (Catcher "C"!) takes 0-0 CALLED_STRIKE, fouls 0-1, then pulls a 1B to LF and steals 2B!
+        val rematchGame = GameModel(
+            id = "g_v19_real",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = llRules,
+            date = "2026-07-13",
+            away = awayWithCatcherSlot2,
+            home = homeSide,
+            events = listOf(
+                GameEvent(type = "PITCH", call = "FOUL"),
+                GameEvent(type = "PLAY", code = "GO", notation = "6-3", location = "SS", batterOut = true),
+                GameEvent(type = "PITCH", call = "CALLED_STRIKE"),
+                GameEvent(type = "PITCH", call = "FOUL"),
+                GameEvent(type = "PLAY", code = "1B", notation = "1B", location = "LF", batterTo = 1),
+            ),
+        )
+        val liveStAfterCatcherSingle = ScoreEngine.deriveGameState(rematchGame)
+
+        // 3. Courtesy Runner (CR) Eligibility: Batter #2 ("C") is on 1B, Batter #1 ("FRN_p1") made the Last Batted Out!
+        val crGuidance = ScoreEngine.buildRunnerReplacementOptions(rematchGame, liveStAfterCatcherSingle, baseNum = 1)
+        assertTrue(crGuidance.isBatteryCourtesyEligible)
+        assertEquals("C", crGuidance.runnerDefensiveRole)
+        val topCr = crGuidance.candidates.first()
+        assertEquals("FRN_p1", topCr.player.playerId)
+        assertTrue(topCr.isRecommendedCr)
+        assertTrue(topCr.crBadgeText.contains("LAST OUT"))
+        // Active Pitcher ("FRN_sp") is NOT eligible to courtesy-run for Catcher
+        assertTrue(crGuidance.candidates.none { it.player.playerId == "FRN_sp" && it.crEligible })
+
+        // Add a stolen base for Batter #2 and verify Rematch Scouting Card numbers
+        val rematchGameWithSb = rematchGame.copy(
+            events = rematchGame.events + GameEvent(
+                type = "RUNNER_EVENT",
+                action = "SB",
+                runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(from = 1, to = 2, out = false)),
+            ),
+        )
+        val realScout = ScoreEngine.buildOpponentRematchScoutingCard(frnTeam, listOf(rematchGameWithSb))
+        assertEquals(1, realScout.priorGamesAnalysed)
+        val b1Scout = realScout.rows.first { it.playerId == "FRN_p1" }
+        assertEquals("100%", b1Scout.firstPitchSwingPctText)
+        val b2Scout = realScout.rows.first { it.playerId == "FRN_p2" }
+        assertEquals("1.000", b2Scout.avgText)
+        assertEquals("Pull LF (100%)", b2Scout.sprayDirectionLabel)
+        assertEquals("0%", b2Scout.firstPitchSwingPctText)
+        assertEquals("0%", b2Scout.twoStrikeWhiffPctText)
+        assertEquals("1/1 SB", b2Scout.stealGreenLightText)
+        // Un-faced Batter #9 still renders honest "—"
+        assertEquals("—", realScout.rows.last().avgText)
+
+        // 4. OBR 6.03(b) Batting-Out-of-Order Solver & Lineup Re-Entry Guardrail
+        // Currently Batter #3 (slotIdx = 2) is Proper Batter; suppose Slot #5 (idx = 4) batted improperly:
+        val booAppealed = ScoreEngine.resolveBattingOutOfOrderAppeal(
+            st = liveStAfterCatcherSingle,
+            improperSlotIdx = 4,
+            timing = "APPEALED_BEFORE_NEXT_PITCH",
+        )
+        assertEquals(2, booAppealed.properSlotIdx)
+        assertTrue(booAppealed.recordProperBatterOut)
+        assertEquals(3, booAppealed.nextProperSlotIdx) // Slot #4 follows Proper Batter Slot #3!
+
+        val booLegalized = ScoreEngine.resolveBattingOutOfOrderAppeal(
+            st = liveStAfterCatcherSingle,
+            improperSlotIdx = 4,
+            timing = "AFTER_NEXT_PITCH",
+        )
+        assertFalse(booLegalized.recordProperBatterOut)
+        assertEquals(5, booLegalized.nextProperSlotIdx) // Slot #6 follows legalized Improper Batter Slot #5!
+
+        // Pro no-re-entry rule blocks burned starter; NFHS/youth re-entry warns on wrong slot & approves original slot
+        val proRules = Presets.RULE_PRESETS.first { it.id == "mlb-regular" }.rules
+        val subbedGamePro = GameModel(
+            id = "g_v19_sub_pro",
+            sport = "baseball",
+            presetId = "mlb-regular",
+            rules = proRules,
+            date = "2026-07-13",
+            away = baseAway,
+            home = homeSide,
+            events = listOf(
+                GameEvent(type = "LINEUP_SUB", side = "away", mode = "sub", slotIdx = 0, subPlayer = LineupSlot("FRN_bench1", "99", "Bench Guy", 24)),
+            ),
+        )
+        val stPro = ScoreEngine.deriveGameState(subbedGamePro)
+        val proBlock = ScoreEngine.evaluateLineupSubLegality(subbedGamePro, stPro, "away", 0, "FRN_p1")
+        assertFalse(proBlock.isAllowed)
+        assertEquals("ILLEGAL RE-ENTRY", proBlock.badgeText)
+
+        val hsRules = llRules.copy(lineupMode = "standard9", allowReEntry = true, proRules = false)
+        val subbedGameHs = subbedGamePro.copy(rules = hsRules)
+        val stHs = ScoreEngine.deriveGameState(subbedGameHs)
+        val wrongSlotCheck = ScoreEngine.evaluateLineupSubLegality(subbedGameHs, stHs, "away", 3, "FRN_p1")
+        assertTrue(wrongSlotCheck.hasRulebookWarning)
+        val origSlotCheck = ScoreEngine.evaluateLineupSubLegality(subbedGameHs, stHs, "away", 0, "FRN_p1")
+        assertTrue(origSlotCheck.isAllowed)
+        assertFalse(origSlotCheck.hasRulebookWarning)
+
+        // 5. Interactive Defensive Shift & Outfield Depth Card (Tie game Bot 6, R3, 1 Out -> Infield In + Shallow OF)
+        val lateClutchGame = GameModel(
+            id = "g_v19_shift",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = llRules,
+            date = "2026-07-13",
+            away = baseAway,
+            home = homeSide,
+            events = listOf(
+                // Advance 11 half-innings to Bot 6 (0-0 tie), put R3 with 1 out
+                GameEvent(type = "END_HALF"), GameEvent(type = "END_HALF"),
+                GameEvent(type = "END_HALF"), GameEvent(type = "END_HALF"),
+                GameEvent(type = "END_HALF"), GameEvent(type = "END_HALF"),
+                GameEvent(type = "END_HALF"), GameEvent(type = "END_HALF"),
+                GameEvent(type = "END_HALF"), GameEvent(type = "END_HALF"),
+                GameEvent(type = "END_HALF"),
+                GameEvent(type = "PLAY", code = "3B", batterTo = 3),
+                GameEvent(type = "PLAY", code = "K", batterOut = true),
+            ),
+        )
+        val clutchSt = ScoreEngine.deriveGameState(lateClutchGame)
+        assertEquals(6, clutchSt.inning)
+        assertEquals("bottom", clutchSt.half)
+        val shiftCard = ScoreEngine.buildDefensivePositioningCard(clutchSt, emptyList())
+        assertTrue(shiftCard.infieldAlignment.contains("INFIELD IN"))
+        assertTrue(shiftCard.outfieldAlignment.contains("SHALLOW"))
+        assertEquals(9, shiftCard.defenderNormalizedCoords.size)
+
+        // 6. Bat-Stamp Barrel Check & Pre-Game Equipment Safety Checklist
+        assertEquals(8, com.chadgeist.diamondscorekeeper.domain.FieldOpsReference.PRE_GAME_EQUIPMENT_SAFETY_CHECKLIST.size)
+        val illegalBigBarrel = com.chadgeist.diamondscorekeeper.domain.FieldOpsReference.checkBatLegality("LL_MAJORS", "USABAT", -10, "2_3_4")
+        assertFalse(illegalBigBarrel.isLegal)
+        val legalCalRipken = com.chadgeist.diamondscorekeeper.domain.FieldOpsReference.checkBatLegality("CAL_RIPKEN", "USABAT", -10, "2_5_8")
+        assertTrue(legalCalRipken.isLegal)
+    }
 }

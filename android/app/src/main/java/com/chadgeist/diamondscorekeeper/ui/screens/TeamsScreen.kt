@@ -101,6 +101,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.LineupOptimizerSheet
 import com.chadgeist.diamondscorekeeper.ui.components.MechanicsTelestratorSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
+import com.chadgeist.diamondscorekeeper.ui.components.OpponentScoutingCardSheet
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
 import com.chadgeist.diamondscorekeeper.ui.components.RadialStatGauge
@@ -174,6 +175,7 @@ fun TeamsScreen(
     var tryoutInitialTab by remember { mutableStateOf("tryout") }
     var showClubToolsDrawer by remember { mutableStateOf(false) }
     var showYouthClinic by remember { mutableStateOf(false) }
+    var showRematchScoutCard by remember { mutableStateOf(false) }
 
     val orgSections = remember(filteredTeams, state.favoriteMlbIds) {
         ScoreEngine.groupTeamsByOrganization(filteredTeams, state.favoriteMlbIds)
@@ -285,6 +287,14 @@ fun TeamsScreen(
                             tryoutInitialTab = "expenses"
                             showTryoutAndDraft = true
                         },
+                    )
+                    SmallActionPill(
+                        text = "Rematch Scout (.PNG)",
+                        icon = Icons.Rounded.PictureAsPdf,
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                        enabled = selectedTeam != null,
+                        onClick = { showRematchScoutCard = true },
                     )
                     SmallActionPill(
                         text = "Scouting PDF",
@@ -833,6 +843,17 @@ fun TeamsScreen(
             onDeleteProgress = { vm.deleteYouthSkillProgress(it) },
             onToast = { vm.showToast(it) },
             onDismiss = { showYouthClinic = false },
+        )
+    }
+
+    if (showRematchScoutCard) {
+        OpponentScoutingCardSheet(
+            teams = state.teams,
+            allGames = state.games,
+            favoriteMlbIds = state.favoriteMlbIds,
+            initialTeamId = selectedTeam?.id.orEmpty(),
+            onToast = { vm.showToast(it) },
+            onDismiss = { showRematchScoutCard = false },
         )
     }
 
@@ -2379,6 +2400,25 @@ private fun PlayerEditorSheet(
                             walkupDurationSec = walkupDurationSec,
                         )
                         BallparkDjController.playFullWalkupWithPaIntro(context, teamName, previewSlot)
+                    },
+                )
+                SmallActionPill(
+                    text = "🎤 Fade → PA",
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    onClick = {
+                        val previewSlot = LineupSlot(
+                            playerId = tempId,
+                            number = number.ifBlank { "7" },
+                            name = name.ifBlank { "Batter" },
+                            primaryPos = primaryPos,
+                            startPos = primaryPos,
+                            walkupTheme = walkupTheme,
+                            walkupUri = walkupUri,
+                            walkupStartSec = walkupStartSec,
+                            walkupDurationSec = walkupDurationSec,
+                        )
+                        BallparkDjController.playFullWalkupWithPaIntro(context, teamName, previewSlot, fadeThenPa = true)
                     },
                 )
                 SmallActionPill(

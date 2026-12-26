@@ -5311,4 +5311,639 @@ object ScoreEngine {
             shareableOfficialText = officialText,
         )
     }
+
+    // =========================================================================
+    // v19.0.0 (WAVE 2): 1-PAGE OPPONENT REMATCH SCOUTING CARD, OBR 6.03(b) &
+    //                   RE-ENTRY GUARDRAILS, COURTESY RUNNER ELIGIBILITY, AND
+    //                   INTERACTIVE DEFENSIVE SHIFT & OUTFIELD DEPTH ENGINE
+    // =========================================================================
+
+    /**
+     * Builds a 1-Page Dugout Rematch Scouting Card for [opponentTeam] strictly from 100% real
+     * prior games in [allGames]. Players with 0 prior PAs render honest `"—"` across all rate columns!
+     */
+    fun buildOpponentRematchScoutingCard(
+        opponentTeam: TeamModel,
+        allGames: List<GameModel>,
+    ): OpponentRematchScoutingCard {
+        val relevantGames = allGames.filter { g ->
+            g.away.teamId == opponentTeam.id ||
+                g.home.teamId == opponentTeam.id ||
+                g.away.name.equals(opponentTeam.name, ignoreCase = true) ||
+                g.home.name.equals(opponentTeam.name, ignoreCase = true)
+        }
+
+        class RematchAcc(
+            val player: PlayerModel,
+            var pa: Int = 0,
+            var ab: Int = 0,
+            var hits: Int = 0,
+            var k: Int = 0,
+            var twoStrikePas: Int = 0,
+            var firstPitchTrackedPas: Int = 0,
+            var firstPitchSwings: Int = 0,
+            var leftBalls: Int = 0,
+            var centerBalls: Int = 0,
+            var rightBalls: Int = 0,
+            var sb: Int = 0,
+            var cs: Int = 0,
+            var timesOn1BOr2B: Int = 0,
+        )
+
+        val accByPid = linkedMapOf<String, RematchAcc>()
+        opponentTeam.players.forEach { pl ->
+            accByPid[pl.id] = RematchAcc(pl)
+        }
+
+        fun findAcc(slot: LineupSlot?): RematchAcc? {
+            if (slot == null) return null
+            accByPid[slot.playerId]?.let { return it }
+            return accByPid.values.firstOrNull {
+                it.player.name.equals(slot.name.trim(), ignoreCase = true) ||
+                    (it.player.number == slot.number && slot.number.isNotBlank())
+            }
+        }
+
+        var totalTeamPa = 0
+
+        relevantGames.forEach { g ->
+            val oppSideKey = when {
+                g.away.teamId == opponentTeam.id || g.away.name.equals(opponentTeam.name, ignoreCase = true) -> "away"
+                else -> "home"
+            }
+            val running = mutableListOf<GameEvent>()
+            var activePaBatterId = ""
+            var sawZeroZeroPitch = false
+            var swungOnZeroZero = false
+            var reachedTwoStrikesInPa = false
+
+            g.events.forEach { ev ->
+                val snap = deriveGameState(g.copy(events = running.toList()))
+                if (snap.offenseKey == oppSideKey) {
+                    val cb = snap.currentBatter
+                    if (cb != null && cb.playerId != activePaBatterId) {
+                        activePaBatterId = cb.playerId
+                        sawZeroZeroPitch = false
+                        swungOnZeroZero = false
+                        reachedTwoStrikesInPa = false
+                    }
+                    if (snap.strikes >= 2) reachedTwoStrikesInPa = true
+
+                    if (ev.type == "PITCH") {
+                        if (snap.balls == 0 && snap.strikes == 0 && !sawZeroZeroPitch) {
+                            sawZeroZeroPitch = true
+                            if (ev.call in setOf("SWINGING_STRIKE", "FOUL", "FOUL_BUNT")) {
+                                swungOnZeroZero = true
+                            }
+                        }
+                        // Check if this pitch itself completes a walk or strikeout
+                        val snapNext = deriveGameState(g.copy(events = running + ev))
+                        val paCompletedByPitch = snapNext.offenseKey != oppSideKey ||
+                            snapNext.currentBatter?.playerId != cb?.playerId ||
+                            (snapNext.balls == 0 && snapNext.strikes == 0 && (snap.balls == 3 || snap.strikes == 2))
+                        if (paCompletedByPitch) {
+                            findAcc(cb)?.let { acc ->
+                                acc.pa += 1
+                                totalTeamPa += 1
+                                if (sawZeroZeroPitch) {
+                                    acc.firstPitchTrackedPas += 1
+                                    if (swungOnZeroZero) acc.firstPitchSwings += 1
+                                }
+                                if (ev.call in setOf("CALLED_STRIKE", "SWINGING_STRIKE") && snap.strikes == 2) {
+                                    acc.ab += 1
+                                    acc.k += 1
+                                    acc.twoStrikePas += 1
+                                } else if (ev.call == "BALL" && snap.balls == 3) {
+                                    acc.timesOn1BOr2B += 1
+                                    if (reachedTwoStrikesInPa) acc.twoStrikePas += 1
+                                }
+                            }
+                            activePaBatterId = ""
+                        }
+                    } else if (ev.type == "PLAY") {
+                        if (snap.balls == 0 && snap.strikes == 0 && !sawZeroZeroPitch && !ev.fromQuickMode) {
+                            sawZeroZeroPitch = true
+                            if (ev.code !in setOf("BB", "IBB", "HBP", "CI")) {
+                                swungOnZeroZero = true
+                            }
+                        }
+                        findAcc(cb)?.let { acc ->
+                            acc.pa += 1
+                            totalTeamPa += 1
+                            if (sawZeroZeroPitch) {
+                                acc.firstPitchTrackedPas += 1
+                                if (swungOnZeroZero) acc.firstPitchSwings += 1
+                            }
+                            val isNonAb = ev.code in setOf("BB", "IBB", "HBP", "SAC", "SF", "CI")
+                            if (!isNonAb) acc.ab += 1
+                            if (ev.code in setOf("1B", "BUNT1B", "2B", "3B", "HR")) acc.hits += 1
+                            if (ev.code in setOf("K", "KC", "D3K")) {
+                                acc.k += 1
+                                acc.twoStrikePas += 1
+                            } else if (reachedTwoStrikesInPa) {
+                                acc.twoStrikePas += 1
+                            }
+                            if (ev.batterTo in 1..2 && !ev.batterOut) {
+                                acc.timesOn1BOr2B += 1
+                            }
+
+                            // Charted spray direction (only when sprayX or location was actually recorded!)
+                            val sx = ev.sprayX ?: if (ev.location.isNotBlank()) {
+                                defaultSprayCoordsForZone(ev.location, ev.code in setOf("2B", "3B", "HR")).first
+                            } else null
+                            if (sx != null && ev.code !in setOf("BB", "IBB", "HBP", "K", "KC", "D3K", "CI")) {
+                                when {
+                                    sx < 0.42f -> acc.leftBalls += 1
+                                    sx > 0.58f -> acc.rightBalls += 1
+                                    else -> acc.centerBalls += 1
+                                }
+                            }
+                        }
+                        activePaBatterId = ""
+                    } else if (ev.type == "RUNNER_EVENT" && ev.action in setOf("SB", "CS")) {
+                        ev.runnerMoves.forEach { mv ->
+                            val occ = snap.bases[mv.from]
+                            val rSlot = snap.offense.findPlayer(occ?.playerId)
+                            findAcc(rSlot)?.let { acc ->
+                                if (ev.action == "SB" && !mv.out) acc.sb += 1 else if (mv.out) acc.cs += 1
+                            }
+                        }
+                    }
+                }
+                running.add(ev)
+            }
+        }
+
+        val rows = accByPid.values.map { acc ->
+            val pl = acc.player
+            val avgTxt = if (acc.ab > 0) fmtRate(acc.hits.toDouble(), acc.ab.toDouble()) else "—"
+            val bip = acc.leftBalls + acc.centerBalls + acc.rightBalls
+            val isLefty = pl.bats.trim().uppercase() == "L"
+            val pullCnt = if (isLefty) acc.rightBalls else acc.leftBalls
+            val oppoCnt = if (isLefty) acc.leftBalls else acc.rightBalls
+            val pullPct = if (bip > 0) ((pullCnt * 100.0) / bip).roundToInt() else 0
+            val ctrPct = if (bip > 0) ((acc.centerBalls * 100.0) / bip).roundToInt() else 0
+            val oppoPct = if (bip > 0) (100 - pullPct - ctrPct).coerceAtLeast(0) else 0
+
+            val sprayLbl = when {
+                bip == 0 -> "—"
+                pullPct >= 55 -> if (isLefty) "Pull RF ($pullPct%)" else "Pull LF ($pullPct%)"
+                oppoPct >= 50 -> if (isLefty) "Oppo LF ($oppoPct%)" else "Oppo RF ($oppoPct%)"
+                ctrPct >= 50 -> "Middle ($ctrPct%)"
+                else -> "All Fields"
+            }
+
+            val fpSwingTxt = if (acc.firstPitchTrackedPas > 0) {
+                "${((acc.firstPitchSwings * 100.0) / acc.firstPitchTrackedPas).roundToInt()}%"
+            } else "—"
+
+            val twoKWhiffTxt = if (acc.twoStrikePas > 0) {
+                "${((acc.k * 100.0) / acc.twoStrikePas).roundToInt()}%"
+            } else "—"
+
+            val stealTxt = when {
+                acc.sb + acc.cs > 0 -> "${acc.sb}/${acc.sb + acc.cs} SB"
+                acc.pa > 0 && acc.timesOn1BOr2B > 0 -> "0 Att"
+                else -> "—"
+            }
+
+            val planCue = when {
+                acc.pa == 0 -> "No prior at-bats recorded"
+                acc.sb >= 2 && sprayLbl.startsWith("Pull") -> "$sprayLbl • High Steal Threat ($stealTxt)"
+                acc.sb >= 2 -> "Hold Close on 1B ($stealTxt)"
+                acc.firstPitchTrackedPas >= 2 && (acc.firstPitchSwings * 100) / acc.firstPitchTrackedPas >= 65 ->
+                    "1st-Pitch Ambush ($fpSwingTxt) — Start Chase Edge"
+                acc.twoStrikePas >= 2 && acc.k == 0 -> "Tough 2-Strike Contact • $sprayLbl"
+                sprayLbl != "—" -> "Align: $sprayLbl"
+                else -> "${acc.hits}-for-${acc.ab} in ${acc.pa} PA"
+            }
+
+            OpponentBatterRematchRow(
+                playerId = pl.id,
+                number = pl.number,
+                name = pl.name,
+                bats = pl.bats,
+                primaryPos = pl.primaryPos.ifBlank { "UTIL" },
+                pa = acc.pa,
+                ab = acc.ab,
+                hits = acc.hits,
+                avgText = avgTxt,
+                pullPct = pullPct,
+                centerPct = ctrPct,
+                oppoPct = oppoPct,
+                sprayDirectionLabel = sprayLbl,
+                firstPitchSwingPctText = fpSwingTxt,
+                twoStrikeWhiffPctText = twoKWhiffTxt,
+                stealGreenLightText = stealTxt,
+                dugoutPlanNote = planCue,
+            )
+        }
+
+        return OpponentRematchScoutingCard(
+            teamId = opponentTeam.id,
+            teamName = opponentTeam.name,
+            shortName = opponentTeam.shortName,
+            colorHex = opponentTeam.colorHex,
+            priorGamesAnalysed = relevantGames.size,
+            totalTrackedPa = totalTeamPa,
+            rows = rows,
+        )
+    }
+
+    /**
+     * Evaluates Official Baseball / NFHS / Little League / Fastpitch DP-FLEX lineup substitution legality
+     * so coaches get an instant rulebook warning before committing an illegal re-entry!
+     */
+    fun evaluateLineupSubLegality(
+        game: GameModel,
+        st: DerivedGameState,
+        sideKey: String,
+        slotIdx: Int,
+        candidatePlayerId: String,
+    ): LineupSubLegalityCheck {
+        val side = if (sideKey == "away") st.away else st.home
+        val setup = if (sideKey == "away") game.away else game.home
+        val inActiveLineupIdx = side.lineup.indexOfFirst { it.playerId == candidatePlayerId }
+        if (inActiveLineupIdx >= 0 && inActiveLineupIdx != slotIdx) {
+            return LineupSubLegalityCheck(
+                isAllowed = false,
+                hasRulebookWarning = true,
+                badgeText = "IN LINEUP (#${inActiveLineupIdx + 1})",
+                warningExplanation = "Player is already active in batting order slot #${inActiveLineupIdx + 1}.",
+            )
+        }
+
+        val wasBurned = candidatePlayerId in side.burnedIds
+        if (wasBurned && !st.rules.allowReEntry) {
+            return LineupSubLegalityCheck(
+                isAllowed = false,
+                hasRulebookWarning = true,
+                badgeText = "ILLEGAL RE-ENTRY",
+                warningExplanation = "Rulebook Block: Re-entry is disabled for this ruleset (MLB/MiLB/OBR) and this player was already removed.",
+            )
+        }
+
+        val origStarterSlot = setup.lineup.indexOfFirst { it.playerId == candidatePlayerId }
+        if (wasBurned && st.rules.allowReEntry && st.rules.lineupMode != "continuous") {
+            if (origStarterSlot < 0) {
+                return LineupSubLegalityCheck(
+                    isAllowed = true,
+                    hasRulebookWarning = true,
+                    badgeText = "⚠ SUB RE-ENTRY",
+                    warningExplanation = "NFHS / Youth Re-Entry Warning: Only original starters may re-enter after being removed; non-starters burn once.",
+                )
+            } else if (origStarterSlot != slotIdx) {
+                return LineupSubLegalityCheck(
+                    isAllowed = true,
+                    hasRulebookWarning = true,
+                    badgeText = "⚠ ORIG SLOT #${origStarterSlot + 1}",
+                    warningExplanation = "Re-Entry Slot Rule: Returning starter must re-enter into their original batting order slot (#${origStarterSlot + 1}), not slot #${slotIdx + 1}.",
+                )
+            } else {
+                return LineupSubLegalityCheck(
+                    isAllowed = true,
+                    hasRulebookWarning = false,
+                    badgeText = "✓ STARTER RE-ENTRY",
+                    warningExplanation = "Legal starter re-entry into original batting slot #${origStarterSlot + 1}.",
+                )
+            }
+        }
+
+        if (st.rules.lineupMode == "dpflex") {
+            val candSlot = side.roster.find { it.playerId == candidatePlayerId }
+            if (candSlot?.isFlexOnly == true) {
+                return LineupSubLegalityCheck(
+                    isAllowed = true,
+                    hasRulebookWarning = false,
+                    badgeText = "FLEX → DP SLOT",
+                    warningExplanation = "Fastpitch DP/FLEX: Putting the FLEX into the DP's batting slot compresses the active lineup from 10 to 9 until the DP re-enters.",
+                )
+            }
+        }
+
+        return LineupSubLegalityCheck(
+            isAllowed = true,
+            hasRulebookWarning = false,
+            badgeText = "✓ LEGAL SUB",
+            warningExplanation = "",
+        )
+    }
+
+    /**
+     * Exact OBR 6.03(b) / Little League 6.07 / NFHS 7-1-2 Batting-Out-of-Order (BOO) Appeal Resolver!
+     */
+    fun resolveBattingOutOfOrderAppeal(
+        st: DerivedGameState,
+        improperSlotIdx: Int,
+        timing: String, // "DURING_AB" | "APPEALED_BEFORE_NEXT_PITCH" | "AFTER_NEXT_PITCH"
+    ): BattingOutOfOrderResolution {
+        val lineup = st.offense.lineup
+        val size = lineup.size.coerceAtLeast(1)
+        val properIdx = st.offense.batterIdx % size
+        val impIdx = improperSlotIdx.coerceIn(0, size - 1)
+        val properPl = lineup.getOrNull(properIdx)
+        val impPl = lineup.getOrNull(impIdx)
+
+        val properLbl = properPl?.let { "Slot #${properIdx + 1} (#${it.number} ${it.name})" } ?: "Slot #${properIdx + 1}"
+        val impLbl = impPl?.let { "Slot #${impIdx + 1} (#${it.number} ${it.name})" } ?: "Slot #${impIdx + 1}"
+
+        return when (timing) {
+            "DURING_AB" -> {
+                BattingOutOfOrderResolution(
+                    properSlotIdx = properIdx,
+                    properBatterLabel = properLbl,
+                    improperSlotIdx = impIdx,
+                    improperBatterLabel = impLbl,
+                    timing = timing,
+                    recordProperBatterOut = false,
+                    nextProperSlotIdx = properIdx,
+                    nextProperBatterLabel = properLbl,
+                    rulingHeadline = "NO OUT — Proper Batter Takes Over ${st.balls}-${st.strikes} Count",
+                    rulingExplanation = "OBR 6.03(b)(1): Discovered mid-at-bat! $properLbl steps into the box immediately and assumes the existing ${st.balls}-${st.strikes} count. Any stolen base or wild pitch advance during the improper AB stays legal.",
+                )
+            }
+            "AFTER_NEXT_PITCH" -> {
+                val legalizedNextIdx = (impIdx + 1) % size
+                val nextPl = lineup.getOrNull(legalizedNextIdx)
+                val nextLbl = nextPl?.let { "Slot #${legalizedNextIdx + 1} (#${it.number} ${it.name})" } ?: "Slot #${legalizedNextIdx + 1}"
+                BattingOutOfOrderResolution(
+                    properSlotIdx = properIdx,
+                    properBatterLabel = properLbl,
+                    improperSlotIdx = impIdx,
+                    improperBatterLabel = impLbl,
+                    timing = timing,
+                    recordProperBatterOut = false,
+                    nextProperSlotIdx = legalizedNextIdx,
+                    nextProperBatterLabel = nextLbl,
+                    rulingHeadline = "APPEAL TOO LATE — Improper Batter Legalized!",
+                    rulingExplanation = "OBR 6.03(b)(3): Once a pitch or play has been made after the improper AB, $impLbl's turn at bat becomes completely legal! The batting order now continues with $nextLbl.",
+                )
+            }
+            else -> { // APPEALED_BEFORE_NEXT_PITCH
+                val nextAfterProperIdx = (properIdx + 1) % size
+                val nextPl = lineup.getOrNull(nextAfterProperIdx)
+                val nextLbl = nextPl?.let { "Slot #${nextAfterProperIdx + 1} (#${it.number} ${it.name})" } ?: "Slot #${nextAfterProperIdx + 1}"
+                BattingOutOfOrderResolution(
+                    properSlotIdx = properIdx,
+                    properBatterLabel = properLbl,
+                    improperSlotIdx = impIdx,
+                    improperBatterLabel = impLbl,
+                    timing = "APPEALED_BEFORE_NEXT_PITCH",
+                    recordProperBatterOut = true,
+                    nextProperSlotIdx = nextAfterProperIdx,
+                    nextProperBatterLabel = nextLbl,
+                    rulingHeadline = "PROPER BATTER OUT ($properLbl) • Next Up: $nextLbl",
+                    rulingExplanation = "OBR 6.03(b)(2) / LL 6.07: Defense appealed after $impLbl finished batting but BEFORE the next pitch. The PROPER batter ($properLbl) is declared OUT, all advances caused by $impLbl's batted ball/walk are nullified, and the batter immediately following the PROPER batter ($nextLbl) bats next!",
+                )
+            }
+        }
+    }
+
+    /**
+     * Evaluates Courtesy Runner (`CR` for Pitcher/Catcher) & Pinch Runner (`PR`) eligibility
+     * for the runner currently occupying [baseNum], identifying the Last Batted Out (for Continuous lineups)
+     * and Unused Bench Subs (for NFHS / Standard 9 / DP-FLEX lineups).
+     */
+    fun buildRunnerReplacementOptions(
+        game: GameModel,
+        st: DerivedGameState,
+        baseNum: Int,
+    ): RunnerReplacementGuidance {
+        val occ = st.bases[baseNum]
+        val runner = occ?.let { st.offense.findPlayer(it.playerId) }
+        val offenseDef = st.offense.defense
+        val runnerRole = when (occ?.playerId) {
+            offenseDef["P"] -> "P"
+            offenseDef["C"] -> "C"
+            else -> ""
+        }
+        val isBattery = runnerRole in setOf("P", "C") && st.rules.courtesyRunner && !st.rules.proRules
+
+        val activeOnBases = st.bases.values.mapNotNull { it?.playerId }.toSet()
+        val activeBatteryIds = setOfNotNull(offenseDef["P"], offenseDef["C"])
+        val activeLineupIds = st.offense.lineup.map { it.playerId }.toSet()
+
+        // Walk backward through game.events to find the Offense's Last Recorded Out AND any prior CR usage!
+        var lastOutPid: String? = null
+        val crUsedForRoles = mutableMapOf<String, MutableSet<String>>() // repPid -> setOf("P", "C")
+        val running = mutableListOf<GameEvent>()
+        game.events.forEach { ev ->
+            val snap = deriveGameState(game.copy(events = running.toList()))
+            if (snap.offenseKey == st.offenseKey) {
+                if (ev.type == "PLAY") {
+                    if (ev.batterOut) {
+                        lastOutPid = snap.currentBatter?.playerId ?: lastOutPid
+                    }
+                    ev.runnerMoves.filter { it.out }.forEach { mv ->
+                        lastOutPid = snap.bases[mv.from]?.playerId ?: lastOutPid
+                    }
+                } else if (ev.type == "PITCH" && ev.call in setOf("CALLED_STRIKE", "SWINGING_STRIKE") && snap.strikes == 2) {
+                    lastOutPid = snap.currentBatter?.playerId ?: lastOutPid
+                } else if (ev.type == "RUNNER_EVENT") {
+                    ev.runnerMoves.filter { it.out }.forEach { mv ->
+                        lastOutPid = snap.bases[mv.from]?.playerId ?: lastOutPid
+                    }
+                    if (ev.action == "COURTESY_RUNNER" && ev.replacementPlayerId.isNotBlank()) {
+                        val origRunnerPid = snap.bases[ev.base]?.playerId
+                        val origRole = when (origRunnerPid) {
+                            snap.offense.defense["P"] -> "P"
+                            snap.offense.defense["C"] -> "C"
+                            else -> "CR"
+                        }
+                        crUsedForRoles.getOrPut(ev.replacementPlayerId) { mutableSetOf() }.add(origRole)
+                    }
+                }
+            }
+            running.add(ev)
+        }
+
+        val isContinuous = st.rules.lineupMode == "continuous"
+        val candidates = st.offense.roster
+            .filter { p -> p.playerId != occ?.playerId && p.playerId !in activeOnBases }
+            .map { p ->
+                val isOtherBattery = p.playerId in activeBatteryIds
+                val priorCrRoles = crUsedForRoles[p.playerId].orEmpty()
+                val ranForOtherBattery = (runnerRole == "P" && "C" in priorCrRoles) || (runnerRole == "C" && "P" in priorCrRoles)
+                val unusedBenchSub = p.playerId !in activeLineupIds && p.playerId !in st.offense.burnedIds
+                val isLastOut = p.playerId == lastOutPid
+
+                val (crOk, isRec, crBadge) = when {
+                    !isBattery -> Triple(false, false, "")
+                    isOtherBattery -> Triple(false, false, "Active P/C")
+                    ranForOtherBattery -> Triple(false, false, "Used CR for ${if (runnerRole == "P") "C" else "P"}")
+                    isContinuous && isLastOut -> Triple(true, true, "★ LAST OUT (Rulebook CR)")
+                    isContinuous -> Triple(true, false, "Roster CR")
+                    unusedBenchSub -> Triple(true, true, "★ UNUSED SUB (NFHS/Travel CR)")
+                    p.playerId !in activeLineupIds && st.rules.allowReEntry -> Triple(true, false, "Bench CR")
+                    else -> Triple(false, false, "In Lineup")
+                }
+
+                val prOk = p.playerId !in activeLineupIds && (st.rules.allowReEntry || p.playerId !in st.offense.burnedIds)
+
+                RunnerReplacementCandidate(
+                    player = p,
+                    crEligible = crOk,
+                    isRecommendedCr = isRec,
+                    crBadgeText = crBadge,
+                    prEligible = prOk,
+                )
+            }
+            .sortedWith(
+                compareByDescending<RunnerReplacementCandidate> { it.isRecommendedCr }
+                    .thenByDescending { it.crEligible }
+                    .thenByDescending { it.prEligible }
+                    .thenBy { it.player.number.toIntOrNull() ?: 99 }
+            )
+
+        val banner = when {
+            !isBattery -> "Standard Baserunner — select Pinch Runner to substitute batting slot."
+            isContinuous -> {
+                val twoOutNote = if (st.outs == 2) "2 Outs Active ✓" else "${st.outs} Outs (Note: LL Rule 7.14 requires 2 outs for CR; USSSA allows anytime)"
+                "Courtesy Runner Eligible ($runnerRole on ${baseNum}B • $twoOutNote) — Continuous Order uses Last Batted Out!"
+            }
+            else -> "Courtesy Runner Eligible ($runnerRole on ${baseNum}B) — NFHS / Travel uses Unused Bench Sub without burning starter!"
+        }
+
+        return RunnerReplacementGuidance(
+            runnerOnBase = runner,
+            runnerDefensiveRole = runnerRole,
+            isBatteryCourtesyEligible = isBattery,
+            ruleSummaryBanner = banner,
+            candidates = candidates.filter { it.crEligible || it.prEligible },
+        )
+    }
+
+    /**
+     * Builds an Interactive Defensive Shift & Outfield Depth Card combining live game state (`outs`, `inning`,
+     * `bases`, `scoreDiff`) with the current batter's 100% real historical spray chart (`0` invented dots!).
+     */
+    fun buildDefensivePositioningCard(
+        st: DerivedGameState,
+        allGames: List<GameModel>,
+    ): DefensivePositioningCard {
+        val cb = st.currentBatter
+        val spray = if (cb != null) collectBatterSprayTendency(cb.playerId, allGames) else {
+            SprayTendencySummary(emptyList(), 0, 0, 0, "No charted balls in play yet")
+        }
+        val hasRealSpray = spray.points.isNotEmpty()
+        val r1 = st.bases[1] != null
+        val r2 = st.bases[2] != null
+        val r3 = st.bases[3] != null
+        val isLateInning = st.inning >= (st.regInnings - 1).coerceAtLeast(3)
+        val defLead = if (st.defenseKey == "home") st.home.runs - st.away.runs else st.away.runs - st.home.runs
+
+        // Standard baseline normalized coordinates matching FieldOps & FieldCast diamond
+        val coords = mutableMapOf(
+            "P" to (0.50f to 0.62f),
+            "C" to (0.50f to 0.85f),
+            "1B" to (0.71f to 0.56f),
+            "2B" to (0.59f to 0.41f),
+            "SS" to (0.41f to 0.41f),
+            "3B" to (0.29f to 0.56f),
+            "LF" to (0.23f to 0.25f),
+            "CF" to (0.50f to 0.17f),
+            "RF" to (0.77f to 0.25f),
+        )
+
+        // 1. Situational Infield Alignment
+        val infieldAlign: String
+        val infieldReason: String
+        when {
+            r3 && st.outs < 2 && defLead in 0..1 && isLateInning -> {
+                infieldAlign = "INFIELD IN (Cut Winning/Tying Run at Plate)"
+                infieldReason = "Winning/tying run on 3B with < 2 outs late — draw IF onto grass edge to cut R3 at Home."
+                coords["3B"] = 0.34f to 0.62f
+                coords["SS"] = 0.44f to 0.49f
+                coords["2B"] = 0.56f to 0.49f
+                coords["1B"] = 0.66f to 0.62f
+            }
+            r1 && !r3 && st.outs < 2 -> {
+                infieldAlign = "DOUBLE-PLAY DEPTH (Pinch Middle)"
+                infieldReason = "Force at 2B with < 2 outs — pinch SS & 2B 2 steps toward bag for quick 6-4-3 / 4-6-3 turn; 1B holds R1."
+                coords["1B"] = 0.70f to 0.58f
+                coords["2B"] = 0.55f to 0.39f
+                coords["SS"] = 0.45f to 0.39f
+            }
+            (r1 || r2) && st.outs == 0 && defLead in -1..1 && st.strikes < 2 -> {
+                infieldAlign = "CORNERS IN / BUNT ALERT"
+                infieldReason = "0 outs in a 1-run/tie game with < 2 strikes — 3B & 1B creep in for sac bunt; 2B ready to cover 1B."
+                coords["3B"] = 0.33f to 0.64f
+                coords["1B"] = 0.67f to 0.64f
+                coords["2B"] = 0.63f to 0.45f
+            }
+            hasRealSpray && spray.leftPct >= 58 -> {
+                infieldAlign = "SHADE LEFT SIDE (${spray.leftPct}% Left Spray)"
+                infieldReason = "Real spray history shows ${spray.leftPct}% of balls in play to the left side — shade 3B line & SS into 5.5 hole."
+                coords["3B"] = 0.27f to 0.55f
+                coords["SS"] = 0.37f to 0.42f
+                coords["2B"] = 0.53f to 0.40f
+            }
+            hasRealSpray && spray.rightPct >= 58 -> {
+                infieldAlign = "SHADE RIGHT SIDE (${spray.rightPct}% Right Spray)"
+                infieldReason = "Real spray history shows ${spray.rightPct}% to the right side — shade 2B into 3-4 hole & SS near 2B."
+                coords["SS"] = 0.47f to 0.40f
+                coords["2B"] = 0.63f to 0.42f
+                coords["1B"] = 0.73f to 0.55f
+            }
+            else -> {
+                infieldAlign = "STANDARD HONEST INFIELD"
+                infieldReason = if (hasRealSpray) {
+                    "Balanced real spray (${spray.leftPct}% L / ${spray.centerPct}% C / ${spray.rightPct}% R) — play honest depth."
+                } else {
+                    "No prior spray data on batter — play honest standard infield depth."
+                }
+            }
+        }
+
+        // 2. Situational Outfield Depth
+        val outfieldAlign: String
+        when {
+            isLateInning && defLead in 1..2 && st.outs == 2 && !r2 && !r3 -> {
+                outfieldAlign = "NO-DOUBLES DEEP & GUARD FOUL LINES"
+                coords["LF"] = 0.18f to 0.19f
+                coords["CF"] = 0.50f to 0.12f
+                coords["RF"] = 0.82f to 0.19f
+            }
+            (r2 || r3) && st.outs < 2 && defLead == 0 && st.inning >= st.regInnings -> {
+                outfieldAlign = "SHALLOW DO-OR-DIE THROW HOME"
+                coords["LF"] = 0.25f to 0.31f
+                coords["CF"] = 0.50f to 0.24f
+                coords["RF"] = 0.75f to 0.31f
+            }
+            hasRealSpray && spray.leftPct >= 58 -> {
+                outfieldAlign = "SHADE LCF & LF LINE"
+                coords["LF"] = 0.19f to 0.23f
+                coords["CF"] = 0.43f to 0.17f
+                coords["RF"] = 0.73f to 0.26f
+            }
+            hasRealSpray && spray.rightPct >= 58 -> {
+                outfieldAlign = "SHADE RCF & RF LINE"
+                coords["LF"] = 0.27f to 0.26f
+                coords["CF"] = 0.57f to 0.17f
+                coords["RF"] = 0.81f to 0.23f
+            }
+            else -> {
+                outfieldAlign = "STANDARD OUTFIELD DEPTH"
+            }
+        }
+
+        val basesLbl = listOfNotNull(
+            if (r1) "1B" else null,
+            if (r2) "2B" else null,
+            if (r3) "3B" else null,
+        ).joinToString(", ").ifBlank { "Bases Empty" }
+
+        return DefensivePositioningCard(
+            batterLabel = cb?.let { "#${it.number} ${it.name}" } ?: "Current Batter",
+            batterHand = cb?.bats ?: "R",
+            situationLabel = "${if (st.half == "top") "▲" else "▼"}${st.inning} • ${st.outs} Outs • $basesLbl • Count ${st.balls}-${st.strikes}",
+            infieldAlignment = infieldAlign,
+            outfieldAlignment = outfieldAlign,
+            coachingRationale = infieldReason,
+            hasRealSprayHistory = hasRealSpray,
+            spraySummaryText = spray.recommendation,
+            defenderNormalizedCoords = coords,
+            historicalSprayPoints = spray.points,
+        )
+    }
 }

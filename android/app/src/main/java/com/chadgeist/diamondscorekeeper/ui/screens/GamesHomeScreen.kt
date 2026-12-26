@@ -106,6 +106,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.FieldOpsToolkitSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
+import com.chadgeist.diamondscorekeeper.ui.components.OpponentScoutingCardSheet
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
 import com.chadgeist.diamondscorekeeper.ui.components.RadialStatGauge
@@ -162,6 +163,7 @@ fun GamesHomeScreen(
     var showYouthClinicSheet by remember { mutableStateOf(false) }
     var showTournamentSheet by remember { mutableStateOf(false) }
     var showVaultBackupSheet by remember { mutableStateOf(false) }
+    var showRematchScoutSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.requestOpenRulebookSheet) {
         if (state.requestOpenRulebookSheet) {
@@ -438,6 +440,13 @@ fun GamesHomeScreen(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         onClick = { showYouthClinicSheet = true },
+                    )
+                    SmallActionPill(
+                        text = "Rematch Scout (.PNG)",
+                        icon = Icons.Rounded.Assignment,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        onClick = { showRematchScoutSheet = true },
                     )
                     SmallActionPill(
                         text = "Tourney & Brackets",
@@ -1445,6 +1454,16 @@ fun GamesHomeScreen(
             },
             onToast = { vm.showToast(it) },
             onDismiss = { showVaultBackupSheet = false },
+        )
+    }
+
+    if (showRematchScoutSheet) {
+        OpponentScoutingCardSheet(
+            teams = state.teams,
+            allGames = state.games,
+            favoriteMlbIds = state.favoriteMlbIds,
+            onToast = { vm.showToast(it) },
+            onDismiss = { showRematchScoutSheet = false },
         )
     }
 }
