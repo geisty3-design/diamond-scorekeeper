@@ -180,19 +180,19 @@ object BallparkAudioController {
         )
         var s = rawNorm
         for ((w, d) in wordDigits) {
-            s = s.replace(Regex("\\b$w\\s+to\\s+"), "$d-")
+            s = s.replace(Regex("\\b$w\\b"), d)
         }
-        s = s.replace(Regex("\\b([1-9])\\s+to\\s+([1-9])\\b"), "$1-$2")
-        // Convert adjacent spoken fielder numbers ("six four three" / "six three") when not MPH
-        s = s.replace("four six three", "4-6-3")
-            .replace("six four three", "6-4-3")
-            .replace("five four three", "5-4-3")
-            .replace("three six three", "3-6-3")
-            .replace("six three", "6-3")
-            .replace("four three", "4-3")
-            .replace("five three", "5-3")
-            .replace("one three", "1-3")
-            .replace("three unassisted", "3u")
+        s = s.replace(Regex("\\b([1-9])\\s+to\\s+([1-9])\\s+to\\s+([1-9])\\b"), "$1-$2-$3")
+            .replace(Regex("\\b([1-9])\\s+to\\s+([1-9])\\b"), "$1-$2")
+            .replace("4 6 3", "4-6-3")
+            .replace("6 4 3", "6-4-3")
+            .replace("5 4 3", "5-4-3")
+            .replace("3 6 3", "3-6-3")
+            .replace("6 3", "6-3")
+            .replace("4 3", "4-3")
+            .replace("5 3", "5-3")
+            .replace("1 3", "1-3")
+            .replace("3 unassisted", "3u")
 
         val zone = when {
             s.contains("left center") -> "LCF"
@@ -217,8 +217,8 @@ object BallparkAudioController {
         }
 
         val pitchType = when {
-            s.contains("four seam") || s.contains("4-seam") || s.contains("fastball") || s.contains("heater") -> "4SFB"
-            s.contains("two seam") || s.contains("sinker") -> "2SFB"
+            s.contains("4 seam") || s.contains("4-seam") || s.contains("fastball") || s.contains("heater") -> "4SFB"
+            s.contains("2 seam") || s.contains("2-seam") || s.contains("sinker") -> "2SFB"
             s.contains("cutter") -> "CUT"
             s.contains("sweeper") -> "SWP"
             s.contains("slider") -> "SL"
