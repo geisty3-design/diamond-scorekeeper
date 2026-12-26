@@ -5449,7 +5449,7 @@ object ScoreEngine {
 
                             // Charted spray direction (only when sprayX or location was actually recorded!)
                             val sx = ev.sprayX ?: if (ev.location.isNotBlank()) {
-                                defaultSprayCoordsForZone(ev.location, ev.code in setOf("2B", "3B", "HR")).first
+                                defaultSprayCoordsForZone(ev.location, ev.code in setOf("2B", "3B", "HR"))?.first
                             } else null
                             if (sx != null && ev.code !in setOf("BB", "IBB", "HBP", "K", "KC", "D3K", "CI")) {
                                 when {
@@ -5871,9 +5871,9 @@ object ScoreEngine {
                 coords["1B"] = 0.67f to 0.64f
                 coords["2B"] = 0.63f to 0.45f
             }
-            hasRealSpray && spray.leftPct >= 58 -> {
-                infieldAlign = "SHADE LEFT SIDE (${spray.leftPct}% Left Spray)"
-                infieldReason = "Real spray history shows ${spray.leftPct}% of balls in play to the left side — shade 3B line & SS into 5.5 hole."
+            hasRealSpray && spray.pullLeftPct >= 58 -> {
+                infieldAlign = "SHADE LEFT SIDE (${spray.pullLeftPct}% Left Spray)"
+                infieldReason = "Real spray history shows ${spray.pullLeftPct}% of balls in play to the left side — shade 3B line & SS into 5.5 hole."
                 coords["3B"] = 0.27f to 0.55f
                 coords["SS"] = 0.37f to 0.42f
                 coords["2B"] = 0.53f to 0.40f
@@ -5888,7 +5888,7 @@ object ScoreEngine {
             else -> {
                 infieldAlign = "STANDARD HONEST INFIELD"
                 infieldReason = if (hasRealSpray) {
-                    "Balanced real spray (${spray.leftPct}% L / ${spray.centerPct}% C / ${spray.rightPct}% R) — play honest depth."
+                    "Balanced real spray (${spray.pullLeftPct}% L / ${spray.centerPct}% C / ${spray.rightPct}% R) — play honest depth."
                 } else {
                     "No prior spray data on batter — play honest standard infield depth."
                 }
@@ -5910,7 +5910,7 @@ object ScoreEngine {
                 coords["CF"] = 0.50f to 0.24f
                 coords["RF"] = 0.75f to 0.31f
             }
-            hasRealSpray && spray.leftPct >= 58 -> {
+            hasRealSpray && spray.pullLeftPct >= 58 -> {
                 outfieldAlign = "SHADE LCF & LF LINE"
                 coords["LF"] = 0.19f to 0.23f
                 coords["CF"] = 0.43f to 0.17f
@@ -5941,7 +5941,7 @@ object ScoreEngine {
             outfieldAlignment = outfieldAlign,
             coachingRationale = infieldReason,
             hasRealSprayHistory = hasRealSpray,
-            spraySummaryText = spray.recommendation,
+            spraySummaryText = spray.shadeAdvice,
             defenderNormalizedCoords = coords,
             historicalSprayPoints = spray.points,
         )

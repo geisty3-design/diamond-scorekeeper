@@ -3945,7 +3945,6 @@ private fun PlayConfirmationSheet(
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RunnerActionSheet(
     game: GameModel,
