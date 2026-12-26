@@ -5573,8 +5573,15 @@ object ScoreEngine {
             )
         }
 
-        val wasBurned = candidatePlayerId in side.burnedIds
-        if (wasBurned && !st.rules.allowReEntry) {
+        val origStarterSlot = setup.lineup.indexOfFirst { it.playerId == candidatePlayerId }
+        val enteredAsSubBefore = game.events.any { ev ->
+            (ev.type == "LINEUP_SUB" && ev.side == sideKey && ev.subPlayer?.playerId == candidatePlayerId) ||
+                (ev.type == "RUNNER_EVENT" && ev.action == "PINCH_RUNNER" && ev.replacementPlayerId == candidatePlayerId)
+        }
+        val wasRemovedFromLineup = candidatePlayerId in side.burnedIds ||
+            (inActiveLineupIdx < 0 && (origStarterSlot >= 0 || enteredAsSubBefore))
+
+        if (wasRemovedFromLineup && !st.rules.allowReEntry) {
             return LineupSubLegalityCheck(
                 isAllowed = false,
                 hasRulebookWarning = true,
@@ -5583,8 +5590,7 @@ object ScoreEngine {
             )
         }
 
-        val origStarterSlot = setup.lineup.indexOfFirst { it.playerId == candidatePlayerId }
-        if (wasBurned && st.rules.allowReEntry && st.rules.lineupMode != "continuous") {
+        if (wasRemovedFromLineup && st.rules.allowReEntry && st.rules.lineupMode != "continuous") {
             if (origStarterSlot < 0) {
                 return LineupSubLegalityCheck(
                     isAllowed = true,
@@ -5758,13 +5764,24 @@ object ScoreEngine {
         }
 
         val isContinuous = st.rules.lineupMode == "continuous"
+        val origOffenseStarterIds = (if (st.offenseKey == "away") game.away else game.home).lineup.map { it.playerId }.toSet()
+        val enteredLineupIds = game.events.mapNotNull { ev ->
+            when {
+                ev.type == "LINEUP_SUB" && ev.side == st.offenseKey -> ev.subPlayer?.playerId
+                ev.type == "RUNNER_EVENT" && ev.action == "PINCH_RUNNER" -> ev.replacementPlayerId.ifBlank { null }
+                else -> null
+            }
+        }.toSet()
         val candidates = st.offense.roster
             .filter { p -> p.playerId != occ?.playerId && p.playerId !in activeOnBases }
             .map { p ->
                 val isOtherBattery = p.playerId in activeBatteryIds
                 val priorCrRoles = crUsedForRoles[p.playerId].orEmpty()
                 val ranForOtherBattery = (runnerRole == "P" && "C" in priorCrRoles) || (runnerRole == "C" && "P" in priorCrRoles)
-                val unusedBenchSub = p.playerId !in activeLineupIds && p.playerId !in st.offense.burnedIds
+                val unusedBenchSub = p.playerId !in activeLineupIds &&
+                    p.playerId !in st.offense.burnedIds &&
+                    p.playerId !in origOffenseStarterIds &&
+                    p.playerId !in enteredLineupIds
                 val isLastOut = p.playerId == lastOutPid
 
                 val (crOk, isRec, crBadge) = when {
