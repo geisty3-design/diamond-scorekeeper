@@ -13,8 +13,8 @@ android {
         applicationId = "com.chadgeist.diamondscorekeeper"
         minSdk = 30
         targetSdk = 35
-        versionCode = 2027
-        versionName = "16.1.0"
+        versionCode = 2028
+        versionName = "17.0.0"
     }
 
     val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH") ?: ""

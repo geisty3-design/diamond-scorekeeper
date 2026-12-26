@@ -34,6 +34,7 @@ import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.domain.TeamExpenseEntry
 import com.chadgeist.diamondscorekeeper.domain.TeamModel
 import com.chadgeist.diamondscorekeeper.domain.TryoutCandidateEntry
+import com.chadgeist.diamondscorekeeper.domain.YouthSkillProgressEntry
 import com.chadgeist.diamondscorekeeper.network.AppUpdater
 import com.chadgeist.diamondscorekeeper.network.BallparkWeatherClient
 import com.chadgeist.diamondscorekeeper.network.BallparkWeatherSnapshot
@@ -160,6 +161,7 @@ data class DiamondUiState(
     val isLoadingFarmStandouts: Boolean = false,
     val paAnnouncerEnabled: Boolean = false,
     val djAutoWalkupEnabled: Boolean = true,
+    val inningBreakMusicEnabled: Boolean = false,
     val liveCastEnabled: Boolean = false,
     val activeRecordingUri: String = "",
     val activeRecordingStartEpochMs: Long = 0L,
@@ -171,6 +173,7 @@ data class DiamondUiState(
     val ballparkPassportVisits: List<BallparkPassportVisit> = emptyList(),
     val tryoutCandidates: List<TryoutCandidateEntry> = emptyList(),
     val teamExpenses: List<TeamExpenseEntry> = emptyList(),
+    val youthSkillProgressLogs: List<YouthSkillProgressEntry> = emptyList(),
     val proAlertPrefs: ProAlertPrefs = ProAlertPrefs(),
     val coPilotHostCode: String = "",
     val coPilotJoinedCode: String = "",
@@ -274,6 +277,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                 val decodedPassport = decodePassportJson(settingsMap["ballpark_passport_json"])
                 val decodedTryouts = decodeTryoutCandidatesJson(settingsMap["tryout_candidates_json"])
                 val decodedExpenses = decodeTeamExpensesJson(settingsMap["team_expenses_json"])
+                val decodedYouthSkills = decodeYouthSkillsJson(settingsMap["youth_skill_progress_json"])
                 val decodedProAlerts = ProAlertPrefs.fromJson(settingsMap["pro_alert_prefs_json"])
 
                 _state.update { prev ->
@@ -292,6 +296,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         lastAutopilotSyncNote = lastSyncNote,
                         paAnnouncerEnabled = (settingsMap["pa_announcer"] ?: "false") == "true",
                         djAutoWalkupEnabled = (settingsMap["dj_auto_walkup"] ?: "true") != "false",
+                        inningBreakMusicEnabled = (settingsMap["inning_break_music"] ?: "false") == "true",
                         liveCastEnabled = (settingsMap["live_cast_enabled"] ?: "false") == "true",
                         scheduledTeamEvents = schedEvents,
                         bullpenLogs = decodedBullpens,
@@ -300,6 +305,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         ballparkPassportVisits = decodedPassport,
                         tryoutCandidates = decodedTryouts,
                         teamExpenses = decodedExpenses,
+                        youthSkillProgressLogs = decodedYouthSkills,
                         proAlertPrefs = decodedProAlerts,
                         coPilotHostCode = settingsMap["copilot_host_code"].orEmpty(),
                         pairedWatchVersion = settingsMap["paired_watch_version"].orEmpty().ifBlank { prev.pairedWatchVersion },
@@ -1171,6 +1177,18 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         showToast(if (next) "Auto Walk-Up Music ON" else "Auto Walk-Up Music OFF")
     }
 
+    fun toggleInningBreakMusic() {
+        val next = !_state.value.inningBreakMusicEnabled
+        _state.update { it.copy(inningBreakMusicEnabled = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("inning_break_music", next.toString()))
+        }
+        if (!next) {
+            BallparkDjController.autoFadeIfInningBreak()
+        }
+        showToast(if (next) "Between-Innings Dugout Bumper ON (Auto-fades on 1st pitch)" else "Between-Innings Bumper OFF")
+    }
+
     fun toggleLiveCast() {
         val next = !_state.value.liveCastEnabled
         _state.update { it.copy(liveCastEnabled = next) }
@@ -1562,6 +1580,9 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
 
     fun pushEvent(rawEvent: GameEvent) {
         val game = _state.value.activeGame ?: return
+        if (rawEvent.type in setOf("PITCH", "PLAY")) {
+            BallparkDjController.autoFadeIfInningBreak()
+        }
         val recUri = _state.value.activeRecordingUri
         val recStart = _state.value.activeRecordingStartEpochMs
         val event = if (
@@ -1647,8 +1668,10 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         val batterChanged = !derived.isOver &&
             (prevDerived.currentBatter?.playerId != derived.currentBatter?.playerId || prevDerived.offenseKey != derived.offenseKey)
 
-        // Ballpark DJ + Auto-Ducking PA Announcer (Full BallparkDJ Dugout Speaker Experience!)
-        if (event.type == "PLAY" && event.code == "HR" && _state.value.djAutoWalkupEnabled) {
+        // Ballpark DJ + Between-Innings Bumper + Auto-Ducking PA Announcer
+        if (halfChanged && !derived.isOver && _state.value.inningBreakMusicEnabled) {
+            BallparkDjController.playInningBreakMix(getApplication())
+        } else if (event.type == "PLAY" && event.code == "HR" && _state.value.djAutoWalkupEnabled) {
             BallparkDjController.playStinger(getApplication(), "hr_horn", "🚨 HOME RUN!")
         } else if (batterChanged) {
             val nextBatter = derived.currentBatter
@@ -2173,6 +2196,52 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             dao.setSetting(SettingEntity("team_expenses_json", json))
         }
         showToast("Expense entry removed")
+    }
+
+    // ---- v17.0.0: Offline Box-Score Photo Import & Youth Diamond Clinic Skill Log ----
+
+    private fun decodeYouthSkillsJson(raw: String?): List<YouthSkillProgressEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(YouthSkillProgressEntry::fromJson) }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveYouthSkillProgress(entry: YouthSkillProgressEntry) {
+        val next = listOf(entry) + _state.value.youthSkillProgressLogs.filterNot { it.id == entry.id }
+        _state.update { it.copy(youthSkillProgressLogs = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("youth_skill_progress_json", json))
+        }
+        showToast("Saved ${entry.athleteName} skill progress!")
+    }
+
+    fun deleteYouthSkillProgress(entryId: String) {
+        val next = _state.value.youthSkillProgressLogs.filterNot { it.id == entryId }
+        _state.update { it.copy(youthSkillProgressLogs = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("youth_skill_progress_json", json))
+        }
+        showToast("Removed progress entry")
+    }
+
+    fun saveImportedBoxScoreGame(game: GameModel) {
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.upsertGame(GameEntity.fromModel(game))
+            dao.setSetting(SettingEntity("active_game_id", game.id))
+        }
+        val merged = listOf(game) + _state.value.games.filterNot { it.id == game.id }
+        PitchSmartArmWidgetProvider.pushArmBoard(getApplication(), merged, _state.value.pitchRules)
+        _state.update {
+            it.copy(
+                activeGameId = game.id,
+                currentTab = DiamondTab.SCOREBOOK,
+            )
+        }
+        showToast("Imported ${game.away.shortName} @ ${game.home.shortName} box score & updated Pitch Smart!")
     }
 
     fun importOrMergeGameHandoff(rawJson: String) {

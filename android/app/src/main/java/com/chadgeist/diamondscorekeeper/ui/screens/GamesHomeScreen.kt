@@ -99,6 +99,7 @@ import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
 import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
 import com.chadgeist.diamondscorekeeper.ui.components.AnimatedScoreNumber
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
+import com.chadgeist.diamondscorekeeper.ui.components.BoxScorePhotoImporterSheet
 import com.chadgeist.diamondscorekeeper.ui.components.BullpenAndPracticeLabSheet
 import com.chadgeist.diamondscorekeeper.ui.components.DatePickerPillField
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
@@ -114,6 +115,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
 import com.chadgeist.diamondscorekeeper.ui.components.TeamCrestBadge
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
 import com.chadgeist.diamondscorekeeper.ui.components.TryoutAndDraftSheet
+import com.chadgeist.diamondscorekeeper.ui.components.YouthDiamondClinicSheet
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
 import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
@@ -154,6 +156,8 @@ fun GamesHomeScreen(
     var showTryoutAndExpensesSheet by remember { mutableStateOf(false) }
     var tryoutExpenseTab by remember { mutableStateOf("expenses") }
     var showMoreFieldTools by remember { mutableStateOf(false) }
+    var showBoxPhotoImporter by remember { mutableStateOf(false) }
+    var showYouthClinicSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.requestOpenRulebookSheet) {
         if (state.requestOpenRulebookSheet) {
@@ -416,6 +420,20 @@ fun GamesHomeScreen(
                             fieldOpsInitialTab = "bag"
                             showFieldOpsSheet = true
                         },
+                    )
+                    SmallActionPill(
+                        text = "Import Box Photo",
+                        icon = Icons.Rounded.PhotoCamera,
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                        onClick = { showBoxPhotoImporter = true },
+                    )
+                    SmallActionPill(
+                        text = "Youth & Merit Clinic",
+                        icon = Icons.Rounded.EmojiEvents,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        onClick = { showYouthClinicSheet = true },
                     )
                     SmallActionPill(
                         text = "Merge Handoff",
@@ -1330,6 +1348,29 @@ fun GamesHomeScreen(
             onDeleteExpense = { vm.deleteTeamExpense(it) },
             onToast = { vm.showToast(it) },
             onDismiss = { showTryoutAndExpensesSheet = false },
+        )
+    }
+
+    if (showBoxPhotoImporter) {
+        BoxScorePhotoImporterSheet(
+            teams = state.teams,
+            favoriteMlbIds = state.favoriteMlbIds,
+            onImportGame = { imported ->
+                vm.saveImportedBoxScoreGame(imported)
+                showBoxPhotoImporter = false
+            },
+            onToast = { vm.showToast(it) },
+            onDismiss = { showBoxPhotoImporter = false },
+        )
+    }
+
+    if (showYouthClinicSheet) {
+        YouthDiamondClinicSheet(
+            progressLogs = state.youthSkillProgressLogs,
+            onSaveProgress = { vm.saveYouthSkillProgress(it) },
+            onDeleteProgress = { vm.deleteYouthSkillProgress(it) },
+            onToast = { vm.showToast(it) },
+            onDismiss = { showYouthClinicSheet = false },
         )
     }
 }

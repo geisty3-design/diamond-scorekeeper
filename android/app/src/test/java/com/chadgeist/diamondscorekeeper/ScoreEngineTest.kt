@@ -8,6 +8,8 @@ import com.chadgeist.diamondscorekeeper.domain.Presets
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -898,5 +900,192 @@ class ScoreEngineTest {
         assertEquals(30, dirOrgs.size)
         assertTrue(dirOrgs[0].isStarred)
         assertTrue(dirOrgs[1].isStarred)
+    }
+
+    @Test
+    fun v170_individualDefensiveStats_atBatPitchSequence_boxScoreOcrParser_proWeatherBadge_andYouthSkillLog_useOnlyRealData() {
+        val rules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules
+        val awaySide = sampleSide("Frontier Hawks", "FRN")
+        val homeSide = sampleSide("Valley Eagles", "VAL")
+
+        val valTeam = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_VAL",
+            name = "Valley Eagles",
+            shortName = "VAL",
+            players = homeSide.roster.map { sl ->
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel(
+                    id = sl.playerId,
+                    number = sl.number,
+                    name = sl.name,
+                    bats = sl.bats,
+                    throwsHand = sl.throwsHand,
+                    primaryPos = sl.startPos.takeIf { it.isNotBlank() && it != "BN" } ?: sl.primaryPos.ifBlank { "P" },
+                )
+            },
+        )
+
+        // 1. Individual Defensive Stats Engine (6-3, 1B + 4-6-3 DP, END_HALF, top 2: F8, E5)
+        val defGame = GameModel(
+            id = "g_v17_def",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = rules,
+            date = "2026-07-06",
+            away = awaySide,
+            home = homeSide.copy(teamId = "tm_VAL"),
+            events = listOf(
+                // Top 1: 6-3 groundout (1 out), single to 1B, then 4-6-3 DP (outs 2 & 3 -> auto half-inning flip)
+                GameEvent(type = "PLAY", code = "GO", notation = "6-3", batterOut = true),
+                GameEvent(type = "PLAY", code = "1B", notation = "1B", batterTo = 1),
+                GameEvent(
+                    type = "PLAY",
+                    code = "DP",
+                    notation = "4-6-3",
+                    batterOut = true,
+                    runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(from = 1, to = 2, out = true)),
+                ),
+                // Bot 1 quick end so Home defense takes the field again in Top 2
+                GameEvent(type = "END_HALF"),
+                // Top 2: F8 flyout, E5 error, then 4-pitch numbered at-bat ending in a 2B
+                GameEvent(type = "PLAY", code = "FO", notation = "F8", batterOut = true),
+                GameEvent(type = "PLAY", code = "ROE", notation = "E5", batterTo = 1),
+                GameEvent(type = "PITCH", call = "CALLED_STRIKE", pitchType = "4-SEAM", velocityMph = 64, pitchZone = 5),
+                GameEvent(type = "PITCH", call = "BALL", pitchType = "CURVE", velocityMph = 55, pitchZone = 12),
+                GameEvent(type = "PITCH", call = "FOUL", pitchType = "4-SEAM", velocityMph = 65, pitchZone = 3),
+                GameEvent(type = "PLAY", code = "2B", notation = "2B", location = "LCF", pitchType = "CHANGE", velocityMph = 57, pitchZone = 6, batterTo = 2),
+            ),
+        )
+
+        val seasonDef = ScoreEngine.aggregateTeamDefensiveStats(valTeam, listOf(defGame))
+        val ssId = homeSide.defense.getValue("SS")
+        val firstBaseId = homeSide.defense.getValue("1B")
+        val secondBaseId = homeSide.defense.getValue("2B")
+        val thirdBaseId = homeSide.defense.getValue("3B")
+        val cfId = homeSide.defense.getValue("CF")
+        val rfId = homeSide.defense.getValue("RF")
+
+        val ssRow = seasonDef.first { it.playerId == ssId }
+        assertEquals(1, ssRow.po)       // 4-6-3 pivot PO
+        assertEquals(2, ssRow.assists)  // 6-3 assist + 4-6-3 relay assist
+        assertEquals(0, ssRow.errors)
+        assertEquals(1, ssRow.doublePlays)
+        assertEquals("1.000", ssRow.fpct)
+
+        val fbRow = seasonDef.first { it.playerId == firstBaseId }
+        assertEquals(2, fbRow.po)       // 6-3 PO + 4-6-3 PO
+        assertEquals(1, fbRow.doublePlays)
+        assertEquals("1.000", fbRow.fpct)
+
+        val sbRow = seasonDef.first { it.playerId == secondBaseId }
+        assertEquals(1, sbRow.assists)
+        assertEquals(1, sbRow.doublePlays)
+
+        val cfRow = seasonDef.first { it.playerId == cfId }
+        assertEquals(1, cfRow.po)
+        assertEquals("1.000", cfRow.fpct)
+
+        val tbRow = seasonDef.first { it.playerId == thirdBaseId }
+        assertEquals(1, tbRow.errors)
+        assertEquals(".000", tbRow.fpct)
+
+        // Untested RF has 0 chances and renders honest "—" (never synthetic 1.000 or .000)
+        val rfRow = seasonDef.first { it.playerId == rfId }
+        assertEquals(0, rfRow.totalChances)
+        assertEquals("—", rfRow.fpct)
+
+        // 2. Numbered At-Bat Pitch Sequence Replay (1 -> 2 -> 3 -> 4)
+        val lastPlayIdx = defGame.events.lastIndex
+        val abSeq = ScoreEngine.extractAtBatSequenceForPlay(defGame, lastPlayIdx)
+        assertNotNull(abSeq)
+        assertEquals(4, abSeq!!.steps.size)
+        assertEquals(listOf(1, 2, 3, 4), abSeq.steps.map { it.pitchNum })
+        assertEquals(listOf("0-0", "0-1", "1-1", "1-2"), abSeq.steps.map { it.countBefore })
+        assertEquals("hit", abSeq.steps.last().outcomeColorType)
+
+        // 3. Offline Box-Score OCR Parser & Exact Pitch-Count Preservation for Pitch Smart
+        val ocrLines = listOf(
+            "Valley 5 8 1",
+            "Opponents 2 4 2",
+            "BATTING AB R H RBI BB SO",
+            "#7 Chase Geist SS 4 2 3 2 0 0",
+            "#12 Batter Two CF 3 1 1 1 1 1",
+            "PITCHING IP H R ER BB SO P",
+            "#99 Starter Ace 4.1 3 2 2 1 6 68",
+        )
+        val draft = com.chadgeist.diamondscorekeeper.util.BoxScoreOcrParser.parseBoxScoreLines(ocrLines)
+        assertEquals(5, draft.detectedAwayRuns)
+        assertEquals(2, draft.detectedHomeRuns)
+        assertEquals(2, draft.batters.size)
+        assertEquals(3, draft.batters.first().h)
+        assertEquals(1, draft.pitchers.size)
+        assertEquals(13, draft.pitchers.first().outsRecorded) // 4.1 IP = 13 outs
+        assertEquals(68, draft.pitchers.first().pitches)
+
+        val importedGame = com.chadgeist.diamondscorekeeper.util.BoxScoreOcrParser.buildImportedGameModel(
+            dateIso = "2026-07-07",
+            location = "Tournament Field 3",
+            myTeam = valTeam,
+            myTeamIsHome = true,
+            opponentName = "Tournament Tigers",
+            myRuns = 5,
+            oppRuns = 2,
+            batters = draft.batters,
+            myPitchers = draft.pitchers,
+        )
+        val derivedImp = ScoreEngine.deriveGameState(importedGame)
+        assertEquals(5, derivedImp.home.runs)
+        assertEquals(2, derivedImp.away.runs)
+        val impPitcherStats = derivedImp.home.pitcherStats.values.first { it.outs > 0 }
+        assertEquals(13, impPitcherStats.outs)
+        assertEquals(68, impPitcherStats.pitches)
+
+        // 4. Pro Hub Weather & Wind-Carry Badges
+        val baseProGame = com.chadgeist.diamondscorekeeper.network.ScheduledProGame(
+            gamePk = 777001L,
+            dateIso = "2026-07-07",
+            sportId = 1,
+            levelCode = "MLB",
+            gameType = "R",
+            scheduledInnings = 9,
+            statusText = "7:05 PM ET",
+            venueName = "Citizens Bank Park",
+            awayMlbId = 134,
+            awayName = "Pittsburgh Pirates",
+            awayAbbr = "PIT",
+            awayProbablePitcherMlbId = 0,
+            awayProbablePitcherName = "TBD",
+            awayPostedLineup = emptyList(),
+            homeMlbId = 143,
+            homeName = "Philadelphia Phillies",
+            homeAbbr = "PHI",
+            homeProbablePitcherMlbId = 0,
+            homeProbablePitcherName = "TBD",
+            homePostedLineup = emptyList(),
+        )
+        assertEquals("", baseProGame.weatherAndWindBadge)
+        val windOutGame = baseProGame.copy(weatherTempF = "79", weatherCondition = "Sunny", weatherWind = "14 mph, Out To RF")
+        assertTrue(windOutGame.isWindBlowingOutStrong)
+        assertEquals("79°F • Sunny • 💨 14 mph, Out To RF 🚀", windOutGame.weatherAndWindBadge)
+        val domeGame = baseProGame.copy(weatherTempF = "72", weatherCondition = "Roof Closed", weatherWind = "0 mph, None")
+        assertFalse(domeGame.isWindBlowingOutStrong)
+        assertEquals("🏟 Roof Closed (72°F)", domeGame.weatherAndWindBadge)
+
+        // 5. Youth Diamond Clinic Skill Progress Entry & Protected-Day Enforcement (Wed/Thu/Fri/Sun)
+        // 2026-07-08 is a Wednesday -> nextOpenPracticeDate shifts cleanly to Saturday 2026-07-11
+        val safePracticeIso = ScoreEngine.nextOpenPracticeDate("2026-07-08")
+        assertNull(ScoreEngine.isProtectedScheduleDay(safePracticeIso))
+        assertEquals("2026-07-11", safePracticeIso)
+        val progress = com.chadgeist.diamondscorekeeper.domain.YouthSkillProgressEntry(
+            id = "sk_1",
+            athleteName = "Chase",
+            skillCategory = "Sprint (60-Yd / H-1B)",
+            baselineDate = "2026-04-06",
+            baselineValue = "4.95s",
+            latestDate = safePracticeIso,
+            latestValue = "4.68s",
+            goalNote = "Beat 4.65s by playoffs",
+        )
+        val roundTrip = com.chadgeist.diamondscorekeeper.domain.YouthSkillProgressEntry.fromJson(progress.toJson())
+        assertEquals("4.68s", roundTrip.latestValue)
     }
 }

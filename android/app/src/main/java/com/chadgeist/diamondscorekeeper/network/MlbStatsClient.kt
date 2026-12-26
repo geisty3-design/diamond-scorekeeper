@@ -91,7 +91,34 @@ data class ScheduledProGame(
     val onThird: Boolean = false,
     val tvBroadcast: String = "",
     val decisionSummary: String = "",
+    // v17.0.0: Official MLB/MiLB First-Pitch Weather & Wind-Carry Telemetry
+    val weatherTempF: String = "",
+    val weatherCondition: String = "",
+    val weatherWind: String = "",
 ) {
+    val isWindBlowingOutStrong: Boolean
+        get() = weatherWind.contains("Out To", ignoreCase = true) &&
+            (Regex("\\d+").find(weatherWind)?.value?.toIntOrNull() ?: 0) >= 10
+
+    val weatherAndWindBadge: String
+        get() {
+            if (weatherTempF.isBlank() && weatherCondition.isBlank() && weatherWind.isBlank()) return ""
+            val isIndoor = weatherCondition.contains("Dome", ignoreCase = true) ||
+                weatherCondition.contains("Roof Closed", ignoreCase = true)
+            if (isIndoor) {
+                return if (weatherTempF.isNotBlank()) "🏟 $weatherCondition (${weatherTempF}°F)" else "🏟 $weatherCondition"
+            }
+            val bits = buildList {
+                if (weatherTempF.isNotBlank()) add("${weatherTempF}°F")
+                if (weatherCondition.isNotBlank()) add(weatherCondition)
+                if (weatherWind.isNotBlank() && !weatherWind.contains("0 mph", ignoreCase = true)) {
+                    val launch = if (isWindBlowingOutStrong) " 🚀" else ""
+                    add("💨 $weatherWind$launch")
+                }
+            }
+            return bits.joinToString(" • ")
+        }
+
     val isLive: Boolean
         get() = abstractState.equals("Live", ignoreCase = true) ||
             statusText.contains("In Progress", ignoreCase = true)
@@ -507,7 +534,7 @@ object MlbStatsClient {
         dateIso: String,
         favoriteIds: Set<Int> = DEFAULT_FAVORITE_CLUB_IDS,
     ): Result<List<ScheduledProGame>> = runCatching {
-        val url = "$BASE_URL/schedule?sportIds=1,11,12,13,14&date=$dateIso&hydrate=team,probablePitcher,lineups,venue,linescore,broadcasts,decisions"
+        val url = "$BASE_URL/schedule?sportIds=1,11,12,13,14&date=$dateIso&hydrate=team,probablePitcher,lineups,venue,linescore,broadcasts,decisions,weather"
         val json = getJson(url)
         val datesArr = json.optJSONArray("dates") ?: JSONArray()
         val gamesList = mutableListOf<ScheduledProGame>()
@@ -608,6 +635,11 @@ object MlbStatsClient {
                 val awayPosted = parsePostedLineup(lineupsObj?.optJSONArray("awayPlayers"))
                 val homePosted = parsePostedLineup(lineupsObj?.optJSONArray("homePlayers"))
 
+                val weatherObj = g.optJSONObject("weather")
+                val wTemp = weatherObj?.optString("temp", "").orEmpty().trim()
+                val wCond = weatherObj?.optString("condition", "").orEmpty().trim()
+                val wWind = weatherObj?.optString("wind", "").orEmpty().trim()
+
                 gamesList.add(
                     ScheduledProGame(
                         gamePk = gamePk,
@@ -652,6 +684,9 @@ object MlbStatsClient {
                         onThird = offenseLs?.has("third") == true,
                         tvBroadcast = tvName,
                         decisionSummary = decLine,
+                        weatherTempF = wTemp,
+                        weatherCondition = wCond,
+                        weatherWind = wWind,
                     )
                 )
             }

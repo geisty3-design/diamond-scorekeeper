@@ -673,13 +673,22 @@ private fun WristBallparkDjPage(st: WearLiveState) {
             }
         }
         item {
-            WristSmallPill(
-                label = "■ Fade Out Speaker",
-                bg = TurfSurface,
-                fg = StrikeGold,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { WearStateStore.dispatchAction(context, "DJ_TRIGGER", "stinger", "stop") },
-            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                WristSmallPill(
+                    label = "🎵 Inning Mix",
+                    bg = GoldAccent.copy(alpha = 0.26f),
+                    fg = GoldAccent,
+                    modifier = Modifier.weight(1f),
+                    onClick = { WearStateStore.dispatchAction(context, "DJ_TRIGGER", "stinger", "inning_break_mix") },
+                )
+                WristSmallPill(
+                    label = "■ Fade Out",
+                    bg = TurfSurface,
+                    fg = StrikeGold,
+                    modifier = Modifier.weight(0.9f),
+                    onClick = { WearStateStore.dispatchAction(context, "DJ_TRIGGER", "stinger", "stop") },
+                )
+            }
         }
         item {
             Text(

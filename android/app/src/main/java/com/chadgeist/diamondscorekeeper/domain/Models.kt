@@ -844,6 +844,7 @@ data class TeamSeasonSummary(
     val pitchingRows: List<SeasonPitcherRow>,
     val fairPlayRows: List<SeasonFairPlayRow>,
     val catcherRows: List<SeasonCatcherRow> = emptyList(),
+    val defensiveRows: List<FielderDefensiveRow> = emptyList(),
 )
 
 data class SprayPoint(
@@ -950,6 +951,7 @@ data class PlayerCareerCard(
     val rispAvg: String = "—",
     val fip: String = "0.00",
     val catcherStats: SeasonCatcherRow? = null,
+    val defensiveStats: FielderDefensiveRow? = null,
     val highlightClips: List<TaggedHighlightClip> = emptyList(),
 )
 
@@ -1680,3 +1682,84 @@ data class TeamOrganizationSection(
     val isStarred: Boolean,
     val teams: List<TeamModel>,
 )
+
+// =============================================================================
+// v17.0.0: AUTOMATIC INDIVIDUAL DEFENSIVE STATS (PO, A, E, DP, FPCT),
+//          NUMBERED PITCH-BY-PITCH AT-BAT SEQUENCE REPLAY, AND
+//          YOUTH / SCOUTING SPORTS & ATHLETICS SKILL PROGRESS LOG
+// =============================================================================
+
+data class FielderDefensiveRow(
+    val playerId: String,
+    val number: String,
+    val name: String,
+    val primaryPos: String,
+    val po: Int,
+    val assists: Int,
+    val errors: Int,
+    val doublePlays: Int,
+    val totalChances: Int,
+    val fpct: String,
+)
+
+data class AtBatPitchStep(
+    val pitchNum: Int,
+    val countBefore: String,
+    val callLabel: String,
+    val pitchType: String,
+    val velocityMph: Int,
+    val pitchZone: Int, // 1..9 in-zone, 10..13 chase, 0 unset
+    val outcomeColorType: String, // "ball" | "strike" | "foul" | "hit" | "out"
+)
+
+data class CompletedAtBatSequence(
+    val playEvIndex: Int,
+    val inningHalfLabel: String,
+    val awayShort: String,
+    val homeShort: String,
+    val batterNumber: String,
+    val batterName: String,
+    val batterHand: String,
+    val pitcherNumber: String,
+    val pitcherName: String,
+    val pitcherHand: String,
+    val resultCode: String,
+    val resultNotation: String,
+    val resultSummary: String,
+    val steps: List<AtBatPitchStep>,
+)
+
+data class YouthSkillProgressEntry(
+    val id: String,
+    val athleteName: String,
+    val skillCategory: String, // "Sprint (60-Yd / H-1B)" | "Throwing Accuracy" | "Fielding Clean Reps" | "Conditioning / Push-Ups"
+    val baselineDate: String,
+    val baselineValue: String,
+    val latestDate: String,
+    val latestValue: String,
+    val goalNote: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("athleteName", athleteName)
+        put("skillCategory", skillCategory)
+        put("baselineDate", baselineDate)
+        put("baselineValue", baselineValue)
+        put("latestDate", latestDate)
+        put("latestValue", latestValue)
+        put("goalNote", goalNote)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject) = YouthSkillProgressEntry(
+            id = o.optString("id", "sk_${System.nanoTime()}"),
+            athleteName = o.optString("athleteName", "Athlete"),
+            skillCategory = o.optString("skillCategory", "Sprint (60-Yd / H-1B)"),
+            baselineDate = o.optString("baselineDate", ""),
+            baselineValue = o.optString("baselineValue", ""),
+            latestDate = o.optString("latestDate", ""),
+            latestValue = o.optString("latestValue", ""),
+            goalNote = o.optString("goalNote", ""),
+        )
+    }
+}

@@ -264,6 +264,7 @@ fun ScorebookScreen(
                         vm.recordPlayerPopTime(teamId, playerId, popSec)
                     },
                 )
+                GameFieldingBoxCard(game = game, st = st)
             }
 
             "counts" -> {
@@ -1430,6 +1431,75 @@ private fun BoxStatRow(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.width(32.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun GameFieldingBoxCard(
+    game: GameModel,
+    st: DerivedGameState,
+) {
+    val awayDef = remember(game) { ScoreEngine.buildGameDefensiveStats(game, "away") }
+    val homeDef = remember(game) { ScoreEngine.buildGameDefensiveStats(game, "home") }
+    if (awayDef.isEmpty() && homeDef.isEmpty()) return
+
+    BentoCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Individual Defensive Box (PO • A • E • DP • FPCT)",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            StatusCapsule(
+                text = "AUTO-PARSED",
+                containerColor = BallEmerald,
+                contentColor = Turf950,
+            )
+        }
+
+        listOf(
+            st.away.name to awayDef,
+            st.home.name to homeDef,
+        ).forEach { (teamLabel, rows) ->
+            if (rows.isNotEmpty()) {
+                Text(
+                    text = teamLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    BoxScoreTableRow(
+                        nameCol = "FIELDER",
+                        cols = listOf("POS", "TC", "PO", "A", "E", "DP", "FPCT"),
+                        isHeader = true,
+                    )
+                    rows.forEach { r ->
+                        BoxScoreTableRow(
+                            nameCol = "#${r.number} ${r.name}",
+                            cols = listOf(
+                                r.primaryPos,
+                                "${r.totalChances}",
+                                "${r.po}",
+                                "${r.assists}",
+                                "${r.errors}",
+                                "${r.doublePlays}",
+                                r.fpct,
+                            ),
+                        )
+                    }
+                }
+            }
         }
     }
 }

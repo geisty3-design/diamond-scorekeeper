@@ -112,6 +112,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.TeamColorSwatchPicker
 import com.chadgeist.diamondscorekeeper.ui.components.TeamCrestBadge
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
 import com.chadgeist.diamondscorekeeper.ui.components.TryoutAndDraftSheet
+import com.chadgeist.diamondscorekeeper.ui.components.YouthDiamondClinicSheet
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.ClayDirt
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
@@ -172,6 +173,7 @@ fun TeamsScreen(
     var showTryoutAndDraft by remember { mutableStateOf(false) }
     var tryoutInitialTab by remember { mutableStateOf("tryout") }
     var showClubToolsDrawer by remember { mutableStateOf(false) }
+    var showYouthClinic by remember { mutableStateOf(false) }
 
     val orgSections = remember(filteredTeams, state.favoriteMlbIds) {
         ScoreEngine.groupTeamsByOrganization(filteredTeams, state.favoriteMlbIds)
@@ -330,6 +332,11 @@ fun TeamsScreen(
                         text = "Scan Paper Card",
                         icon = Icons.Rounded.DocumentScanner,
                         onClick = { showOcrRosterSheet = true },
+                    )
+                    SmallActionPill(
+                        text = "Youth & Merit Clinic",
+                        icon = Icons.Rounded.EmojiEvents,
+                        onClick = { showYouthClinic = true },
                     )
                 }
             }
@@ -819,6 +826,16 @@ fun TeamsScreen(
         )
     }
 
+    if (showYouthClinic) {
+        YouthDiamondClinicSheet(
+            progressLogs = state.youthSkillProgressLogs,
+            onSaveProgress = { vm.saveYouthSkillProgress(it) },
+            onDeleteProgress = { vm.deleteYouthSkillProgress(it) },
+            onToast = { vm.showToast(it) },
+            onDismiss = { showYouthClinic = false },
+        )
+    }
+
     if ((isAddingPlayer || editingPlayer != null) && selectedTeam != null) {
         PlayerEditorSheet(
             initial = editingPlayer,
@@ -1008,14 +1025,18 @@ private fun PlayerCareerCardSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 val cs = card.catcherStats
+                val ds = card.defensiveStats
                 val advCols = buildList {
                     add("wOBA" to card.woba)
                     add("BABIP" to card.babip)
                     add("RISP" to card.rispAvg)
                     add("FIP" to card.fip)
+                    if (ds != null && ds.totalChances > 0) {
+                        add("FPCT" to ds.fpct)
+                        add("PO/A" to "${ds.po}/${ds.assists}")
+                    }
                     if (cs != null) {
                         add("CS%" to cs.csPct)
-                        add("FRAME%" to cs.framingPct)
                     }
                 }
                 advCols.forEach { (lbl, v) ->
@@ -1595,6 +1616,36 @@ private fun TeamSeasonStatsBody(
                             c.pbFreePct,
                             c.framingPct,
                             if (c.bestPopTimeSec > 0.0) "%.2fs".format(java.util.Locale.US, c.bestPopTimeSec) else "—",
+                        ),
+                    )
+                }
+            }
+        }
+
+        val activeDefenders = summary.defensiveRows.filter { it.totalChances > 0 || it.doublePlays > 0 }
+        if (activeDefenders.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                SeasonTableRow(
+                    playerCol = "FIELDING",
+                    cols = listOf("POS", "TC", "PO", "A", "E", "DP", "FPCT"),
+                    isHeader = true,
+                )
+                activeDefenders.forEach { d ->
+                    SeasonTableRow(
+                        playerCol = "#${d.number} ${d.name}",
+                        cols = listOf(
+                            d.primaryPos,
+                            "${d.totalChances}",
+                            "${d.po}",
+                            "${d.assists}",
+                            "${d.errors}",
+                            "${d.doublePlays}",
+                            d.fpct,
                         ),
                     )
                 }

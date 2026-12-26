@@ -62,6 +62,7 @@ class PhoneWearListenerService : WearableListenerService() {
             val stinger = obj.optString("stinger", "charge")
             when (stinger) {
                 "stop" -> BallparkDjController.fadeOutAndStop()
+                "inning_break_mix" -> BallparkDjController.playInningBreakMix(applicationContext)
                 "walkup_pa" -> {
                     val activeId = dao.getSetting("active_game_id")
                     val allGames = dao.getAllGames().map { it.toModel() }
@@ -177,9 +178,13 @@ class PhoneWearListenerService : WearableListenerService() {
         }
 
         val newEvent: GameEvent = when (cmd) {
-            "PITCH" -> GameEvent(type = "PITCH", call = obj.optString("call", "BALL"))
+            "PITCH" -> {
+                BallparkDjController.autoFadeIfInningBreak()
+                GameEvent(type = "PITCH", call = obj.optString("call", "BALL"))
+            }
             "FIRST_PITCH" -> GameEvent(type = "FIRST_PITCH_STAMP", epochMs = System.currentTimeMillis())
             "QUICK_PLAY" -> {
+                BallparkDjController.autoFadeIfInningBreak()
                 val code = obj.optString("code", "1B")
                 ScoreEngine.buildAutoPlayEvent(code, prevDerived, fromQuickMode = false)
             }

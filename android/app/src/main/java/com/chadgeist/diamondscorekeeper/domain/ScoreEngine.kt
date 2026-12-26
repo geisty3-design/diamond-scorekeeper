@@ -1550,6 +1550,8 @@ object ScoreEngine {
             SeasonFairPlayRow(pid, num, nm, fp.infieldInnings, fp.outfieldInnings, fp.benchInnings, brk)
         }
 
+        val defRows = aggregateTeamDefensiveStats(team, allGames)
+
         return TeamSeasonSummary(
             record = "$wins-$losses${if (ties > 0) "-$ties" else ""}",
             gamesCount = gamesCnt,
@@ -1560,6 +1562,7 @@ object ScoreEngine {
             pitchingRows = pitchingRows,
             fairPlayRows = fpRows,
             catcherRows = catcherRows,
+            defensiveRows = defRows,
         )
     }
 
@@ -2341,6 +2344,7 @@ object ScoreEngine {
         val bRow = summary.battingRows.find { it.playerId == player.id }
         val pRow = summary.pitchingRows.find { it.playerId == player.id }
         val cRow = summary.catcherRows.find { it.playerId == player.id }
+        val dRow = summary.defensiveRows.find { it.playerId == player.id }
         val spray = collectBatterSprayTendency(player.id, allGames)
         val clips = collectPlayerHighlightClips(player.id, allGames)
 
@@ -2375,6 +2379,8 @@ object ScoreEngine {
             if ((bRow?.rbi ?: 0) >= 3) add("🏆 ${bRow?.rbi} Runs Batted In")
             if ((pRow?.k ?: 0) >= 3) add("🎯 ${pRow?.k} Pitching Strikeouts")
             if ((pRow?.maxMph ?: 0) > 0) add("🚀 Peak ${pRow?.maxMph} MPH")
+            if ((dRow?.doublePlays ?: 0) > 0) add("🧤 ${dRow?.doublePlays} DP Turned")
+            if ((dRow?.totalChances ?: 0) >= 5 && (dRow?.errors ?: 0) == 0) add("✨ 1.000 Clean Glove (${dRow?.totalChances} TC)")
             if (player.isTwoWay) add("⭐ Two-Way Player")
         }
 
@@ -2423,6 +2429,7 @@ object ScoreEngine {
             rispAvg = bRow?.rispAvg ?: "—",
             fip = pRow?.fip ?: "0.00",
             catcherStats = cRow,
+            defensiveStats = dRow,
             highlightClips = clips,
         )
     }
@@ -4370,6 +4377,373 @@ object ScoreEngine {
                     else -> 2
                 }
             }.thenBy { it.orgTitle }
+        )
+    }
+
+    // =========================================================================
+    // v17.0.0: AUTOMATIC INDIVIDUAL DEFENSIVE STATS (PO, A, E, DP, TC, FPCT)
+    //          & NUMBERED PITCH-BY-PITCH AT-BAT SEQUENCE EXTRACTOR
+    // =========================================================================
+
+    private val POS_CODE_BY_NUMBER = mapOf(
+        1 to "P",
+        2 to "C",
+        3 to "1B",
+        4 to "2B",
+        5 to "3B",
+        6 to "SS",
+        7 to "LF",
+        8 to "CF",
+        9 to "RF",
+        10 to "SF",
+    )
+
+    private class FielderAcc(
+        val playerId: String,
+        val number: String,
+        val name: String,
+        val primaryPos: String,
+        var po: Int = 0,
+        var assists: Int = 0,
+        var errors: Int = 0,
+        var doublePlays: Int = 0,
+    ) {
+        fun toRow(): FielderDefensiveRow {
+            val tc = po + assists + errors
+            val fpct = if (tc > 0) fmtRate((po + assists).toDouble(), tc.toDouble()) else "—"
+            return FielderDefensiveRow(
+                playerId = playerId,
+                number = number,
+                name = name,
+                primaryPos = primaryPos,
+                po = po,
+                assists = assists,
+                errors = errors,
+                doublePlays = doublePlays,
+                totalChances = tc,
+                fpct = fpct,
+            )
+        }
+    }
+
+    private fun resolveFielderForZone(defMap: Map<String, String>, rawZoneOrPos: String): String? {
+        return when (val z = rawZoneOrPos.trim().uppercase()) {
+            "P", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF", "SF" -> defMap[z]
+            "LCF" -> defMap["CF"] ?: defMap["LF"]
+            "RCF" -> defMap["CF"] ?: defMap["RF"]
+            else -> z.toIntOrNull()?.let { POS_CODE_BY_NUMBER[it] }?.let { defMap[it] }
+        }
+    }
+
+    private fun applyDefensiveCreditsForEvent(
+        ev: GameEvent,
+        defMap: Map<String, String>,
+        getAcc: (String) -> FielderAcc?,
+    ) {
+        fun accByDigit(d: Int): FielderAcc? =
+            POS_CODE_BY_NUMBER[d]?.let { defMap[it] }?.let(getAcc)
+
+        fun accByPos(pos: String): FielderAcc? =
+            resolveFielderForZone(defMap, pos)?.let(getAcc)
+
+        if (ev.type == "PLAY") {
+            val note = ev.notation.trim().uppercase()
+            val loc = ev.location.trim().uppercase()
+            val outsOnPlay = (if (ev.batterOut) 1 else 0) + ev.runnerMoves.count { it.out }
+
+            // 1. Fielding / Throwing Errors (e.g., "E5", "E6T", "6-3 E3", or ROE with location)
+            val errDigits = Regex("""E(10|[1-9])""").findAll(note)
+                .mapNotNull { it.groupValues[1].toIntOrNull() }
+                .toList()
+            if (errDigits.isNotEmpty()) {
+                errDigits.forEach { d -> accByDigit(d)?.let { it.errors += 1 } }
+            } else if (ev.code == "ROE" && loc.isNotBlank()) {
+                accByPos(loc)?.let { it.errors += 1 }
+            }
+
+            // 2. Hyphenated Assist -> Putout Chains (e.g., "6-3", "4-6-3", "5-4-3", "3-6-3", "1-2-3")
+            val chainMatch = Regex("""\b(10|[1-9])(?:\s*-\s*(10|[1-9]))+\b""").find(note)
+            if (chainMatch != null) {
+                val chain = chainMatch.value.split("-")
+                    .mapNotNull { it.trim().toIntOrNull() }
+                if (chain.size >= 2) {
+                    if (outsOnPlay >= 2 || ev.code == "DP") {
+                        chain.distinct().forEach { d -> accByDigit(d)?.let { it.doublePlays += 1 } }
+                        // Under Official Baseball Rule 9.10, each thrower in the DP chain gets an assist (at most 1 per play),
+                        // and both the pivot out and final out receivers get putouts!
+                        val throwers = mutableSetOf<Int>()
+                        for (i in 0 until chain.size - 1) {
+                            if (chain[i] != chain[i + 1]) throwers.add(chain[i])
+                        }
+                        throwers.forEach { d -> accByDigit(d)?.let { it.assists += 1 } }
+                        if (chain.size >= 3) {
+                            accByDigit(chain[chain.size - 2])?.let { it.po += 1 }
+                        }
+                        if (chain.last() !in errDigits) {
+                            accByDigit(chain.last())?.let { it.po += 1 }
+                        }
+                    } else if (outsOnPlay >= 1) {
+                        chain.dropLast(1).distinct().forEach { d -> accByDigit(d)?.let { it.assists += 1 } }
+                        if (chain.last() !in errDigits) {
+                            accByDigit(chain.last())?.let { it.po += 1 }
+                        }
+                    } else if (errDigits.isNotEmpty()) {
+                        // Throw pulled receiver off bag (e.g. "6-3 E3"): thrower gets assist only if receiver dropped it (conservative: no unearned PO)
+                        chain.dropLast(1).distinct().filterNot { it in errDigits }.forEach { d ->
+                            accByDigit(d)?.let { it.assists += 1 }
+                        }
+                    }
+                    return
+                }
+            }
+
+            // 3. Unassisted Putouts (e.g., "3U", "6U", "4U")
+            val unassisted = Regex("""\b(10|[1-9])U\b""").find(note)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (unassisted != null && outsOnPlay >= 1) {
+                accByDigit(unassisted)?.let { it.po += 1 }
+                if (outsOnPlay >= 2 || ev.code == "DP") {
+                    accByDigit(unassisted)?.let { it.doublePlays += 1; it.po += 1 }
+                }
+                return
+            }
+
+            // 4. Flyouts, Lineouts, Popouts, Infield Flies, Sac Flies & Strikeouts
+            if (ev.batterOut) {
+                val flyDigit = Regex("""\b(?:F|FF|L|P|FO|LO|PO|IFF|SF)\s*-?\s*(10|[1-9])\b""")
+                    .find(note)
+                    ?.groupValues
+                    ?.getOrNull(1)
+                    ?.toIntOrNull()
+                when {
+                    flyDigit != null -> accByDigit(flyDigit)?.let { it.po += 1 }
+                    ev.code in setOf("FO", "LO", "PO", "IFF", "SF") && loc.isNotBlank() ->
+                        accByPos(loc)?.let { it.po += 1 }
+                    ev.code in setOf("GO", "SAC") && loc.isNotBlank() -> {
+                        if (loc == "1B") {
+                            accByPos("1B")?.let { it.po += 1 }
+                        } else {
+                            accByPos(loc)?.let { it.assists += 1 }
+                            accByPos("1B")?.let { it.po += 1 }
+                        }
+                    }
+                    ev.code in setOf("K", "KC") || (ev.code == "D3K" && ev.batterOut) ->
+                        accByPos("C")?.let { it.po += 1 }
+                }
+            }
+        } else if (ev.type == "RUNNER_EVENT") {
+            val outMove = ev.runnerMoves.firstOrNull { it.out } ?: return
+            val chainMatch = Regex("""\b(10|[1-9])(?:\s*-\s*(10|[1-9]))+\b""").find(ev.note.uppercase())
+            if (chainMatch != null) {
+                val chain = chainMatch.value.split("-").mapNotNull { it.trim().toIntOrNull() }
+                chain.dropLast(1).distinct().forEach { d -> accByDigit(d)?.let { it.assists += 1 } }
+                accByDigit(chain.last())?.let { it.po += 1 }
+            } else if (ev.action == "CS") {
+                accByPos("C")?.let { it.assists += 1 }
+                val tagPos = when (outMove.to) {
+                    2 -> if (defMap.containsKey("SS")) "SS" else "2B"
+                    3 -> "3B"
+                    4 -> "C"
+                    else -> "1B"
+                }
+                accByPos(tagPos)?.let { it.po += 1 }
+            } else if (ev.action == "PO") {
+                accByPos("P")?.let { it.assists += 1 }
+                val bagPos = when (outMove.from) {
+                    2 -> if (defMap.containsKey("SS")) "SS" else "2B"
+                    3 -> "3B"
+                    else -> "1B"
+                }
+                accByPos(bagPos)?.let { it.po += 1 }
+            }
+        }
+    }
+
+    /**
+     * Builds single-game individual defensive stats (`PO`, `A`, `E`, `DP`, `TC`, `FPCT`) for [sideKey] (`"away"` or `"home"`).
+     */
+    fun buildGameDefensiveStats(
+        game: GameModel,
+        sideKey: String,
+    ): List<FielderDefensiveRow> {
+        val stFinal = deriveGameState(game)
+        val side = if (sideKey == "away") stFinal.away else stFinal.home
+        val map = linkedMapOf<String, FielderAcc>()
+        (side.lineup + side.roster).distinctBy { it.playerId }.forEach { sl ->
+            map[sl.playerId] = FielderAcc(
+                playerId = sl.playerId,
+                number = sl.number,
+                name = sl.name,
+                primaryPos = sl.startPos.takeIf { it.isNotBlank() && it != "BN" } ?: sl.primaryPos.ifBlank { "UTIL" },
+            )
+        }
+
+        val running = mutableListOf<GameEvent>()
+        game.events.forEach { ev ->
+            val snap = deriveGameState(game.copy(events = running.toList()))
+            if (snap.defenseKey == sideKey && (ev.type == "PLAY" || ev.type == "RUNNER_EVENT")) {
+                applyDefensiveCreditsForEvent(ev, snap.defense.defense) { pid ->
+                    map.getOrPut(pid) {
+                        val pl = side.findPlayer(pid)
+                        FielderAcc(pid, pl?.number ?: "?", pl?.name ?: "Fielder", pl?.primaryPos ?: "UTIL")
+                    }
+                }
+            }
+            running.add(ev)
+        }
+
+        return map.values
+            .map { it.toRow() }
+            .filter { it.totalChances > 0 || it.doublePlays > 0 }
+            .sortedWith(compareByDescending<FielderDefensiveRow> { it.totalChances }.thenBy { it.number })
+    }
+
+    /**
+     * Aggregates season-wide individual defensive stats (`PO`, `A`, `E`, `DP`, `TC`, `FPCT`) across [allGames].
+     */
+    fun aggregateTeamDefensiveStats(
+        team: TeamModel,
+        allGames: List<GameModel>,
+    ): List<FielderDefensiveRow> {
+        val map = linkedMapOf<String, FielderAcc>()
+        team.players.forEach { pl ->
+            map[pl.id] = FielderAcc(pl.id, pl.number, pl.name, pl.primaryPos.ifBlank { "UTIL" })
+        }
+
+        allGames.forEach { g ->
+            val mySideKey = when {
+                g.away.teamId == team.id -> "away"
+                g.home.teamId == team.id -> "home"
+                else -> return@forEach
+            }
+            val running = mutableListOf<GameEvent>()
+            g.events.forEach { ev ->
+                val snap = deriveGameState(g.copy(events = running.toList()))
+                if (snap.defenseKey == mySideKey && (ev.type == "PLAY" || ev.type == "RUNNER_EVENT")) {
+                    applyDefensiveCreditsForEvent(ev, snap.defense.defense) { pid ->
+                        map.getOrPut(pid) {
+                            val sl = snap.defense.findPlayer(pid)
+                            FielderAcc(pid, sl?.number ?: "?", sl?.name ?: "Fielder", sl?.primaryPos ?: "UTIL")
+                        }
+                    }
+                }
+                running.add(ev)
+            }
+        }
+
+        return map.values
+            .map { it.toRow() }
+            .sortedWith(compareByDescending<FielderDefensiveRow> { it.totalChances }.thenBy { it.number })
+    }
+
+    /**
+     * v17.0.0: Extracts the exact numbered pitch-by-pitch story (`① -> ② -> ③ -> ④`) for a completed
+     * plate appearance at [playEvIndex] in `game.events`.
+     */
+    fun extractAtBatSequenceForPlay(
+        game: GameModel,
+        playEvIndex: Int,
+    ): CompletedAtBatSequence? {
+        if (playEvIndex !in game.events.indices) return null
+        val terminalEv = game.events[playEvIndex]
+        if (terminalEv.type !in setOf("PLAY", "PITCH")) return null
+
+        val snapAtEnd = deriveGameState(game.copy(events = game.events.subList(0, playEvIndex)))
+        val targetBatter = snapAtEnd.currentBatter ?: return null
+        val targetPitcher = snapAtEnd.currentPitcher
+        val targetHalf = snapAtEnd.half
+        val targetInning = snapAtEnd.inning
+
+        // Walk backward to collect all PITCH events belonging to this exact plate appearance
+        var startIdx = playEvIndex
+        while (startIdx > 0) {
+            val prevEv = game.events[startIdx - 1]
+            if (prevEv.type in setOf("PLAY", "END_HALF", "END_GAME")) break
+            if (prevEv.type == "PITCH") {
+                val snapBeforePrev = deriveGameState(game.copy(events = game.events.subList(0, startIdx - 1)))
+                if (snapBeforePrev.currentBatter?.playerId != targetBatter.playerId ||
+                    snapBeforePrev.inning != targetInning ||
+                    snapBeforePrev.half != targetHalf
+                ) {
+                    break
+                }
+            }
+            startIdx -= 1
+        }
+
+        val steps = mutableListOf<AtBatPitchStep>()
+        var pitchCounter = 0
+
+        for (idx in startIdx..playEvIndex) {
+            val ev = game.events[idx]
+            val snapBefore = deriveGameState(game.copy(events = game.events.subList(0, idx)))
+            val countStr = "${snapBefore.balls}-${snapBefore.strikes}"
+
+            if (ev.type == "PITCH") {
+                pitchCounter += 1
+                val (lbl, colType) = when (ev.call) {
+                    "BALL" -> (if (snapBefore.balls >= 3) "Ball 4 (Walk)" else "Ball") to "ball"
+                    "CALLED_STRIKE" -> (if (snapBefore.strikes >= 2) "Called Strike 3 (ꓘ)" else "Called Strike") to "strike"
+                    "SWINGING_STRIKE" -> (if (snapBefore.strikes >= 2) "Swinging Strike 3 (K)" else "Swinging Strike") to "strike"
+                    "FOUL_BUNT" -> "Foul Bunt" to "foul"
+                    else -> "Foul Ball" to "foul"
+                }
+                steps.add(
+                    AtBatPitchStep(
+                        pitchNum = pitchCounter,
+                        countBefore = countStr,
+                        callLabel = lbl,
+                        pitchType = ev.pitchType,
+                        velocityMph = ev.velocityMph,
+                        pitchZone = ev.pitchZone,
+                        outcomeColorType = colType,
+                    )
+                )
+            } else if (ev.type == "PLAY") {
+                if (ev.code == "IBB" && snapAtEnd.rules.autoIBBZeroPitches) continue
+                pitchCounter += 1
+                val isHit = ev.code in setOf("1B", "BUNT1B", "2B", "3B", "HR")
+                val colType = when {
+                    isHit -> "hit"
+                    ev.code in setOf("BB", "IBB", "HBP", "CI") -> "ball"
+                    else -> "out"
+                }
+                val playDesc = buildString {
+                    append("In Play: ${ev.notation.ifBlank { ev.code }}")
+                    if (ev.location.isNotBlank()) append(" (${ev.location})")
+                }
+                steps.add(
+                    AtBatPitchStep(
+                        pitchNum = pitchCounter,
+                        countBefore = countStr,
+                        callLabel = playDesc,
+                        pitchType = ev.pitchType,
+                        velocityMph = ev.velocityMph,
+                        pitchZone = ev.pitchZone,
+                        outcomeColorType = colType,
+                    )
+                )
+            }
+        }
+
+        val snapAfter = deriveGameState(game.copy(events = game.events.subList(0, playEvIndex + 1)))
+        val summaryLine = snapAfter.playLog.lastOrNull { it.evIndex == playEvIndex }?.summary
+            ?: terminalEv.notation.ifBlank { terminalEv.code.ifBlank { terminalEv.call } }
+
+        return CompletedAtBatSequence(
+            playEvIndex = playEvIndex,
+            inningHalfLabel = "${if (targetHalf == "top") "▲ Top" else "▼ Bot"} $targetInning",
+            awayShort = game.away.shortName,
+            homeShort = game.home.shortName,
+            batterNumber = targetBatter.number,
+            batterName = targetBatter.name,
+            batterHand = targetBatter.bats,
+            pitcherNumber = targetPitcher?.number.orEmpty(),
+            pitcherName = targetPitcher?.name ?: "Opposing Pitcher",
+            pitcherHand = targetPitcher?.throwsHand ?: "R",
+            resultCode = terminalEv.code.ifBlank { terminalEv.call },
+            resultNotation = terminalEv.notation.ifBlank { terminalEv.code.ifBlank { terminalEv.call } },
+            resultSummary = summaryLine,
+            steps = steps,
         )
     }
 }

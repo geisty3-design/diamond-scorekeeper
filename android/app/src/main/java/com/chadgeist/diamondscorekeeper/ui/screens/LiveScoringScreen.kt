@@ -130,6 +130,7 @@ import com.chadgeist.diamondscorekeeper.ui.DiamondTab
 import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
 import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
 import com.chadgeist.diamondscorekeeper.ui.components.AnimatedScoreNumber
+import com.chadgeist.diamondscorekeeper.ui.components.AtBatSequenceReplaySheet
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.FieldOpsToolkitSheet
@@ -238,6 +239,7 @@ fun LiveScoringScreen(
     var showScoutSheet by remember { mutableStateOf(false) }
     var showSprayOverlay by remember { mutableStateOf(false) }
     var isVoiceListening by remember { mutableStateOf(false) }
+    var activeAtBatSequenceEvIdx by remember { mutableStateOf<Int?>(null) }
 
     val djPlaying by BallparkDjController.isPlaying.collectAsState()
     val djTrackLabel by BallparkDjController.nowPlaying.collectAsState()
@@ -760,6 +762,17 @@ fun LiveScoringScreen(
                                 modifier = Modifier.weight(1f),
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                if (entry.evIndex in game.events.indices && game.events[entry.evIndex].type in setOf("PLAY", "PITCH")) {
+                                    SmallActionPill(
+                                        text = "🎯 AB",
+                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        onClick = {
+                                            tap()
+                                            activeAtBatSequenceEvIdx = entry.evIndex
+                                        },
+                                    )
+                                }
                                 if (entry.playCode.isNotBlank()) {
                                     SmallActionPill(
                                         text = "▶",
@@ -918,9 +931,24 @@ fun LiveScoringScreen(
         BallparkDjSheet(
             st = st,
             autoWalkupEnabled = state.djAutoWalkupEnabled,
+            inningBreakEnabled = state.inningBreakMusicEnabled,
             onToggleAutoWalkup = { vm.toggleDjAutoWalkup() },
+            onToggleInningBreak = { vm.toggleInningBreakMusic() },
             onDismiss = { showDjSheet = false },
         )
+    }
+
+    activeAtBatSequenceEvIdx?.let { evIdx ->
+        val seq = remember(game, evIdx) { ScoreEngine.extractAtBatSequenceForPlay(game, evIdx) }
+        if (seq != null) {
+            AtBatSequenceReplaySheet(
+                sequence = seq,
+                onToast = { vm.showToast(it) },
+                onDismiss = { activeAtBatSequenceEvIdx = null },
+            )
+        } else {
+            activeAtBatSequenceEvIdx = null
+        }
     }
 
     if (showScoutSheet) {
@@ -4523,7 +4551,9 @@ private fun LiveGamedayCastSheet(
 private fun BallparkDjSheet(
     st: DerivedGameState,
     autoWalkupEnabled: Boolean,
+    inningBreakEnabled: Boolean = false,
     onToggleAutoWalkup: () -> Unit,
+    onToggleInningBreak: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -4550,6 +4580,24 @@ private fun BallparkDjSheet(
                     )
                 }
                 Switch(checked = autoWalkupEnabled, onCheckedChange = { onToggleAutoWalkup() })
+            }
+        }
+
+        TonalListTile {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text("Auto Between-Innings Dugout Bumper", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Plays an upbeat organ warmup groove when the 3rd out is recorded and auto-fades on the 1st pitch.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = inningBreakEnabled, onCheckedChange = { onToggleInningBreak() })
             }
         }
 

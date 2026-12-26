@@ -52,6 +52,7 @@ object BallparkDjController {
         Triple("strikeout_whistle", "🔔 Strikeout K", "Corner-paint strikeout stadium chime"),
         Triple("seventh_stretch", "⚾ 7th Stretch", "Take Me Out to the Ball Game organ intro"),
         Triple("hype_beat", "🔥 Hype Drop", "High-energy walk-up synth riff"),
+        Triple("inning_break_mix", "🎵 Inning Mix", "Between-innings organ groove (auto-fades on 1st pitch)"),
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -63,6 +64,8 @@ object BallparkDjController {
     private var isDuckedForPa: Boolean = false
     @Volatile
     private var masterGain: Float = 1.0f
+    @Volatile
+    private var inningBreakPlaying: Boolean = false
 
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
@@ -215,6 +218,22 @@ object BallparkDjController {
         }
     }
 
+    fun playInningBreakMix(context: Context) {
+        playStinger(
+            context = context,
+            stingerKey = "inning_break_mix",
+            customLabel = "🎵 Inning-Break Warmup (Auto-Fades on 1st Pitch)",
+        )
+        inningBreakPlaying = true
+    }
+
+    fun autoFadeIfInningBreak() {
+        if (inningBreakPlaying && _isPlaying.value) {
+            inningBreakPlaying = false
+            fadeOutAndStop()
+        }
+    }
+
     fun fadeOutAndStop() {
         scope.launch {
             fadeOutAndStopInternal()
@@ -252,6 +271,7 @@ object BallparkDjController {
         }
         activeTrack = null
         masterGain = 1.0f
+        inningBreakPlaying = false
         _isPlaying.value = false
         _nowPlaying.value = ""
     }
@@ -328,6 +348,24 @@ object BallparkDjController {
             NoteStep(440.00, 160, 659.25),
             NoteStep(523.25, 580, 783.99),
         )
+        // v17.0.0: Multi-bar upbeat ballpark organ warmup groove between half-innings (~22s, auto-fades on 1st pitch!)
+        "inning_break_mix" -> buildList {
+            val bar = listOf(
+                NoteStep(261.63, 280, 392.00),
+                NoteStep(329.63, 280, 493.88),
+                NoteStep(392.00, 280, 523.25),
+                NoteStep(440.00, 280, 587.33),
+                NoteStep(392.00, 280, 523.25),
+                NoteStep(329.63, 280, 493.88),
+                NoteStep(293.66, 360, 440.00),
+                NoteStep(0.0, 120),
+                NoteStep(392.00, 240, 587.33),
+                NoteStep(440.00, 240, 659.25),
+                NoteStep(523.25, 480, 783.99),
+                NoteStep(0.0, 160),
+            )
+            repeat(6) { addAll(bar) }
+        }
         // High-energy walk-up hype riff
         else -> listOf(
             NoteStep(293.66, 170, 440.00, brassMode = true),

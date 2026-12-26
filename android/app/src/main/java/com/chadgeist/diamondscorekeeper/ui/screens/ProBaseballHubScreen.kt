@@ -774,6 +774,18 @@ private fun ProScoreboardGameCard(
                     }
                 }
 
+                if (game.weatherAndWindBadge.isNotBlank()) {
+                    StatusCapsule(
+                        text = game.weatherAndWindBadge,
+                        containerColor = when {
+                            game.isWindBlowingOutStrong -> BallEmerald
+                            isStarred -> Color.White.copy(alpha = 0.14f)
+                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        contentColor = if (game.isWindBlowingOutStrong) Turf950 else primaryTextCol,
+                    )
+                }
+
                 // Team Score Rows + Live Base Diamond
                 Row(
                     modifier = Modifier.fillMaxWidth(),
