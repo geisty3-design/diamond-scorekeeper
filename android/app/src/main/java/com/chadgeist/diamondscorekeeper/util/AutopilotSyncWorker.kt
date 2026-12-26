@@ -75,7 +75,7 @@ class AutopilotSyncWorker(
         val alertPrefs = ProAlertPrefs.fromJson(dao.getSetting("pro_alert_prefs_json"))
         if (alertPrefs.enabled) {
             MlbStatsClient.fetchScheduleForDate(ScoreEngine.todayIso(), favIds).onSuccess { slate ->
-                LiveScoreNotifier.evaluateOptInProAlerts(applicationContext, slate, favIds, alertPrefs)
+                LiveScoreNotifier.evaluateOptInProAlerts(applicationContext, slate, favIds, alertPrefs, directory)
             }
         }
 

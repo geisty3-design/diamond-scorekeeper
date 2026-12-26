@@ -1262,12 +1262,16 @@ data class ProAlertPrefs(
     val enabled: Boolean = false, // Strictly opt-in (zero unsolicited spam!)
     val firstPitchAndFinal: Boolean = true,
     val closeLateGame: Boolean = true, // 8th+ inning within <= 2 runs for starred clubs
+    val highLeverageRispAlert: Boolean = true, // v20.0.0: High-Leverage (LI >= 1.85) tying/go-ahead RISP late
+    val includeAffiliateOrgs: Boolean = true, // v20.0.0: Cover AAA/AA/A+/A affiliates of starred MLB orgs
     val noHitterWatch: Boolean = true, // 6+ IP with 0 hits
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("enabled", enabled)
         put("firstPitchAndFinal", firstPitchAndFinal)
         put("closeLateGame", closeLateGame)
+        put("highLeverageRispAlert", highLeverageRispAlert)
+        put("includeAffiliateOrgs", includeAffiliateOrgs)
         put("noHitterWatch", noHitterWatch)
     }
 
@@ -1279,6 +1283,8 @@ data class ProAlertPrefs(
                 enabled = o.optBoolean("enabled", false),
                 firstPitchAndFinal = o.optBoolean("firstPitchAndFinal", true),
                 closeLateGame = o.optBoolean("closeLateGame", true),
+                highLeverageRispAlert = o.optBoolean("highLeverageRispAlert", true),
+                includeAffiliateOrgs = o.optBoolean("includeAffiliateOrgs", true),
                 noHitterWatch = o.optBoolean("noHitterWatch", true),
             )
         }

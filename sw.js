@@ -1,4 +1,4 @@
-const CACHE_NAME = 'diamond-scorekeeper-v19';
+const CACHE_NAME = 'diamond-scorekeeper-v20';
 const API_CACHE_NAME = 'diamond-scorekeeper-api-v1';
 
 const ASSETS = [

@@ -104,6 +104,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
 import com.chadgeist.diamondscorekeeper.ui.components.OpponentScoutingCardSheet
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
+import com.chadgeist.diamondscorekeeper.ui.components.ProClubRosterStatusSheet
 import com.chadgeist.diamondscorekeeper.ui.components.RadialStatGauge
 import com.chadgeist.diamondscorekeeper.ui.components.SavantZoneHeatmapCard
 import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
@@ -854,6 +855,14 @@ fun TeamsScreen(
             initialTeamId = selectedTeam?.id.orEmpty(),
             onToast = { vm.showToast(it) },
             onDismiss = { showRematchScoutCard = false },
+        )
+    }
+
+    state.activeClubRosterStatus?.let { report ->
+        ProClubRosterStatusSheet(
+            report = report,
+            onTapPlayer = { pid -> vm.openProPlayerProfile(pid) },
+            onDismiss = { vm.closeClubRosterStatus() },
         )
     }
 
@@ -2012,6 +2021,12 @@ private fun MlbSyncHubSheet(
                                             }
                                         }
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            SmallActionPill(
+                                                text = "IL/40",
+                                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                onClick = { vm.openClubRosterStatus(club) },
+                                            )
                                             IconButton(onClick = { vm.toggleFavoriteMlbClub(club.mlbId) }, modifier = Modifier.size(30.dp)) {
                                                 Icon(
                                                     imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,

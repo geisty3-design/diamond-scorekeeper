@@ -40,16 +40,20 @@ import com.chadgeist.diamondscorekeeper.network.BallparkWeatherClient
 import com.chadgeist.diamondscorekeeper.network.BallparkWeatherSnapshot
 import com.chadgeist.diamondscorekeeper.network.MlbDirectoryClub
 import com.chadgeist.diamondscorekeeper.network.MlbStatsClient
+import com.chadgeist.diamondscorekeeper.network.ProClubRosterStatusReport
 import com.chadgeist.diamondscorekeeper.network.ProDivisionStandings
 import com.chadgeist.diamondscorekeeper.network.ProFarmStandoutPlayer
 import com.chadgeist.diamondscorekeeper.network.ProGameCenterDetail
+import com.chadgeist.diamondscorekeeper.network.ProOrgUnifiedLeaders
 import com.chadgeist.diamondscorekeeper.network.ProPlayerProfileDetail
+import com.chadgeist.diamondscorekeeper.network.ProProbableMatchupPreview
 import com.chadgeist.diamondscorekeeper.network.ProStatLeaderCategory
 import com.chadgeist.diamondscorekeeper.network.ProTransactionItem
 import com.chadgeist.diamondscorekeeper.network.ReleaseUpdateInfo
 import com.chadgeist.diamondscorekeeper.network.ScheduledProGame
 import com.chadgeist.diamondscorekeeper.network.ScheduledProLineupEntry
 import com.chadgeist.diamondscorekeeper.util.AutopilotSyncScheduler
+import com.chadgeist.diamondscorekeeper.util.StarredClubAlertScheduler
 import com.chadgeist.diamondscorekeeper.util.BallparkAudioController
 import com.chadgeist.diamondscorekeeper.util.BallparkDjController
 import com.chadgeist.diamondscorekeeper.util.DecodedVaultBundle
@@ -157,10 +161,18 @@ data class DiamondUiState(
     val activeProPlayerProfile: ProPlayerProfileDetail? = null,
     val isLoadingProPlayerProfile: Boolean = false,
     val pinnedProGamePk: Long = 0L,
-    // v11.0.0: MLB Organization Farm-System Radar (MLB -> AAA -> AA -> A+ -> A)
+    // v11.0.0–v20.0.0: MLB Organization Farm-System Radar (MLB -> AAA -> AA -> A+ -> A) & Wave 3 Pro Hub State
     val selectedFarmOrgId: Int = 143, // Default: Philadelphia Phillies (143), 1-tap switchable to Pirates (134) & all 30 orgs
     val farmStandouts: List<ProFarmStandoutPlayer> = emptyList(),
+    val unifiedOrgLeaders: ProOrgUnifiedLeaders? = null,
     val isLoadingFarmStandouts: Boolean = false,
+    val milbStandingsByLevel: Map<String, List<ProDivisionStandings>> = emptyMap(),
+    val isLoadingMiLbStandings: Boolean = false,
+    val activeClubRosterStatus: ProClubRosterStatusReport? = null,
+    val isLoadingClubRosterStatus: Boolean = false,
+    val activeProbableMatchup: ProProbableMatchupPreview? = null,
+    val isLoadingProbableMatchup: Boolean = false,
+    val lastStarredAlertWorkerNote: String = "",
     val paAnnouncerEnabled: Boolean = false,
     val djAutoWalkupEnabled: Boolean = true,
     val walkupFadeIntoPaEnabled: Boolean = false,
@@ -311,6 +323,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         teamExpenses = decodedExpenses,
                         youthSkillProgressLogs = decodedYouthSkills,
                         proAlertPrefs = decodedProAlerts,
+                        lastStarredAlertWorkerNote = settingsMap["pro_alerts_last_worker_check"]?.substringAfter("|", "").orEmpty(),
                         coPilotHostCode = settingsMap["copilot_host_code"].orEmpty(),
                         pairedWatchVersion = settingsMap["paired_watch_version"].orEmpty().ifBlank { prev.pairedWatchVersion },
                         pitchRules = PitchRulesJson.decode(settingsMap["pitch_rules_json"]),
@@ -326,6 +339,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                 if (!startupBgRefreshDone) {
                     startupBgRefreshDone = true
                     AutopilotSyncScheduler.syncSchedule(getApplication(), autopilotCfg.backgroundWifiSync)
+                    StarredClubAlertScheduler.syncSchedule(getApplication(), decodedProAlerts.enabled)
                     if (autopilotCfg.backgroundWifiSync) {
                         silentRefreshFavoriteClubs(favIds)
                     }
@@ -721,6 +735,28 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun loadMiLbStandingsForLevel(levelCode: String, force: Boolean = false) {
+        val st = _state.value
+        if (st.isLoadingMiLbStandings) return
+        if (!force && !st.milbStandingsByLevel[levelCode].isNullOrEmpty()) return
+        _state.update { it.copy(isLoadingMiLbStandings = true) }
+        viewModelScope.launch {
+            val (fullDir, divs) = withContext(Dispatchers.IO) {
+                val dir = _state.value.mlbDirectory.takeIf { it.size > 30 }
+                    ?: MlbStatsClient.fetchClubDirectory().getOrElse { _state.value.mlbDirectory }
+                val res = MlbStatsClient.fetchMiLbStandings(levelCode, dir).getOrDefault(emptyList())
+                dir to res
+            }
+            _state.update { prev ->
+                prev.copy(
+                    mlbDirectory = fullDir,
+                    milbStandingsByLevel = prev.milbStandingsByLevel + (levelCode to divs),
+                    isLoadingMiLbStandings = false,
+                )
+            }
+        }
+    }
+
     fun loadFarmSystemRadar(parentOrgId: Int = _state.value.selectedFarmOrgId, force: Boolean = false) {
         val st = _state.value
         if (st.isLoadingFarmStandouts && st.selectedFarmOrgId == parentOrgId && !force) return
@@ -731,21 +767,61 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         viewModelScope.launch {
-            val (fullDir, standouts) = withContext(Dispatchers.IO) {
+            val (fullDir, unified) = withContext(Dispatchers.IO) {
                 val dir = _state.value.mlbDirectory.takeIf { it.size > 30 }
                     ?: MlbStatsClient.fetchClubDirectory().getOrElse { _state.value.mlbDirectory }
-                val affiliates = dir.filter { it.parentOrgId == parentOrgId && it.mlbId != parentOrgId }
-                val hot = MlbStatsClient.fetchFarmSystemStandouts(affiliates).getOrDefault(emptyList())
-                dir to hot
+                val orgClubs = dir.filter { it.mlbId == parentOrgId || it.parentOrgId == parentOrgId }
+                val leaders = MlbStatsClient.fetchUnifiedOrgSystemLeaders(orgClubs).getOrNull()
+                dir to leaders
             }
+            val combinedFarm = unified?.let { u ->
+                (u.battingLeaders.filter { it.levelCode != "MLB" } + u.pitchingLeaders.filter { it.levelCode != "MLB" })
+                    .sortedByDescending { it.impactScore }
+                    .take(14)
+            }.orEmpty()
             _state.update {
                 it.copy(
                     mlbDirectory = fullDir,
-                    farmStandouts = standouts,
+                    unifiedOrgLeaders = unified,
+                    farmStandouts = combinedFarm,
                     isLoadingFarmStandouts = false,
                 )
             }
         }
+    }
+
+    fun openClubRosterStatus(club: MlbDirectoryClub) {
+        _state.update { it.copy(isLoadingClubRosterStatus = true) }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { MlbStatsClient.fetchClubRosterStatus(club) }
+            res.onSuccess { report ->
+                _state.update { it.copy(activeClubRosterStatus = report, isLoadingClubRosterStatus = false) }
+            }.onFailure { err ->
+                _state.update { it.copy(isLoadingClubRosterStatus = false) }
+                showToast("Roster & IL status: ${err.message}")
+            }
+        }
+    }
+
+    fun closeClubRosterStatus() {
+        _state.update { it.copy(activeClubRosterStatus = null, isLoadingClubRosterStatus = false) }
+    }
+
+    fun openProbablePitcherMatchup(game: ScheduledProGame) {
+        _state.update { it.copy(isLoadingProbableMatchup = true) }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { MlbStatsClient.fetchProbablePitcherMatchup(game) }
+            res.onSuccess { preview ->
+                _state.update { it.copy(activeProbableMatchup = preview, isLoadingProbableMatchup = false) }
+            }.onFailure { err ->
+                _state.update { it.copy(isLoadingProbableMatchup = false) }
+                showToast("Probable matchup: ${err.message}")
+            }
+        }
+    }
+
+    fun closeProbablePitcherMatchup() {
+        _state.update { it.copy(activeProbableMatchup = null, isLoadingProbableMatchup = false) }
     }
 
     fun openProGameCenter(gamePk: Long) {
@@ -2075,7 +2151,16 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             dao.setSetting(SettingEntity("pro_alert_prefs_json", prefs.toJson().toString()))
         }
-        showToast(if (prefs.enabled) "Starred Pro Alerts ON" else "Pro Alerts muted (Zero Spam)")
+        StarredClubAlertScheduler.syncSchedule(getApplication(), prefs.enabled)
+        if (prefs.enabled) {
+            StarredClubAlertScheduler.runImmediateCheckNow(getApplication())
+        }
+        showToast(if (prefs.enabled) "Starred Pro Alerts ON (15-min background check active)" else "Pro Alerts muted (Zero Spam)")
+    }
+
+    fun triggerStarredAlertCheckNow() {
+        StarredClubAlertScheduler.runImmediateCheckNow(getApplication())
+        showToast("Checking live MLB & MiLB slate for your ★ Starred Clubs...")
     }
 
     private fun decodeCageLogsJson(raw: String?): List<CageHittingSessionLog> {

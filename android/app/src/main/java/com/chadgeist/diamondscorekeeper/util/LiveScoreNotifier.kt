@@ -14,10 +14,19 @@ import com.chadgeist.diamondscorekeeper.MainActivity
 import com.chadgeist.diamondscorekeeper.R
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
 import com.chadgeist.diamondscorekeeper.domain.ProAlertPrefs
+import com.chadgeist.diamondscorekeeper.network.MlbDirectoryClub
+import com.chadgeist.diamondscorekeeper.network.MlbStatsClient
 import com.chadgeist.diamondscorekeeper.network.ScheduledProGame
 import com.chadgeist.diamondscorekeeper.wearsync.WearSyncBridge
 import com.chadgeist.diamondscorekeeper.widget.DiamondScoreWidgetProvider
 import kotlin.math.abs
+
+data class ProAlertCandidate(
+    val dedupKey: String,
+    val notifId: Int,
+    val title: String,
+    val body: String,
+)
 
 object LiveScoreNotifier {
 
@@ -157,7 +166,101 @@ object LiveScoreNotifier {
     }
 
     /**
-     * v12.0.0: Zero-Spam Opt-In MLB & MiLB Milestone Alerts for Starred Clubs.
+     * Pure, deterministic zero-spam evaluator for opt-in Starred Organization alerts.
+     * Never emits unstarred team spam; honors [ProAlertPrefs.includeAffiliateOrgs] and
+     * [ProAlertPrefs.highLeverageRispAlert] (`LI >= 1.85`).
+     */
+    fun collectMatchingAlertCandidates(
+        games: List<ScheduledProGame>,
+        favoriteIds: Set<Int>,
+        prefs: ProAlertPrefs,
+        directory: List<MlbDirectoryClub> = emptyList(),
+    ): List<ProAlertCandidate> {
+        if (!prefs.enabled) return emptyList()
+        val clubMap = directory.associateBy { it.mlbId }
+        val starredRootOrgIds = if (prefs.includeAffiliateOrgs) {
+            favoriteIds.map { favId ->
+                val c = clubMap[favId]
+                if (c != null && c.levelCode != "MLB" && c.parentOrgId > 0) c.parentOrgId else favId
+            }.toSet()
+        } else emptySet()
+
+        fun isGameStarred(g: ScheduledProGame): Boolean {
+            if (g.awayMlbId in favoriteIds || g.homeMlbId in favoriteIds) return true
+            if (!prefs.includeAffiliateOrgs || starredRootOrgIds.isEmpty()) return false
+            val awayParent = clubMap[g.awayMlbId]?.let { if (it.levelCode == "MLB" || it.parentOrgId <= 0) it.mlbId else it.parentOrgId } ?: g.awayMlbId
+            val homeParent = clubMap[g.homeMlbId]?.let { if (it.levelCode == "MLB" || it.parentOrgId <= 0) it.mlbId else it.parentOrgId } ?: g.homeMlbId
+            return awayParent in starredRootOrgIds || homeParent in starredRootOrgIds
+        }
+
+        val out = mutableListOf<ProAlertCandidate>()
+        games.forEach { g ->
+            val isStarred = isGameStarred(g)
+            if (prefs.firstPitchAndFinal && isStarred) {
+                if (g.isLive && g.currentInning == 1) {
+                    out.add(
+                        ProAlertCandidate(
+                            dedupKey = "fp_${g.dateIso}_${g.gamePk}",
+                            notifId = 5000 + (g.gamePk % 400).toInt(),
+                            title = "⚾ First Pitch (${g.levelCode}): ${g.awayAbbr} @ ${g.homeAbbr}",
+                            body = "${g.awayName} at ${g.homeName} is underway (${g.venueName}).",
+                        )
+                    )
+                } else if (g.isFinal) {
+                    out.add(
+                        ProAlertCandidate(
+                            dedupKey = "fin_${g.dateIso}_${g.gamePk}",
+                            notifId = 5400 + (g.gamePk % 400).toInt(),
+                            title = "FINAL (${g.levelCode}): ${g.awayAbbr} ${g.awayScore}, ${g.homeAbbr} ${g.homeScore}",
+                            body = g.decisionSummary.ifBlank { "${g.awayName} at ${g.homeName} (${g.levelCode})" },
+                        )
+                    )
+                }
+            }
+
+            val lateCutoff = (g.scheduledInnings - 1).coerceAtLeast(6)
+            if (prefs.closeLateGame && isStarred && g.isLive && g.currentInning >= lateCutoff && abs(g.awayScore - g.homeScore) <= 2) {
+                out.add(
+                    ProAlertCandidate(
+                        dedupKey = "close_${g.dateIso}_${g.gamePk}",
+                        notifId = 5800 + (g.gamePk % 400).toInt(),
+                        title = "🔥 Close Late: ${g.awayAbbr} ${g.awayScore} — ${g.homeAbbr} ${g.homeScore} (${g.inningHalf} ${g.currentInning})",
+                        body = "Tight late-inning battle at ${g.venueName}.",
+                    )
+                )
+            }
+
+            if (prefs.highLeverageRispAlert && isStarred && g.isLive) {
+                val wp = MlbStatsClient.computeProGameWinProbAndLeverage(g)
+                if (wp.isHighLeverage && (g.onSecond || g.onThird)) {
+                    out.add(
+                        ProAlertCandidate(
+                            dedupKey = "hl_${g.dateIso}_${g.gamePk}_${g.currentInning}_${g.inningHalf}",
+                            notifId = 6600 + (g.gamePk % 400).toInt(),
+                            title = "${wp.leverageBadge}: ${g.awayAbbr} ${g.awayScore} — ${g.homeAbbr} ${g.homeScore}",
+                            body = "${g.inningHalf} ${g.currentInning} (${g.outs} Out) • ${wp.situationNote}",
+                        )
+                    )
+                }
+            }
+
+            if (prefs.noHitterWatch && g.isLive && g.currentInning >= 6 && (g.awayHits == 0 || g.homeHits == 0)) {
+                val noHitSide = if (g.awayHits == 0) "${g.homeAbbr} pitching" else "${g.awayAbbr} pitching"
+                out.add(
+                    ProAlertCandidate(
+                        dedupKey = "nohit_${g.dateIso}_${g.gamePk}",
+                        notifId = 6200 + (g.gamePk % 400).toInt(),
+                        title = "🚨 No-Hit Watch (${g.inningHalf} ${g.currentInning}): ${g.awayAbbr} ${g.awayScore} — ${g.homeAbbr} ${g.homeScore}",
+                        body = "$noHitSide has allowed 0 hits through ${g.currentInning - 1}+ innings!",
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    /**
+     * v20.0.0: Zero-Spam Opt-In MLB & MiLB Milestone Alerts for Starred Clubs & Affiliates.
      * Fires ONLY when [prefs.enabled] is explicitly turned on by the user, and deduplicates each milestone!
      */
     fun evaluateOptInProAlerts(
@@ -165,6 +268,7 @@ object LiveScoreNotifier {
         games: List<ScheduledProGame>,
         favoriteIds: Set<Int>,
         prefs: ProAlertPrefs,
+        directory: List<MlbDirectoryClub> = emptyList(),
     ) {
         if (!prefs.enabled) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -172,6 +276,9 @@ object LiveScoreNotifier {
                 return
             }
         }
+        val candidates = collectMatchingAlertCandidates(games, favoriteIds, prefs, directory)
+        if (candidates.isEmpty()) return
+
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(ALERT_CHANNEL_ID) == null) {
             nm.createNotificationChannel(
@@ -186,56 +293,16 @@ object LiveScoreNotifier {
         }
 
         val dedup = context.getSharedPreferences(ALERT_PREFS, Context.MODE_PRIVATE)
-        games.forEach { g ->
-            val isStarred = g.awayMlbId in favoriteIds || g.homeMlbId in favoriteIds
-            if (prefs.firstPitchAndFinal && isStarred) {
-                if (g.isLive && g.currentInning == 1) {
-                    fireOnce(
-                        context = context,
-                        nm = nm,
-                        dedup = dedup,
-                        key = "fp_${g.dateIso}_${g.gamePk}",
-                        notifId = 5000 + (g.gamePk % 400).toInt(),
-                        title = "⚾ First Pitch: ${g.awayAbbr} @ ${g.homeAbbr}",
-                        body = "${g.awayName} at ${g.homeName} is underway (${g.venueName}).",
-                    )
-                } else if (g.isFinal) {
-                    fireOnce(
-                        context = context,
-                        nm = nm,
-                        dedup = dedup,
-                        key = "fin_${g.dateIso}_${g.gamePk}",
-                        notifId = 5400 + (g.gamePk % 400).toInt(),
-                        title = "FINAL: ${g.awayAbbr} ${g.awayScore}, ${g.homeAbbr} ${g.homeScore}",
-                        body = g.decisionSummary.ifBlank { "${g.awayName} at ${g.homeName} (${g.levelCode})" },
-                    )
-                }
-            }
-
-            if (prefs.closeLateGame && isStarred && g.isLive && g.currentInning >= 8 && abs(g.awayScore - g.homeScore) <= 2) {
-                fireOnce(
-                    context = context,
-                    nm = nm,
-                    dedup = dedup,
-                    key = "close_${g.dateIso}_${g.gamePk}",
-                    notifId = 5800 + (g.gamePk % 400).toInt(),
-                    title = "🔥 Close Late: ${g.awayAbbr} ${g.awayScore} — ${g.homeAbbr} ${g.homeScore} (${g.inningHalf} ${g.currentInning})",
-                    body = "Tight late-inning battle at ${g.venueName}.",
-                )
-            }
-
-            if (prefs.noHitterWatch && g.isLive && g.currentInning >= 6 && (g.awayHits == 0 || g.homeHits == 0)) {
-                val noHitSide = if (g.awayHits == 0) "${g.homeAbbr} pitching" else "${g.awayAbbr} pitching"
-                fireOnce(
-                    context = context,
-                    nm = nm,
-                    dedup = dedup,
-                    key = "nohit_${g.dateIso}_${g.gamePk}",
-                    notifId = 6200 + (g.gamePk % 400).toInt(),
-                    title = "🚨 No-Hit Watch (${g.inningHalf} ${g.currentInning}): ${g.awayAbbr} ${g.awayScore} — ${g.homeAbbr} ${g.homeScore}",
-                    body = "$noHitSide has allowed 0 hits through ${g.currentInning - 1}+ innings!",
-                )
-            }
+        candidates.forEach { cand ->
+            fireOnce(
+                context = context,
+                nm = nm,
+                dedup = dedup,
+                key = cand.dedupKey,
+                notifId = cand.notifId,
+                title = cand.title,
+                body = cand.body,
+            )
         }
     }
 

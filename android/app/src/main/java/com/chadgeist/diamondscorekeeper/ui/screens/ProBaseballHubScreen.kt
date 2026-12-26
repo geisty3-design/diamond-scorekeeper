@@ -110,6 +110,10 @@ import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
+import com.chadgeist.diamondscorekeeper.ui.components.ProClubRosterStatusSheet
+import com.chadgeist.diamondscorekeeper.ui.components.ProProbableMatchupSheet
+import com.chadgeist.diamondscorekeeper.ui.components.ProStatcastPhysicsPanel
+import com.chadgeist.diamondscorekeeper.ui.components.ProWinProbLeverageStrip
 import com.chadgeist.diamondscorekeeper.ui.components.RadialStatGauge
 import com.chadgeist.diamondscorekeeper.ui.components.SavantZoneHeatmapCard
 import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
@@ -336,10 +340,16 @@ fun ProBaseballHubScreen(
 
             "standings" -> ProStandingsTabBody(
                 standings = state.proStandings,
+                milbStandingsByLevel = state.milbStandingsByLevel,
                 favoriteIds = state.favoriteMlbIds,
-                isLoading = state.isLoadingProHubExtras,
+                isLoading = state.isLoadingProHubExtras || state.isLoadingMiLbStandings,
                 filter = standingsFilter,
-                onSelectFilter = { standingsFilter = it },
+                onSelectFilter = { nextFilter ->
+                    standingsFilter = nextFilter
+                    if (nextFilter in setOf("AAA", "AA", "A+")) {
+                        vm.loadMiLbStandingsForLevel(nextFilter, force = false)
+                    }
+                },
             )
 
             "farm" -> ProFarmSystemRadarBody(
@@ -398,8 +408,26 @@ fun ProBaseballHubScreen(
         ProAlertsConfigSheet(
             prefs = state.proAlertPrefs,
             starredClubs = starredClubs,
+            lastWorkerNote = state.lastStarredAlertWorkerNote,
             onUpdate = { vm.updateProAlertPrefs(it) },
+            onRunCheckNow = { vm.triggerStarredAlertCheckNow() },
             onDismiss = { showProAlertsSheet = false },
+        )
+    }
+
+    state.activeClubRosterStatus?.let { report ->
+        ProClubRosterStatusSheet(
+            report = report,
+            onTapPlayer = { pid -> vm.openProPlayerProfile(pid) },
+            onDismiss = { vm.closeClubRosterStatus() },
+        )
+    }
+
+    state.activeProbableMatchup?.let { preview ->
+        ProProbableMatchupSheet(
+            preview = preview,
+            onTapPlayer = { pid -> vm.openProPlayerProfile(pid) },
+            onDismiss = { vm.closeProbablePitcherMatchup() },
         )
     }
 
@@ -656,6 +684,7 @@ private fun ProScoresTabBody(
                                     isStarred = isStarred,
                                     isPinned = isPinned,
                                     onOpenGameCenter = { vm.openProGameCenter(g.gamePk) },
+                                    onOpenProbablePitchers = { vm.openProbablePitcherMatchup(g) },
                                     onTogglePin = { vm.togglePinProGameToLockScreen(g) },
                                     onScoreAlong = { vm.autoSetupAndLaunchProGame(g) },
                                 )
@@ -674,9 +703,23 @@ private fun ProScoreboardGameCard(
     isStarred: Boolean,
     isPinned: Boolean,
     onOpenGameCenter: () -> Unit,
+    onOpenProbablePitchers: () -> Unit,
     onTogglePin: () -> Unit,
     onScoreAlong: () -> Unit,
 ) {
+    val winProbSnap = remember(
+        game.abstractState,
+        game.currentInning,
+        game.inningHalf,
+        game.awayScore,
+        game.homeScore,
+        game.outs,
+        game.onFirst,
+        game.onSecond,
+        game.onThird,
+    ) {
+        MlbStatsClient.computeProGameWinProbAndLeverage(game)
+    }
     val statusBadge = when {
         game.isLive && game.currentInning > 0 -> "● ${game.inningHalf.uppercase()} ${game.currentInning}"
         game.isFinal -> "FINAL"
@@ -867,17 +910,33 @@ private fun ProScoreboardGameCard(
                     }
                 }
 
-                // Bottom Strip: Probable Pitcher Headshots OR Pitcher Decisions + Score Along CTA
+                if (game.isLive && winProbSnap.hasLiveWinProb) {
+                    ProWinProbLeverageStrip(
+                        snapshot = winProbSnap,
+                        awayAbbr = game.awayAbbr,
+                        homeAbbr = game.homeAbbr,
+                        awayColorHex = game.awayColorHex,
+                        homeColorHex = game.homeColorHex,
+                        isDarkSurface = isStarred,
+                    )
+                }
+
+                // Bottom Strip: Probable Pitcher Headshots (Tappable 3-Start Preview!) OR Pitcher Decisions + Score Along CTA
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (!game.isLive && !game.isFinal && (game.awayProbablePitcherName.isNotBlank() || game.homeProbablePitcherName.isNotBlank())) {
+                    val hasProbables = game.awayProbablePitcherName.isNotBlank() || game.homeProbablePitcherName.isNotBlank()
+                    if (!game.isLive && !game.isFinal && hasProbables) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onOpenProbablePitchers() }
+                                .padding(vertical = 2.dp, horizontal = 4.dp),
                         ) {
                             if (game.awayProbablePitcherMlbId > 0) {
                                 PlayerPortraitAvatar(
@@ -889,14 +948,21 @@ private fun ProScoreboardGameCard(
                                     showNumberPill = false,
                                 )
                             }
-                            Text(
-                                text = "${game.awayProbablePitcherName.substringAfterLast(' ').ifBlank { "TBD" }} vs ${game.homeProbablePitcherName.substringAfterLast(' ').ifBlank { "TBD" }}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = subTextCol,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Column {
+                                Text(
+                                    text = "${game.awayProbablePitcherName.substringAfterLast(' ').ifBlank { "TBD" }} vs ${game.homeProbablePitcherName.substringAfterLast(' ').ifBlank { "TBD" }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isStarred) Gold400 else MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "Tap for ERA & Last 3 Starts ▸",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = subTextCol,
+                                )
+                            }
                         }
                     } else {
                         Text(
@@ -910,6 +976,14 @@ private fun ProScoreboardGameCard(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (!game.isLive && !game.isFinal && hasProbables) {
+                            SmallActionPill(
+                                text = "Starters",
+                                containerColor = if (isStarred) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = if (isStarred) Color.White else MaterialTheme.colorScheme.onSecondaryContainer,
+                                onClick = onOpenProbablePitchers,
+                            )
+                        }
                         SmallActionPill(
                             text = "Box & Statcast",
                             containerColor = if (isStarred) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -958,6 +1032,7 @@ private fun MiniBasesDiamond(
 @Composable
 private fun ProStandingsTabBody(
     standings: List<ProDivisionStandings>,
+    milbStandingsByLevel: Map<String, List<ProDivisionStandings>>,
     favoriteIds: Set<Int>,
     isLoading: Boolean,
     filter: String,
@@ -968,10 +1043,13 @@ private fun ProStandingsTabBody(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         listOf(
-            "ALL" to "All Divisions",
+            "ALL" to "MLB Divisions",
             "NL" to "National League",
             "AL" to "American League",
-            "WC" to "Wild Card Race",
+            "WC" to "Wild Card & Magic #",
+            "AAA" to "Triple-A (IL / PCL)",
+            "AA" to "Double-A (EL / SL / TL)",
+            "A+" to "High-A & Single-A",
         ).forEach { (code, lbl) ->
             FilterChip(
                 selected = filter == code,
@@ -981,7 +1059,12 @@ private fun ProStandingsTabBody(
         }
     }
 
-    if (isLoading && standings.isEmpty()) {
+    val activeDivs = when (filter) {
+        "AAA", "AA", "A+" -> milbStandingsByLevel[filter].orEmpty()
+        else -> standings
+    }
+
+    if (isLoading && activeDivs.isEmpty()) {
         Box(modifier = Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
         }
@@ -989,26 +1072,41 @@ private fun ProStandingsTabBody(
     }
 
     if (filter == "WC") {
-        listOf("NL" to "National League Wild Card", "AL" to "American League Wild Card").forEach { (lg, title) ->
+        listOf("NL" to "National League Wild Card Race", "AL" to "American League Wild Card Race").forEach { (lg, title) ->
             val wcTeams = standings
                 .filter { it.leagueCode == lg }
                 .flatMap { div -> div.teams.drop(1) } // Non-division leaders competing for 3 Wild Card spots
                 .sortedByDescending { it.pct.toDoubleOrNull() ?: ("0${it.pct}").toDoubleOrNull() ?: 0.0 }
             if (wcTeams.isNotEmpty()) {
-                StandingsTableCard(title = title, rows = wcTeams, favoriteIds = favoriteIds, showWcGb = true)
+                StandingsTableCard(
+                    title = title,
+                    rows = wcTeams,
+                    favoriteIds = favoriteIds,
+                    showWcGb = true,
+                    initiallyExpanded = true,
+                )
             }
         }
     } else {
-        standings
-            .filter { filter == "ALL" || it.leagueCode == filter }
-            .forEach { div ->
-                StandingsTableCard(
-                    title = div.divisionName,
-                    rows = div.teams,
-                    favoriteIds = favoriteIds,
-                    showWcGb = false,
-                )
-            }
+        val filteredDivs = if (filter in setOf("NL", "AL")) {
+            activeDivs.filter { it.leagueCode == filter }
+        } else {
+            activeDivs
+        }
+        // Float divisions containing any ★ Starred club (Phillies, Pirates, IronPigs, Curve) to the top
+        val orderedDivs = remember(filteredDivs, favoriteIds) {
+            filteredDivs.sortedByDescending { div -> div.teams.any { it.mlbId in favoriteIds } }
+        }
+        orderedDivs.forEachIndexed { idx, div ->
+            val hasStar = div.teams.any { it.mlbId in favoriteIds }
+            StandingsTableCard(
+                title = div.divisionName,
+                rows = div.teams,
+                favoriteIds = favoriteIds,
+                showWcGb = false,
+                initiallyExpanded = hasStar || orderedDivs.size <= 6 || idx < 2,
+            )
+        }
     }
 }
 
@@ -1079,12 +1177,14 @@ private fun ProUmpireAccuracyCard(
 private fun ProAlertsConfigSheet(
     prefs: ProAlertPrefs,
     starredClubs: List<MlbDirectoryClub>,
+    lastWorkerNote: String,
     onUpdate: (ProAlertPrefs) -> Unit,
+    onRunCheckNow: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     ProBottomSheet(
         title = "Zero-Spam Starred Pro Alerts",
-        subtitle = "Strictly opt-in milestone alerts only for your ★ Starred MLB & MiLB clubs",
+        subtitle = "15-min background score & high-leverage monitor strictly for your ★ Starred Orgs",
         onDismiss = onDismiss,
     ) {
         if (starredClubs.isNotEmpty()) {
@@ -1093,6 +1193,13 @@ private fun ProAlertsConfigSheet(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Bold,
+            )
+        }
+        if (lastWorkerNote.isNotBlank()) {
+            Text(
+                text = "Last Worker Check: $lastWorkerNote",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
@@ -1120,6 +1227,24 @@ private fun ProAlertsConfigSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text("Include Starred Org Affiliates (AAA → A)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Automatically cover IronPigs, Reading, Altoona, Indianapolis & Single-A clubs of your starred MLB orgs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(
+                    checked = prefs.includeAffiliateOrgs,
+                    enabled = prefs.enabled,
+                    onCheckedChange = { onUpdate(prefs.copy(includeAffiliateOrgs = it)) },
+                )
+            }
+        }
+
+        TonalListTile {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text("First Pitch & Final Score", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text("Alerts when a starred MLB or MiLB club starts play or goes Final", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -1127,6 +1252,24 @@ private fun ProAlertsConfigSheet(
                     checked = prefs.firstPitchAndFinal,
                     enabled = prefs.enabled,
                     onCheckedChange = { onUpdate(prefs.copy(firstPitchAndFinal = it)) },
+                )
+            }
+        }
+
+        TonalListTile {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text("🔥 High-Leverage RISP Alert (LI ≥ 1.85)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Tying or go-ahead runner reaches scoring position late in a starred game", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(
+                    checked = prefs.highLeverageRispAlert,
+                    enabled = prefs.enabled,
+                    onCheckedChange = { onUpdate(prefs.copy(highLeverageRispAlert = it)) },
                 )
             }
         }
@@ -1166,6 +1309,17 @@ private fun ProAlertsConfigSheet(
                 )
             }
         }
+
+        if (prefs.enabled) {
+            ExpressivePrimaryButton(
+                text = "Check Live MLB & MiLB Slate Now",
+                icon = Icons.Rounded.Refresh,
+                containerColor = Gold400,
+                contentColor = Turf950,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onRunCheckNow,
+            )
+        }
     }
 }
 
@@ -1175,63 +1329,131 @@ private fun StandingsTableCard(
     rows: List<ProStandingTeamRow>,
     favoriteIds: Set<Int>,
     showWcGb: Boolean,
+    initiallyExpanded: Boolean = true,
 ) {
-    BentoCard(contentPadding = PaddingValues(14.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+    val hasStarClub = remember(rows, favoriteIds) { rows.any { it.mlbId in favoriteIds } }
+    var expanded by remember(title, initiallyExpanded) { mutableStateOf(initiallyExpanded) }
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (hasStarClub) Modifier.border(1.2.dp, Gold400.copy(alpha = 0.65f), RoundedCornerShape(22.dp))
+                else Modifier
+            ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("CLUB", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            listOf("W-L", "PCT", if (showWcGb) "WCGB" else "GB", "L10", "DIFF").forEach { h ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { expanded = !expanded },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = h,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.width(44.dp),
+                    text = "${if (hasStarClub) "★ " else ""}$title",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "Collapse Division" else "Expand Division",
+                    tint = MaterialTheme.colorScheme.primary,
                 )
             }
-        }
 
-        rows.forEachIndexed { idx, r ->
-            val isFav = r.mlbId in favoriteIds
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = if (isFav) Gold400.copy(alpha = 0.18f) else Color.Transparent,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                     ) {
-                        TeamCrestBadge(shortName = r.abbr, colorHex = r.colorHex, size = 26.dp)
-                        Text(
-                            text = if (showWcGb && idx == 2) "${r.abbr} ★" else r.abbr,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("CLUB", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(126.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                listOf("W-L", "PCT", if (showWcGb) "WCGB" else "GB", "MAGIC", "STRK", "L10", "DIFF").forEach { h ->
+                                    Text(
+                                        text = h,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.End,
+                                        modifier = Modifier.width(50.dp),
+                                    )
+                                }
+                            }
+
+                            rows.forEachIndexed { idx, r ->
+                                val isFav = r.mlbId in favoriteIds
+                                val magicCell = if (showWcGb) r.wcElimNumber else r.magicNumber
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isFav) Gold400.copy(alpha = 0.18f) else Color.Transparent,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.width(126.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            TeamCrestBadge(shortName = r.abbr, colorHex = r.colorHex, size = 24.dp)
+                                            Text(
+                                                text = if (showWcGb && idx == 2) "${r.abbr} ★" else r.abbr,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                            )
+                                            if (r.clinchBadge.isNotBlank()) {
+                                                StatusCapsule(
+                                                    text = r.clinchBadge,
+                                                    containerColor = BallEmerald.copy(alpha = 0.25f),
+                                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                            }
+                                        }
+                                        Text("${r.wins}-${r.losses}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(50.dp))
+                                        Text(r.pct, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.End, modifier = Modifier.width(50.dp))
+                                        Text(if (showWcGb) r.wcGb else r.gb, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.End, modifier = Modifier.width(50.dp))
+                                        Text(
+                                            text = magicCell,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = when {
+                                                magicCell == "CLINCHED" || magicCell == "IN" -> BallEmerald
+                                                magicCell.startsWith("M") -> Gold400
+                                                magicCell == "ELIM" -> OutCrimson
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            textAlign = TextAlign.End,
+                                            modifier = Modifier.width(50.dp),
+                                        )
+                                        Text(r.streak, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.width(50.dp))
+                                        Text(r.last10, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.End, modifier = Modifier.width(50.dp))
+                                        val diffStr = if (r.runDiff >= 0) "+${r.runDiff}" else "${r.runDiff}"
+                                        Text(
+                                            text = diffStr,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (r.runDiff >= 0) BallEmerald else OutCrimson,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.End,
+                                            modifier = Modifier.width(50.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
-                    Text("${r.wins}-${r.losses}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(44.dp))
-                    Text(r.pct, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.End, modifier = Modifier.width(44.dp))
-                    Text(if (showWcGb) r.wcGb else r.gb, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.End, modifier = Modifier.width(44.dp))
-                    Text(r.last10, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.End, modifier = Modifier.width(44.dp))
-                    val diffStr = if (r.runDiff >= 0) "+${r.runDiff}" else "${r.runDiff}"
-                    Text(
-                        text = diffStr,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (r.runDiff >= 0) BallEmerald else OutCrimson,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.width(44.dp),
-                    )
                 }
             }
         }
@@ -1813,12 +2035,20 @@ private fun ProFarmSystemRadarBody(
                                 )
                             }
                         }
-                        IconButton(onClick = { vm.toggleFavoriteMlbClub(club.mlbId) }) {
-                            Icon(
-                                imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                contentDescription = "Star Affiliate",
-                                tint = if (isFav) Gold400 else MaterialTheme.colorScheme.onSurfaceVariant,
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SmallActionPill(
+                                text = if (club.levelCode == "MLB") "26/40 & IL" else "Roster & IL",
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                onClick = { vm.openClubRosterStatus(club) },
                             )
+                            IconButton(onClick = { vm.toggleFavoriteMlbClub(club.mlbId) }) {
+                                Icon(
+                                    imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                    contentDescription = "Star Affiliate",
+                                    tint = if (isFav) Gold400 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -1826,7 +2056,9 @@ private fun ProFarmSystemRadarBody(
         }
     }
 
-    // 3. Hot Farm Standouts & Call-Up Watch (Hydrated AAA / AA / A+ Roster Leaders)
+    // 3. v20.0.0 Wave 3: Unified 5-Level System Batting & Pitching Leaders (MLB -> AAA -> AA -> A+ -> A)
+    var orgLeaderView by remember { mutableStateOf("hitting") } // "hitting" | "pitching" | "levels"
+    val unified = state.unifiedOrgLeaders
     BentoCard(contentPadding = PaddingValues(14.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1835,12 +2067,12 @@ private fun ProFarmSystemRadarBody(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "FARM CALL-UP RADAR & HOT PROSPECTS",
+                    text = "UNIFIED 5-LEVEL SYSTEM LEADERS${unified?.let { " (${it.seasonYear})" }.orEmpty()}",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.ExtraBold,
                 )
                 Text(
-                    text = "Top minor-league performers across AAA, AA & High-A",
+                    text = "Real live hitting & pitching leaders across MLB → AAA → AA → A+ → A",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1851,59 +2083,94 @@ private fun ProFarmSystemRadarBody(
             )
         }
 
-        if (state.isLoadingFarmStandouts && state.farmStandouts.isEmpty()) {
+        SegmentedPillRow(
+            options = listOf(
+                "hitting" to "5-Level Batting",
+                "pitching" to "5-Level Pitching",
+                "levels" to "By Level",
+            ),
+            selected = orgLeaderView,
+            onSelect = { orgLeaderView = it },
+        )
+
+        if (state.isLoadingFarmStandouts && unified == null && state.farmStandouts.isEmpty()) {
             Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
-        } else if (state.farmStandouts.isEmpty()) {
+        } else if (unified == null && state.farmStandouts.isEmpty()) {
             Text(
-                text = "Tap Sync when online to pull live AAA/AA prospect stat lines.",
+                text = "Tap Sync when online to pull live MLB → Single-A organization stat leaders.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        } else {
-            state.farmStandouts.forEach { prospect ->
-                TonalListTile(onClick = { vm.openProPlayerProfile(prospect.mlbPersonId) }) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        PlayerPortraitAvatar(
-                            playerId = "mlb_pl_${prospect.mlbPersonId}",
-                            number = "",
-                            teamColorHex = prospect.colorHex,
-                            size = 48.dp,
-                            cornerRadius = 14.dp,
-                            showNumberPill = false,
-                        )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                StatusCapsule(
-                                    text = "${prospect.affiliateAbbr} • ${prospect.levelCode}",
-                                    containerColor = Gold400,
-                                    contentColor = Turf950,
-                                )
-                                Text(
-                                    text = "${prospect.fullName} (${prospect.pos})",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Text(
-                                text = prospect.statLine,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
+        } else if (orgLeaderView == "levels" && unified != null && unified.byLevel.isNotEmpty()) {
+            unified.byLevel.forEach { (lvl, rows) ->
+                Text(
+                    text = "$lvl TOP PERFORMERS",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                rows.forEach { prospect ->
+                    OrgLeaderPlayerRow(prospect = prospect, onTap = { vm.openProPlayerProfile(prospect.mlbPersonId) })
                 }
+            }
+        } else {
+            val activeRows = when {
+                orgLeaderView == "pitching" && unified != null -> unified.pitchingLeaders
+                unified != null -> unified.battingLeaders
+                else -> state.farmStandouts
+            }
+            activeRows.forEach { prospect ->
+                OrgLeaderPlayerRow(prospect = prospect, onTap = { vm.openProPlayerProfile(prospect.mlbPersonId) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrgLeaderPlayerRow(
+    prospect: ProFarmStandoutPlayer,
+    onTap: () -> Unit,
+) {
+    TonalListTile(onClick = onTap) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PlayerPortraitAvatar(
+                playerId = "mlb_pl_${prospect.mlbPersonId}",
+                number = "",
+                teamColorHex = prospect.colorHex,
+                size = 48.dp,
+                cornerRadius = 14.dp,
+                showNumberPill = false,
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusCapsule(
+                        text = "${prospect.affiliateAbbr} • ${prospect.levelCode}",
+                        containerColor = if (prospect.levelCode == "MLB") Gold400 else BallEmerald,
+                        contentColor = Turf950,
+                    )
+                    Text(
+                        text = "${prospect.fullName} (${prospect.pos})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = prospect.statLine,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                )
             }
         }
     }
@@ -1987,6 +2254,19 @@ private fun ProGameCenterSheet(
                         }
                     }
                 }
+            }
+        }
+
+        // 1b. v20.0.0 Wave 3: Live Win-Probability & High-Leverage (`LI`) Split Bar
+        detail.winProbSnapshot?.takeIf { it.hasLiveWinProb }?.let { wp ->
+            TonalListTile {
+                ProWinProbLeverageStrip(
+                    snapshot = wp,
+                    awayAbbr = detail.awayAbbr,
+                    homeAbbr = detail.homeAbbr,
+                    awayColorHex = detail.awayColorHex,
+                    homeColorHex = detail.homeColorHex,
+                )
             }
         }
 
@@ -2114,9 +2394,10 @@ private fun ProGameCenterSheet(
             }
         }
 
-        // 3. Scoring Plays vs Ad-Free Videos vs Savant 9-Zone vs Away/Home Box
+        // 3. Scoring Plays vs Full Statcast Physics vs Ad-Free Videos vs Savant 9-Zone vs Away/Home Box
         val tabOptions = buildList {
             add("plays" to "Plays (${detail.scoringPlays.size})")
+            add("statcast" to "Statcast (${detail.statcastBattedBalls.size})")
             if (detail.highlights.isNotEmpty()) {
                 add("videos" to "HD Video (${detail.highlights.size})")
             }
@@ -2136,6 +2417,14 @@ private fun ProGameCenterSheet(
         )
 
         when (subTab) {
+            "statcast" -> {
+                ProStatcastPhysicsPanel(
+                    battedBalls = detail.statcastBattedBalls,
+                    pitchArsenals = detail.statcastPitchArsenals,
+                    onTapPlayer = onTapPlayer,
+                )
+            }
+
             "videos" -> {
                 val clip = activeVideo ?: detail.highlights.firstOrNull()
                 if (clip != null) {

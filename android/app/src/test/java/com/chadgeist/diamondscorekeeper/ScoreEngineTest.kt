@@ -1443,4 +1443,387 @@ class ScoreEngineTest {
         val legalCalRipken = com.chadgeist.diamondscorekeeper.domain.FieldOpsReference.checkBatLegality("CAL_RIPKEN", "USABAT", -10, "2_5_8")
         assertTrue(legalCalRipken.isLegal)
     }
+
+    @Test
+    fun v200_wave3_mlbMilbStandingsMagic_winProbLeverage_statcastPhysics_starredAlerts_ilStatus_andProbablePitcherPreview() {
+        val mlbClient = com.chadgeist.diamondscorekeeper.network.MlbStatsClient
+
+        // 1. Standings & Magic Numbers (0-0 pre-season returns honest "—"; active race computes exact Magic/Elim & Clinch)
+        assertEquals(
+            "—",
+            mlbClient.computeMagicNumberLabel(
+                totalSeasonGames = 162,
+                teamWins = 0,
+                teamLosses = 0,
+                leaderWins = 0,
+                secondPlaceLosses = 0,
+                isFirstPlace = true,
+            ),
+        )
+        assertEquals(
+            "M4",
+            mlbClient.computeMagicNumberLabel(
+                totalSeasonGames = 162,
+                teamWins = 95,
+                teamLosses = 60,
+                leaderWins = 95,
+                secondPlaceLosses = 64,
+                isFirstPlace = true,
+            ),
+        )
+        assertEquals(
+            "CLINCHED",
+            mlbClient.computeMagicNumberLabel(
+                totalSeasonGames = 162,
+                teamWins = 98,
+                teamLosses = 64,
+                leaderWins = 98,
+                secondPlaceLosses = 68,
+                isFirstPlace = true,
+                clinchIndicator = "y",
+            ),
+        )
+
+        val milbStandingsJson = org.json.JSONObject(
+            """
+            {
+              "records": [
+                {
+                  "league": { "id": 117, "name": "International League" },
+                  "division": { "nameShort": "IL East" },
+                  "teamRecords": [
+                    {
+                      "team": { "id": 1410, "name": "Lehigh Valley IronPigs", "abbreviation": "LHV", "parentOrgId": 143 },
+                      "wins": 84,
+                      "losses": 60,
+                      "winningPercentage": ".583",
+                      "gamesBack": "-",
+                      "wildCardGamesBack": "-",
+                      "runDifferential": 72,
+                      "streak": { "streakCode": "W4" },
+                      "records": { "splitRecords": [ { "type": "lastTen", "wins": 8, "losses": 2 } ] }
+                    },
+                    {
+                      "team": { "id": 531, "name": "Scranton/Wilkes-Barre RailRiders", "abbreviation": "SWB", "parentOrgId": 147 },
+                      "wins": 80,
+                      "losses": 64,
+                      "winningPercentage": ".556",
+                      "gamesBack": "4.0",
+                      "wildCardGamesBack": "1.0",
+                      "runDifferential": 35,
+                      "streak": { "streakCode": "L1" },
+                      "records": { "splitRecords": [ { "type": "lastTen", "wins": 6, "losses": 4 } ] }
+                    }
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val parsedTripleA = mlbClient.parseStandingsRecordsJson(milbStandingsJson, levelCode = "AAA", seasonGamesCap = 150)
+        assertEquals(1, parsedTripleA.size)
+        assertEquals("IL", parsedTripleA.first().leagueCode)
+        val lhvRow = parsedTripleA.first().teams.first()
+        assertEquals(1410, lhvRow.mlbId)
+        assertEquals("W4", lhvRow.streak)
+        assertEquals("8-2", lhvRow.last10)
+        assertEquals("M3", lhvRow.magicNumber) // 150 + 1 - 84 - 64 = 3!
+
+        // 2. Live Pro Gameday Win-Probability & High-Leverage (LI) Alert Pill
+        val previewGame = com.chadgeist.diamondscorekeeper.network.ScheduledProGame(
+            gamePk = 777001L,
+            dateIso = "2026-07-14",
+            sportId = 1,
+            levelCode = "MLB",
+            gameType = "R",
+            scheduledInnings = 9,
+            statusText = "Scheduled",
+            venueName = "Citizens Bank Park",
+            awayMlbId = 121,
+            awayName = "New York Mets",
+            awayAbbr = "NYM",
+            awayProbablePitcherMlbId = 0,
+            awayProbablePitcherName = "",
+            awayPostedLineup = emptyList(),
+            homeMlbId = 143,
+            homeName = "Philadelphia Phillies",
+            homeAbbr = "PHI",
+            homeProbablePitcherMlbId = 0,
+            homeProbablePitcherName = "",
+            homePostedLineup = emptyList(),
+            abstractState = "Preview",
+        )
+        val preSnap = mlbClient.computeProGameWinProbAndLeverage(previewGame)
+        assertFalse(preSnap.hasLiveWinProb)
+        assertEquals("—", preSnap.situationNote) // Zero invented pre-game odds!
+
+        val bot9Clutch = previewGame.copy(
+            abstractState = "Live",
+            statusText = "In Progress",
+            awayScore = 4,
+            homeScore = 4,
+            currentInning = 9,
+            inningHalf = "Bot",
+            outs = 1,
+            onSecond = true,
+            onThird = true,
+        )
+        val clutchSnap = mlbClient.computeProGameWinProbAndLeverage(bot9Clutch)
+        assertTrue(clutchSnap.hasLiveWinProb)
+        assertTrue(clutchSnap.homeWinProbPct > 70)
+        assertTrue(clutchSnap.isHighLeverage)
+        assertTrue(clutchSnap.leverageIndex >= 1.85)
+        assertTrue(clutchSnap.leverageBadge.contains("HIGH LEVERAGE"))
+
+        // 3. Full Statcast Batted-Ball & Pitch Physics Table (+ Honest "—" at Untracked Parks)
+        assertTrue(mlbClient.isStatcastBarrel(108.5, 27.0))
+        assertFalse(mlbClient.isStatcastBarrel(89.0, 27.0))
+
+        val sampleAllPlays = org.json.JSONArray(
+            """
+            [
+              {
+                "about": { "isTopInning": false, "inning": 8 },
+                "matchup": {
+                  "batter": { "id": 547180, "fullName": "Bryce Harper" },
+                  "pitcher": { "id": 656302, "fullName": "Edwin Diaz" }
+                },
+                "result": { "event": "Home Run" },
+                "playEvents": [
+                  {
+                    "isPitch": true,
+                    "details": {
+                      "isInPlay": true,
+                      "description": "In play, run(s)",
+                      "type": { "code": "FF", "description": "Four-Seam Fastball" }
+                    },
+                    "pitchData": {
+                      "startSpeed": 98.4,
+                      "extension": 6.8,
+                      "breaks": { "spinRate": 2420, "breakVerticalInduced": 17.5 }
+                    },
+                    "hitData": {
+                      "launchSpeed": 109.2,
+                      "launchAngle": 28.0,
+                      "totalDistance": 428.0,
+                      "trajectory": "fly_ball"
+                    }
+                  }
+                ]
+              },
+              {
+                "about": { "isTopInning": true, "inning": 3 },
+                "matchup": {
+                  "batter": { "id": 900101, "fullName": "Single-A Hitter" },
+                  "pitcher": { "id": 900202, "fullName": "Single-A Starter" }
+                },
+                "result": { "event": "Single" },
+                "playEvents": [
+                  {
+                    "isPitch": true,
+                    "details": {
+                      "isInPlay": true,
+                      "description": "In play, no out",
+                      "type": { "code": "SL", "description": "Slider" }
+                    },
+                    "pitchData": {},
+                    "hitData": { "trajectory": "line_drive" }
+                  }
+                ]
+              }
+            ]
+            """.trimIndent()
+        )
+        val (balls, arsenals) = mlbClient.parseStatcastPhysicsFromAllPlays(sampleAllPlays, "NYM", "PHI")
+        assertEquals(2, balls.size)
+        val harperHr = balls.first()
+        assertTrue(harperHr.isBarrel)
+        assertEquals("109.2 mph", harperHr.exitVeloText)
+        assertEquals("28°", harperHr.launchAngleText)
+        assertEquals("428 ft", harperHr.distanceText)
+        val untrackedBall = balls.last()
+        assertEquals("—", untrackedBall.exitVeloText)
+        assertEquals("—", untrackedBall.launchAngleText)
+        assertEquals("—", untrackedBall.distanceText)
+
+        val ffArsenal = arsenals.first { it.pitchTypeCode == "FF" }
+        assertEquals("98.4", ffArsenal.avgMphText)
+        assertEquals("2420", ffArsenal.avgSpinRpmText)
+        assertEquals("6.8 ft", ffArsenal.avgExtensionFtText)
+        assertEquals("17.5\"", ffArsenal.ivbInchesText)
+        val untrackedSl = arsenals.first { it.pitchTypeCode == "SL" }
+        assertEquals("—", untrackedSl.avgMphText)
+        assertEquals("—", untrackedSl.avgSpinRpmText)
+        assertEquals("—", untrackedSl.avgExtensionFtText)
+
+        // 4. Opt-In Zero-Spam Starred-Organization Alert Worker Filtering (with Affiliate Org Awareness)
+        val testDir = listOf(
+            com.chadgeist.diamondscorekeeper.network.MlbDirectoryClub(143, 1, "MLB", "Philadelphia Phillies", "PHI", "NL East", 143, "Philadelphia Phillies", "#E81828"),
+            com.chadgeist.diamondscorekeeper.network.MlbDirectoryClub(1410, 11, "AAA", "Lehigh Valley IronPigs", "LHV", "IL East", 143, "Philadelphia Phillies", "#E81828"),
+            com.chadgeist.diamondscorekeeper.network.MlbDirectoryClub(134, 1, "MLB", "Pittsburgh Pirates", "PIT", "NL Central", 134, "Pittsburgh Pirates", "#FDB827"),
+            com.chadgeist.diamondscorekeeper.network.MlbDirectoryClub(452, 12, "AA", "Altoona Curve", "ALT", "EL Southwest", 134, "Pittsburgh Pirates", "#FDB827"),
+        )
+        val unstarredNyyBos = previewGame.copy(
+            gamePk = 888001L,
+            awayMlbId = 147,
+            awayAbbr = "NYY",
+            homeMlbId = 111,
+            homeAbbr = "BOS",
+            abstractState = "Final",
+            statusText = "Final",
+            awayScore = 7,
+            homeScore = 2,
+        )
+        val lhvFinal = previewGame.copy(
+            gamePk = 888002L,
+            sportId = 11,
+            levelCode = "AAA",
+            awayMlbId = 1410,
+            awayName = "Lehigh Valley IronPigs",
+            awayAbbr = "LHV",
+            homeMlbId = 531,
+            homeName = "Scranton/WB RailRiders",
+            homeAbbr = "SWB",
+            abstractState = "Final",
+            statusText = "Final",
+            awayScore = 5,
+            homeScore = 2,
+        )
+        val curveClutch = previewGame.copy(
+            gamePk = 888003L,
+            sportId = 12,
+            levelCode = "AA",
+            awayMlbId = 452,
+            awayName = "Altoona Curve",
+            awayAbbr = "ALT",
+            homeMlbId = 522,
+            homeName = "Erie SeaWolves",
+            homeAbbr = "ERI",
+            abstractState = "Live",
+            statusText = "In Progress",
+            awayScore = 3,
+            homeScore = 3,
+            currentInning = 9,
+            inningHalf = "Top",
+            outs = 1,
+            onSecond = true,
+            awayHits = 6,
+            homeHits = 5,
+        )
+        // Disabled by default -> 0 notifications
+        assertTrue(
+            com.chadgeist.diamondscorekeeper.util.LiveScoreNotifier.collectMatchingAlertCandidates(
+                games = listOf(unstarredNyyBos, lhvFinal, curveClutch),
+                favoriteIds = setOf(143, 134), // Only MLB parents starred, affiliates covered via includeAffiliateOrgs!
+                prefs = com.chadgeist.diamondscorekeeper.domain.ProAlertPrefs(enabled = false),
+                directory = testDir,
+            ).isEmpty()
+        )
+        val enabledAlerts = com.chadgeist.diamondscorekeeper.util.LiveScoreNotifier.collectMatchingAlertCandidates(
+            games = listOf(unstarredNyyBos, lhvFinal, curveClutch),
+            favoriteIds = setOf(143, 134),
+            prefs = com.chadgeist.diamondscorekeeper.domain.ProAlertPrefs(enabled = true, includeAffiliateOrgs = true, highLeverageRispAlert = true),
+            directory = testDir,
+        )
+        // Unstarred NYY/BOS never fires; LHV Final + ALT Close/High-Leverage fire!
+        assertTrue(enabledAlerts.none { it.title.contains("NYY") || it.title.contains("BOS") })
+        assertTrue(enabledAlerts.any { it.title.contains("FINAL (AAA): LHV 5, SWB 2") })
+        assertTrue(enabledAlerts.any { it.title.contains("HIGH LEVERAGE") && it.title.contains("ALT 3") })
+
+        // 5. Active 26-Man / 40-Man & Injured List (10-Day / 15-Day / 60-Day IL) Roster Status Parser
+        val rosterStatusJson = org.json.JSONObject(
+            """
+            {
+              "roster": [
+                {
+                  "jerseyNumber": "3",
+                  "position": { "abbreviation": "1B" },
+                  "status": { "code": "A", "description": "Active" },
+                  "person": { "id": 547180, "fullName": "Bryce Harper", "batSide": { "code": "L" }, "pitchHand": { "code": "R" } }
+                },
+                {
+                  "jerseyNumber": "55",
+                  "position": { "abbreviation": "P" },
+                  "status": { "code": "D15", "description": "Injured 15-Day" },
+                  "person": { "id": 624133, "fullName": "Ranger Suarez", "batSide": { "code": "L" }, "pitchHand": { "code": "L" } }
+                },
+                {
+                  "jerseyNumber": "71",
+                  "position": { "abbreviation": "P" },
+                  "status": { "code": "D60", "description": "Injured 60-Day" },
+                  "person": { "id": 700001, "fullName": "Rehabbing Reliever", "batSide": { "code": "R" }, "pitchHand": { "code": "R" } }
+                },
+                {
+                  "jerseyNumber": "82",
+                  "position": { "abbreviation": "OF" },
+                  "status": { "code": "RM", "description": "Reassigned to Minors" },
+                  "person": { "id": 700002, "fullName": "Optioned Prospect", "batSide": { "code": "R" }, "pitchHand": { "code": "R" } }
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val statusReport = mlbClient.parseClubRosterStatusJson(rosterStatusJson, 143, "Philadelphia Phillies", "PHI", "MLB", "#E81828")
+        assertEquals(1, statusReport.activePlayers.size)
+        assertEquals("26-MAN ACTIVE", statusReport.activePlayers.first().statusBadge)
+        assertEquals(2, statusReport.injuredListPlayers.size)
+        assertEquals("15-DAY IL", statusReport.injuredListPlayers.first().statusBadge)
+        assertEquals("60-DAY IL", statusReport.injuredListPlayers.last().statusBadge)
+        assertEquals(1, statusReport.fortyManReservePlayers.size)
+
+        // 6. Probable Pitcher Season Matchup & Recent 3-Start Game Log Parser
+        val tbdCard = mlbClient.parseProbablePitcherPersonJson(null, 0, "", "PIT", "Pittsburgh Pirates", "#FDB827", 2026)
+        assertEquals("TBD", tbdCard.fullName)
+        assertEquals("—", tbdCard.eraText)
+        assertTrue(tbdCard.recentStarts.isEmpty())
+
+        val wheelerJson = org.json.JSONObject(
+            """
+            {
+              "fullName": "Zack Wheeler",
+              "primaryNumber": "45",
+              "pitchHand": { "code": "R" },
+              "stats": [
+                {
+                  "type": { "displayName": "season" },
+                  "splits": [
+                    {
+                      "stat": {
+                        "gamesPlayed": 30,
+                        "wins": 15,
+                        "losses": 6,
+                        "era": "2.62",
+                        "whip": "0.96",
+                        "inningsPitched": "192.0",
+                        "strikeOuts": 218,
+                        "baseOnBalls": 44
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": { "displayName": "gameLog" },
+                  "splits": [
+                    { "date": "2026-06-25", "isHome": true, "isWin": true, "opponent": { "abbreviation": "MIA" }, "stat": { "inningsPitched": "7.0", "hits": 4, "earnedRuns": 1, "baseOnBalls": 1, "strikeOuts": 9, "numberOfPitches": 101 } },
+                    { "date": "2026-06-30", "isHome": false, "isLoss": false, "opponent": { "abbreviation": "CHC" }, "stat": { "inningsPitched": "6.2", "hits": 5, "earnedRuns": 2, "baseOnBalls": 2, "strikeOuts": 8, "numberOfPitches": 98 } },
+                    { "date": "2026-07-05", "isHome": false, "isWin": true, "opponent": { "abbreviation": "ATL" }, "stat": { "inningsPitched": "7.1", "hits": 3, "earnedRuns": 0, "baseOnBalls": 1, "strikeOuts": 10, "numberOfPitches": 104 } },
+                    { "date": "2026-07-10", "isHome": true, "isWin": true, "opponent": { "abbreviation": "LAD" }, "stat": { "inningsPitched": "6.0", "hits": 4, "earnedRuns": 1, "baseOnBalls": 1, "strikeOuts": 7, "numberOfPitches": 95 } }
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val wheelerCard = mlbClient.parseProbablePitcherPersonJson(wheelerJson, 554430, "Zack Wheeler", "PHI", "Philadelphia Phillies", "#E81828", 2026)
+        assertEquals("RHP", wheelerCard.throwsHand)
+        assertEquals("15-6", wheelerCard.recordText)
+        assertEquals("2.62", wheelerCard.eraText)
+        assertEquals("0.96", wheelerCard.whipText)
+        assertEquals("192.0 IP", wheelerCard.ipText)
+        assertEquals("218 K / 44 BB (4.95)", wheelerCard.kBbRatioText)
+        assertEquals(3, wheelerCard.recentStarts.size)
+        assertEquals("vs LAD", wheelerCard.recentStarts.first().opponentLabel)
+        assertEquals("W", wheelerCard.recentStarts.first().decisionBadge)
+        assertEquals("@ ATL", wheelerCard.recentStarts[1].opponentLabel)
+    }
 }
