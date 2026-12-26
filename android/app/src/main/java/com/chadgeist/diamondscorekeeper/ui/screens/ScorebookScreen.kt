@@ -1479,13 +1479,13 @@ private fun GameFieldingBoxCard(
                         .horizontalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    BoxScoreTableRow(
+                    BoxStatRow(
                         nameCol = "FIELDER",
                         cols = listOf("POS", "TC", "PO", "A", "E", "DP", "FPCT"),
                         isHeader = true,
                     )
                     rows.forEach { r ->
-                        BoxScoreTableRow(
+                        BoxStatRow(
                             nameCol = "#${r.number} ${r.name}",
                             cols = listOf(
                                 r.primaryPos,

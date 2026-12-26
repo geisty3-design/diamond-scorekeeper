@@ -1035,8 +1035,8 @@ class ScoreEngineTest {
         val derivedImp = ScoreEngine.deriveGameState(importedGame)
         assertEquals(5, derivedImp.home.runs)
         assertEquals(2, derivedImp.away.runs)
-        val impPitcherStats = derivedImp.home.pitcherStats.values.first { it.outs > 0 }
-        assertEquals(13, impPitcherStats.outs)
+        val impPitcherStats = derivedImp.home.pitcherStats.values.first { it.outsRecorded > 0 }
+        assertEquals(13, impPitcherStats.outsRecorded)
         assertEquals(68, impPitcherStats.pitches)
 
         // 4. Pro Hub Weather & Wind-Carry Badges
