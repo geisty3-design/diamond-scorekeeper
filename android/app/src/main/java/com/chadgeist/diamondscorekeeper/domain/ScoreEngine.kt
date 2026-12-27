@@ -6210,7 +6210,7 @@ object ScoreEngine {
         team: TeamModel,
         allGames: List<GameModel>,
     ): TradingCardData {
-        val summary = computeTeamSeasonSummary(team, allGames)
+        val summary = aggregateTeamSeasonStats(team, allGames)
         val bRow = summary.battingRows.find { it.playerId == player.id }
         val pRow = summary.pitchingRows.find { it.playerId == player.id }
         val dRow = summary.defensiveRows.find { it.playerId == player.id }
@@ -6271,7 +6271,7 @@ object ScoreEngine {
         }
 
         val poster = buildFinalScorePosterSummary(game, st)
-        val wpGraph = buildWinProbabilityGraph(game)
+        val wpGraph = buildWinProbGameGraph(game)
         val segments = mutableListOf<String>()
 
         // 1. Broadcast Intro & Scoreboard Lead
