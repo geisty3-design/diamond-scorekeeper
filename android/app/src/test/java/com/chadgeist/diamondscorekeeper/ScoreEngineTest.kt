@@ -1915,7 +1915,7 @@ class ScoreEngineTest {
                     code = "HR",
                     location = "CF",
                     batterTo = 4,
-                    runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(from = 2, to = 4, out = false)),
+                    runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(from = 2, to = 4, out = false, rbi = true)),
                 ),
                 GameEvent(type = "PLAY", code = "GO", notation = "3u", batterOut = true),
                 GameEvent(type = "PLAY", code = "GO", notation = "3u", batterOut = true),
