@@ -120,6 +120,7 @@ fun ScorebookScreen(
     var exportingBookmarkId by remember { mutableStateOf("") }
 
     if (game == null || st == null) {
+        val recentGame = state.games.firstOrNull { it.status == "live" } ?: state.games.firstOrNull()
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -130,14 +131,24 @@ fun ScorebookScreen(
             BentoCard {
                 Text("No Scorebook Open", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Select or start a game first to view its traditional diamond paper scorebook, box score, and printable PDF.",
+                    "Start a new game or reopen a saved game to view its traditional diamond paper scorebook, box score, radio recap, and PDF exports.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 ExpressivePrimaryButton(
-                    text = "Go to Games",
-                    onClick = { vm.selectTab(DiamondTab.GAMES) },
+                    text = "Set Up New Game",
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { vm.selectTab(DiamondTab.NEW_GAME) },
                 )
+                if (recentGame != null) {
+                    SmallActionPill(
+                        text = "Open ${recentGame.away.shortName} @ ${recentGame.home.shortName}",
+                        icon = Icons.Rounded.PlayArrow,
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                        onClick = { vm.selectGame(recentGame.id, DiamondTab.SCOREBOOK) },
+                    )
+                }
             }
         }
         return
@@ -152,8 +163,20 @@ fun ScorebookScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Unified Live & Scorebook Workspace Switcher
+        SegmentedPillRow(
+            options = listOf(
+                "live" to "⚾ Live Scorepad",
+                "book" to "📖 Book & Recap",
+            ),
+            selected = "book",
+            onSelect = { mode ->
+                if (mode == "live") vm.selectTab(DiamondTab.LIVE)
+            },
+        )
+
         // Photographic Broadcast Scoreboard Hero Banner
         ExpressiveHeroCard {
             Row(

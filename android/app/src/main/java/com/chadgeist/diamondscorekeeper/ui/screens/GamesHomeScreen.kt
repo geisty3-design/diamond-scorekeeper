@@ -152,18 +152,11 @@ fun GamesHomeScreen(
     var rsvpScheduleEvent by remember { mutableStateOf<ScheduledTeamEvent?>(null) }
     var showFieldOpsSheet by remember { mutableStateOf(false) }
     var fieldOpsInitialTab by remember { mutableStateOf("rules") }
-    var showBullpenPracticeSheet by remember { mutableStateOf(false) }
-    var bullpenInitialTab by remember { mutableStateOf("bullpen") }
     var showCoPilotJoinSheet by remember { mutableStateOf(false) }
     var coPilotCodeInput by remember { mutableStateOf(state.coPilotJoinedCode) }
-    var showTryoutAndExpensesSheet by remember { mutableStateOf(false) }
-    var tryoutExpenseTab by remember { mutableStateOf("expenses") }
-    var showMoreFieldTools by remember { mutableStateOf(false) }
+    var showImportAndLimitsSheet by remember { mutableStateOf(false) }
     var showBoxPhotoImporter by remember { mutableStateOf(false) }
-    var showYouthClinicSheet by remember { mutableStateOf(false) }
     var showTournamentSheet by remember { mutableStateOf(false) }
-    var showVaultBackupSheet by remember { mutableStateOf(false) }
-    var showRematchScoutSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.requestOpenRulebookSheet) {
         if (state.requestOpenRulebookSheet) {
@@ -191,37 +184,6 @@ fun GamesHomeScreen(
         if (hubViewMode == "bracket") {
             ScoreEngine.buildChampionshipBracket(state.games, state.teams, selectedSeasonTag)
         } else emptyList()
-    }
-
-    val exportBackupLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val json = vm.exportBackupJson()
-                runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(json.toByteArray(Charsets.UTF_8))
-                    }
-                    vm.showToast("Backup exported")
-                }.onFailure { err ->
-                    vm.showToast("Export failed: ${err.message}")
-                }
-            }
-        }
-    }
-
-    val importBackupLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
-                if (raw.isNotBlank()) vm.importBackupJson(raw)
-            }.onFailure { err ->
-                vm.showToast("Import failed: ${err.message}")
-            }
-        }
     }
 
     val importHandoffLauncher = rememberLauncherForActivityResult(
@@ -322,7 +284,7 @@ fun GamesHomeScreen(
             }
         }
 
-        // 1b. Uncluttered Primary Field Bar + Collapsible Coach & League Drawer
+        // 1b. Clean 4-Action Gameday Bar (Strictly Field Ops, Tournaments, Co-Pilot & Game Import)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -331,8 +293,8 @@ fun GamesHomeScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SmallActionPill(
-                text = "Plate & Coin Flip",
-                icon = Icons.Rounded.Timer,
+                text = "Field & Rules",
+                icon = Icons.Rounded.Gavel,
                 containerColor = Gold400,
                 contentColor = Turf950,
                 onClick = {
@@ -341,145 +303,26 @@ fun GamesHomeScreen(
                 },
             )
             SmallActionPill(
-                text = "Rules & Bats",
-                icon = Icons.Rounded.Gavel,
+                text = "Tourneys",
+                icon = Icons.Rounded.AccountTree,
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                onClick = {
-                    fieldOpsInitialTab = "rules"
-                    showFieldOpsSheet = true
-                },
+                onClick = { showTournamentSheet = true },
             )
             SmallActionPill(
-                text = if (state.coPilotJoinedCode.length == 6) "Co-Pilot ${state.coPilotJoinedCode}" else "Join Co-Pilot",
+                text = if (state.coPilotJoinedCode.length == 6) "Co-Pilot ${state.coPilotJoinedCode}" else "Co-Pilot",
                 icon = Icons.Rounded.CloudSync,
-                containerColor = if (state.coPilotJoinedCode.length == 6) Gold400 else MaterialTheme.colorScheme.secondaryContainer,
+                containerColor = if (state.coPilotJoinedCode.length == 6) BallEmerald else MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = if (state.coPilotJoinedCode.length == 6) Turf950 else MaterialTheme.colorScheme.onSecondaryContainer,
                 onClick = { showCoPilotJoinSheet = true },
             )
             SmallActionPill(
-                text = if (showMoreFieldTools) "Tools ▲" else "Coach Tools ▾",
-                containerColor = BallEmerald,
-                contentColor = Turf950,
-                onClick = { showMoreFieldTools = !showMoreFieldTools },
+                text = "Import & Limits",
+                icon = Icons.Rounded.Upload,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                onClick = { showImportAndLimitsSheet = true },
             )
-        }
-
-        AnimatedVisibility(visible = showMoreFieldTools) {
-            BentoCard(contentPadding = PaddingValues(12.dp)) {
-                Text(
-                    text = "Practice, Tryouts, Ledger & Handoff",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.ExtraBold,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    SmallActionPill(
-                        text = "Bullpen & Practice",
-                        icon = Icons.Rounded.Timer,
-                        containerColor = BallEmerald,
-                        contentColor = Turf950,
-                        onClick = {
-                            bullpenInitialTab = "bullpen"
-                            showBullpenPracticeSheet = true
-                        },
-                    )
-                    SmallActionPill(
-                        text = "Winter Cage BP",
-                        icon = Icons.Rounded.SportsBaseball,
-                        onClick = {
-                            bullpenInitialTab = "cage"
-                            showBullpenPracticeSheet = true
-                        },
-                    )
-                    SmallActionPill(
-                        text = "Tryouts & Draft",
-                        icon = Icons.Rounded.Assignment,
-                        onClick = {
-                            tryoutExpenseTab = "tryout"
-                            showTryoutAndExpensesSheet = true
-                        },
-                    )
-                    SmallActionPill(
-                        text = "Umpire & Tourney Fees",
-                        icon = Icons.Rounded.TableChart,
-                        onClick = {
-                            tryoutExpenseTab = "expenses"
-                            showTryoutAndExpensesSheet = true
-                        },
-                    )
-                    SmallActionPill(
-                        text = "Relay Whiteboard",
-                        icon = Icons.Rounded.Explore,
-                        onClick = {
-                            fieldOpsInitialTab = "whiteboard"
-                            showFieldOpsSheet = true
-                        },
-                    )
-                    SmallActionPill(
-                        text = "First-Aid & Gear",
-                        icon = Icons.Rounded.CheckCircle,
-                        onClick = {
-                            fieldOpsInitialTab = "bag"
-                            showFieldOpsSheet = true
-                        },
-                    )
-                    SmallActionPill(
-                        text = "Import Box Photo",
-                        icon = Icons.Rounded.PhotoCamera,
-                        containerColor = Gold400,
-                        contentColor = Turf950,
-                        onClick = { showBoxPhotoImporter = true },
-                    )
-                    SmallActionPill(
-                        text = "Youth & Merit Clinic",
-                        icon = Icons.Rounded.EmojiEvents,
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        onClick = { showYouthClinicSheet = true },
-                    )
-                    SmallActionPill(
-                        text = "Rematch Scout (.PNG)",
-                        icon = Icons.Rounded.Assignment,
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        onClick = { showRematchScoutSheet = true },
-                    )
-                    SmallActionPill(
-                        text = "Tourney & Brackets",
-                        icon = Icons.Rounded.AccountTree,
-                        containerColor = Gold400,
-                        contentColor = Turf950,
-                        onClick = { showTournamentSheet = true },
-                    )
-                    SmallActionPill(
-                        text = "⚡ Lightning 30:00",
-                        icon = Icons.Rounded.Bolt,
-                        containerColor = StrikeAmber.copy(alpha = 0.28f),
-                        onClick = {
-                            fieldOpsInitialTab = "delay"
-                            showFieldOpsSheet = true
-                        },
-                    )
-                    SmallActionPill(
-                        text = "Full-Vault .dskbackup",
-                        icon = Icons.Rounded.Download,
-                        containerColor = BallEmerald,
-                        contentColor = Turf950,
-                        onClick = { showVaultBackupSheet = true },
-                    )
-                    SmallActionPill(
-                        text = "Merge Handoff",
-                        icon = Icons.Rounded.SwapHoriz,
-                        onClick = {
-                            importHandoffLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                        },
-                    )
-                }
-            }
         }
 
         if (state.coPilotJoinedCode.length == 6 || state.coPilotHostCode.length == 6) {
@@ -524,44 +367,59 @@ fun GamesHomeScreen(
             }
         }
 
-        // 2. Photographic Matchup Poster Cards Carousel
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Featured Matchups",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.ExtraBold,
-                )
-                SmallActionPill(
-                    text = "MLB & MiLB Live",
-                    icon = Icons.Rounded.Bolt,
-                    containerColor = Gold400,
-                    contentColor = Turf950,
-                    onClick = {
-                        vm.loadProSchedule()
-                        vm.selectTab(DiamondTab.PRO_HUB)
-                    },
-                )
+        // 2. Photographic Quick-Launch Matchup Cards (Built Strictly From Real Saved Clubs)
+        val featuredPairs = remember(state.teams, state.favoriteMlbIds) {
+            buildList {
+                val mlbClubs = state.teams
+                    .filter { it.proLevel.equals("MLB", ignoreCase = true) || (it.mlbId > 0 && it.proLevel.isBlank()) }
+                    .sortedByDescending { it.mlbId in state.favoriteMlbIds }
+                if (mlbClubs.size >= 2) {
+                    add(Triple("MLB", mlbClubs[0], mlbClubs[1]))
+                }
+                val milbClubs = state.teams.filter { it.proLevel.isNotBlank() && !it.proLevel.equals("MLB", ignoreCase = true) }
+                if (milbClubs.size >= 2) {
+                    add(Triple(milbClubs[0].proLevel, milbClubs[0], milbClubs[1]))
+                }
+                val youthBb = state.teams.filter { it.sport == "baseball" && it.mlbId == 0 && it.proLevel.isBlank() }
+                if (youthBb.size >= 2) {
+                    add(Triple(youthBb[0].division.ifBlank { "Baseball" }, youthBb[0], youthBb[1]))
+                }
+                val fastpitch = state.teams.filter { it.sport == "softball" }
+                if (fastpitch.size >= 2) {
+                    add(Triple(fastpitch[0].division.ifBlank { "Fastpitch" }, fastpitch[0], fastpitch[1]))
+                }
             }
+        }
 
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                val quickPairs = listOf(
-                    Triple("MLB", "mlb_143", "mlb_134"),
-                    Triple("AAA/AA", "mlb_1410", "mlb_452"),
-                    Triple("11U", "tm_hawks_11u", "tm_ridge_11u"),
-                    Triple("12U SB", "tm_storm_12u", "tm_blazers_12u"),
-                )
-                quickPairs.forEach { (tag, awayId, homeId) ->
-                    val awayTm = state.teams.find { it.id == awayId }
-                    val homeTm = state.teams.find { it.id == homeId }
-                    if (awayTm != null && homeTm != null) {
+        if (featuredPairs.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Quick Matchups",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    SmallActionPill(
+                        text = "Pro Hub →",
+                        icon = Icons.Rounded.Bolt,
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                        onClick = {
+                            vm.loadProSchedule()
+                            vm.selectTab(DiamondTab.PRO_HUB)
+                        },
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    featuredPairs.forEach { (tag, awayTm, homeTm) ->
                         val awayStar = awayTm.players.firstOrNull()
                         val homeStar = homeTm.players.firstOrNull()
                         Surface(
@@ -572,7 +430,7 @@ fun GamesHomeScreen(
                                 .width(204.dp)
                                 .height(132.dp)
                                 .clip(RoundedCornerShape(24.dp))
-                                .clickable { vm.quickLaunchStarredMatchup(awayId, homeId) },
+                                .clickable { vm.quickLaunchStarredMatchup(awayTm.id, homeTm.id) },
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 Image(
@@ -1045,53 +903,72 @@ fun GamesHomeScreen(
             }
         }
 
-        // 5. Compact Ecosystem Dock (Geist Command Center + Backup)
-        BentoCard {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        Spacer(Modifier.height(84.dp))
+    }
+
+    if (showImportAndLimitsSheet) {
+        ProBottomSheet(
+            title = "Gameday Import & Pitch Smart Rules",
+            subtitle = "Import external box scores, merge a mid-game handoff, or tune Pitch Smart limits.",
+            onDismiss = { showImportAndLimitsSheet = false },
+        ) {
+            TonalListTile(
+                onClick = {
+                    showImportAndLimitsSheet = false
+                    showBoxPhotoImporter = true
+                },
             ) {
-                SmallActionPill(
-                    text = "Command Center Sync",
-                    icon = Icons.Rounded.Explore,
-                    containerColor = Gold400,
-                    contentColor = Turf950,
-                    onClick = {
-                        CommandCenterBridge.syncToGeistCommandCenter(
-                            context = context,
-                            games = state.games,
-                            pitchRules = state.pitchRules,
-                            seasonFilter = selectedSeasonTag,
-                            onToast = { vm.showToast(it) },
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.PhotoCamera, contentDescription = null, tint = Gold400)
+                    Column {
+                        Text("Import Box Score Photo (OCR)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                        Text(
+                            text = "Snap a paper book or scoreboard photo to log a completed game.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    },
-                )
-                SmallActionPill(
-                    text = "Pitch Limits",
-                    icon = Icons.Rounded.Tune,
-                    onClick = { showPitchRulesSheet = true },
-                )
-                SmallActionPill(
-                    text = "Export JSON",
-                    icon = Icons.Rounded.Download,
-                    onClick = {
-                        exportBackupLauncher.launch("diamond-scorekeeper-backup-${ScoreEngine.todayIso()}.json")
-                    },
-                )
-                SmallActionPill(
-                    text = "Import JSON",
-                    icon = Icons.Rounded.Upload,
-                    onClick = {
-                        importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                    },
-                )
+                    }
+                }
+            }
+
+            TonalListTile(
+                onClick = {
+                    showImportAndLimitsSheet = false
+                    importHandoffLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.SwapHoriz, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column {
+                        Text("Merge Mid-Game Handoff (.JSON)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Take over live scoring from another parent or assistant scorekeeper.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            TonalListTile(
+                onClick = {
+                    showImportAndLimitsSheet = false
+                    showPitchRulesSheet = true
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.Tune, contentDescription = null, tint = BallEmerald)
+                    Column {
+                        Text("Pitch Smart Age & Rest-Day Limits", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Customize daily pitch caps and required rest-day thresholds for your league.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
-
-        Spacer(Modifier.height(84.dp))
     }
 
     // Game Actions Bottom Sheet
@@ -1313,24 +1190,6 @@ fun GamesHomeScreen(
         )
     }
 
-    if (showBullpenPracticeSheet) {
-        BullpenAndPracticeLabSheet(
-            teams = state.teams,
-            games = state.games,
-            bullpenLogs = state.bullpenLogs,
-            cageLogs = state.cageLogs,
-            practicePlans = state.practicePlans,
-            initialTab = bullpenInitialTab,
-            onSaveBullpen = { vm.saveBullpenSession(it) },
-            onDeleteBullpen = { vm.deleteBullpenSession(it) },
-            onSaveCage = { vm.saveCageSession(it) },
-            onDeleteCage = { vm.deleteCageSession(it) },
-            onSavePracticePlan = { vm.savePracticePlan(it) },
-            onDeletePracticePlan = { vm.deletePracticePlan(it) },
-            onDismiss = { showBullpenPracticeSheet = false },
-        )
-    }
-
     if (showCoPilotJoinSheet) {
         ProBottomSheet(
             title = "Live Dugout Co-Pilot Sync",
@@ -1375,26 +1234,6 @@ fun GamesHomeScreen(
         }
     }
 
-    if (showTryoutAndExpensesSheet) {
-        TryoutAndDraftSheet(
-            candidates = state.tryoutCandidates,
-            expenses = state.teamExpenses,
-            teams = state.teams,
-            games = state.games,
-            initialTab = tryoutExpenseTab,
-            onSaveCandidate = { vm.saveTryoutCandidate(it) },
-            onDeleteCandidate = { vm.deleteTryoutCandidate(it) },
-            onCommitDraftedTeams = { buckets, sport ->
-                vm.commitDraftedTeamsToRosters(buckets, sport)
-                showTryoutAndExpensesSheet = false
-            },
-            onSaveExpense = { vm.saveTeamExpense(it) },
-            onDeleteExpense = { vm.deleteTeamExpense(it) },
-            onToast = { vm.showToast(it) },
-            onDismiss = { showTryoutAndExpensesSheet = false },
-        )
-    }
-
     if (showBoxPhotoImporter) {
         BoxScorePhotoImporterSheet(
             teams = state.teams,
@@ -1405,16 +1244,6 @@ fun GamesHomeScreen(
             },
             onToast = { vm.showToast(it) },
             onDismiss = { showBoxPhotoImporter = false },
-        )
-    }
-
-    if (showYouthClinicSheet) {
-        YouthDiamondClinicSheet(
-            progressLogs = state.youthSkillProgressLogs,
-            onSaveProgress = { vm.saveYouthSkillProgress(it) },
-            onDeleteProgress = { vm.deleteYouthSkillProgress(it) },
-            onToast = { vm.showToast(it) },
-            onDismiss = { showYouthClinicSheet = false },
         )
     }
 
@@ -1433,37 +1262,6 @@ fun GamesHomeScreen(
                 vm.selectGame(gId, DiamondTab.LIVE)
             },
             onDismiss = { showTournamentSheet = false },
-        )
-    }
-
-    if (showVaultBackupSheet) {
-        VaultBackupSheet(
-            teamsCount = state.teams.size,
-            gamesCount = state.games.size,
-            onExportToUri = { uri ->
-                vm.exportFullVaultToUri(uri)
-                showVaultBackupSheet = false
-            },
-            onShareVaultFile = {
-                vm.shareFullVaultFile()
-                showVaultBackupSheet = false
-            },
-            onRestoreVault = { bundle, replaceAll ->
-                vm.restoreFullVault(bundle, replaceAll)
-                showVaultBackupSheet = false
-            },
-            onToast = { vm.showToast(it) },
-            onDismiss = { showVaultBackupSheet = false },
-        )
-    }
-
-    if (showRematchScoutSheet) {
-        OpponentScoutingCardSheet(
-            teams = state.teams,
-            allGames = state.games,
-            favoriteMlbIds = state.favoriteMlbIds,
-            onToast = { vm.showToast(it) },
-            onDismiss = { showRematchScoutSheet = false },
         )
     }
 }

@@ -192,6 +192,7 @@ fun LiveScoringScreen(
     val tap = rememberHapticTap()
 
     if (game == null || st == null) {
+        val recentGame = state.games.firstOrNull { it.status == "live" } ?: state.games.firstOrNull()
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -202,15 +203,25 @@ fun LiveScoringScreen(
             BentoCard {
                 Text("No Active Game Selected", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Start a new Baseball, Fastpitch Softball, MiLB, or MLB game to open the broadcast live diamond scorepad.",
+                    "Start a new Baseball, Fastpitch Softball, MiLB, or MLB game — or reopen a saved game — to enter the Live & Scorebook workspace.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 ExpressivePrimaryButton(
                     text = "Set Up New Game",
                     icon = Icons.Rounded.Add,
+                    modifier = Modifier.fillMaxWidth(),
                     onClick = { vm.selectTab(DiamondTab.NEW_GAME) },
                 )
+                if (recentGame != null) {
+                    OutlinedButton(
+                        onClick = { vm.selectGame(recentGame.id, DiamondTab.LIVE) },
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Open ${recentGame.away.shortName} @ ${recentGame.home.shortName}")
+                    }
+                }
             }
         }
         return
@@ -423,8 +434,20 @@ fun LiveScoringScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        // 0. Unified Live & Scorebook Workspace Switcher
+        SegmentedPillRow(
+            options = listOf(
+                "live" to "⚾ Live Scorepad",
+                "book" to "📖 Book & Recap",
+            ),
+            selected = "live",
+            onSelect = { mode ->
+                if (mode == "book") vm.selectTab(DiamondTab.SCOREBOOK)
+            },
+        )
+
         // 1. Scoring Mode Switcher
         SegmentedPillRow(
             options = listOf(
@@ -437,7 +460,7 @@ fun LiveScoringScreen(
             onSelect = { vm.setScoringMode(it) },
         )
 
-        // 2. Clean Primary Action Bar (Horizontally Scrollable so Zero Clipping on Any Screen)
+        // 2. Clean 6-Essential Action Bar (Zero 12-Pill Scroll Clutter — Everything Else Grouped in Dugout Menu)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -473,23 +496,11 @@ fun LiveScoringScreen(
                 )
             }
             SmallActionPill(
-                text = "Plate",
-                icon = Icons.Rounded.Timer,
-                containerColor = BallEmerald,
-                contentColor = Turf950,
+                text = "Subs",
+                icon = Icons.Rounded.SwapHoriz,
                 onClick = {
-                    fieldOpsInitialTab = "plate"
-                    showFieldOpsToolkit = true
-                },
-            )
-            SmallActionPill(
-                text = "Rules",
-                icon = Icons.Rounded.Gavel,
-                containerColor = Gold400,
-                contentColor = Turf950,
-                onClick = {
-                    fieldOpsInitialTab = "rules"
-                    showFieldOpsToolkit = true
+                    initialDefPos = "P"
+                    subsSheetTab = "defense"
                 },
             )
             SmallActionPill(
@@ -504,45 +515,10 @@ fun LiveScoringScreen(
                 },
             )
             SmallActionPill(
-                text = "Subs",
-                icon = Icons.Rounded.SwapHoriz,
-                onClick = {
-                    initialDefPos = "P"
-                    subsSheetTab = "defense"
-                },
-            )
-            SmallActionPill(
-                text = "Handoff",
-                icon = Icons.Rounded.Share,
-                onClick = {
-                    val awayTm = state.teams.find { it.id == game.away.teamId }
-                    val homeTm = state.teams.find { it.id == game.home.teamId }
-                    GameHandoffManager.exportAndShareHandoffPacket(context, game, awayTm, homeTm)
-                        .onFailure { vm.showToast("Handoff error: ${it.message}") }
-                },
-            )
-            SmallActionPill(
-                text = "Shift",
-                icon = Icons.Rounded.SportsBaseball,
-                onClick = { showDefensiveShiftSheet = true },
-            )
-            SmallActionPill(
-                text = "Bullpen",
-                icon = Icons.Rounded.Bolt,
-                onClick = { showBullpenHorizonSheet = true },
-            )
-            SmallActionPill(
-                text = "Ump Zone",
-                icon = Icons.Rounded.MyLocation,
-                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                onClick = { showUmpireZoneSheet = true },
-            )
-            SmallActionPill(
-                text = "Tools",
+                text = "Dugout Menu",
                 icon = Icons.Rounded.MoreHoriz,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                containerColor = Gold400,
+                contentColor = Turf950,
                 onClick = { showToolsDrawer = true },
             )
         }
@@ -987,6 +963,18 @@ fun LiveScoringScreen(
             state = state,
             isProMatchup = isProMatchup,
             onDismiss = { showToolsDrawer = false },
+            onOpenShift = {
+                showToolsDrawer = false
+                showDefensiveShiftSheet = true
+            },
+            onOpenBullpen = {
+                showToolsDrawer = false
+                showBullpenHorizonSheet = true
+            },
+            onOpenRematchCard = {
+                showToolsDrawer = false
+                showOpponentRematchSheet = true
+            },
             onOpenBroadcastCam = {
                 showToolsDrawer = false
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
@@ -1006,6 +994,27 @@ fun LiveScoringScreen(
             onOpenScout = {
                 showToolsDrawer = false
                 showScoutSheet = true
+            },
+            onOpenPlateToolkit = {
+                showToolsDrawer = false
+                fieldOpsInitialTab = "plate"
+                showFieldOpsToolkit = true
+            },
+            onOpenRulesToolkit = {
+                showToolsDrawer = false
+                fieldOpsInitialTab = "rules"
+                showFieldOpsToolkit = true
+            },
+            onOpenUmpireZone = {
+                showToolsDrawer = false
+                showUmpireZoneSheet = true
+            },
+            onShareHandoff = {
+                showToolsDrawer = false
+                val awayTm = state.teams.find { it.id == game.away.teamId }
+                val homeTm = state.teams.find { it.id == game.home.teamId }
+                GameHandoffManager.exportAndShareHandoffPacket(context, game, awayTm, homeTm)
+                    .onFailure { vm.showToast("Handoff error: ${it.message}") }
             },
             onStampOrResetClock = {
                 showToolsDrawer = false
@@ -3502,10 +3511,17 @@ private fun LiveGameToolsSheet(
     state: DiamondUiState,
     isProMatchup: Boolean,
     onDismiss: () -> Unit,
+    onOpenShift: () -> Unit,
+    onOpenBullpen: () -> Unit,
+    onOpenRematchCard: () -> Unit,
     onOpenBroadcastCam: () -> Unit,
     onOpenCastQr: () -> Unit,
     onOpenDj: () -> Unit,
     onOpenScout: () -> Unit,
+    onOpenPlateToolkit: () -> Unit,
+    onOpenRulesToolkit: () -> Unit,
+    onOpenUmpireZone: () -> Unit,
+    onShareHandoff: () -> Unit,
     onStampOrResetClock: () -> Unit,
     onStampWeather: () -> Unit,
     onToggleLightningDelay: () -> Unit,
@@ -3521,174 +3537,287 @@ private fun LiveGameToolsSheet(
     onEndOrReopenGame: () -> Unit,
 ) {
     ProBottomSheet(
-        title = "Broadcast & Field Tools",
-        subtitle = "${st.away.shortName} ${st.away.runs} — ${st.home.shortName} ${st.home.runs} • ${game.location}",
+        title = "Dugout & Broadcast Menu",
+        subtitle = "${st.away.shortName} ${st.away.runs} — ${st.home.shortName} ${st.home.runs}${if (game.location.isNotBlank()) " • ${game.location}" else ""}",
         onDismiss = onDismiss,
     ) {
-        if (isProMatchup) {
-            ExpressivePrimaryButton(
-                text = if (state.isSyncingLiveMlbFeed) "Syncing Live MLB Feed..." else "Sync Live MLB Play-by-Play",
-                icon = Icons.Rounded.CloudSync,
-                enabled = !state.isSyncingLiveMlbFeed,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = onSyncMlbFeed,
+        // ---------------------------------------------------------------------
+        // CATEGORY 1: STRATEGY, BULLPEN & SCOUTING
+        // ---------------------------------------------------------------------
+        BentoCard(contentPadding = PaddingValues(12.dp)) {
+            Text(
+                text = "1. Strategy, Bullpen & Scouting",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.ExtraBold,
             )
-        }
-
-        // Quick Ballpark Weather & Lightning Delay Action Strip
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            SmallActionPill(
-                text = if (st.rules.weatherSummary.isNotBlank()) "Weather ✓" else "Stamp Weather",
-                icon = Icons.Rounded.CloudSync,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.weight(1f),
-                onClick = onStampWeather,
-            )
-            SmallActionPill(
-                text = if (st.lightningDelayEpochMs > 0L) "End Delay" else "30:00 Lightning",
-                icon = Icons.Rounded.Bolt,
-                containerColor = if (st.lightningDelayEpochMs > 0L) BallEmerald else OutCrimson.copy(alpha = 0.16f),
-                contentColor = if (st.lightningDelayEpochMs > 0L) Turf950 else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-                onClick = onToggleLightningDelay,
-            )
-        }
-
-        TonalListTile(onClick = onOpenCastQr) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            TonalListTile(onClick = onOpenShift) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Backstop & Dugout Coach QR Cast", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Rounded.SportsBaseball, contentDescription = null, tint = BallEmerald)
+                    Column {
+                        Text("Defensive Shift & Depth Card", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("9-fielder spray alignment & outfield depth vs. current batter.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-                StatusCapsule(
-                    text = if (state.liveCastEnabled) "LIVE" else "QR",
-                    containerColor = if (state.liveCastEnabled) BallEmerald else MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = if (state.liveCastEnabled) Turf950 else MaterialTheme.colorScheme.onSurface,
-                )
             }
-        }
-
-        TonalListTile(onClick = onOpenBroadcastCam) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            TonalListTile(onClick = onOpenBullpen) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Rounded.Videocam, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Scorebug Cam & Auto-Clipper", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Rounded.Bolt, contentDescription = null, tint = Gold400)
+                    Column {
+                        Text("Bullpen Warmup & Tomorrow Horizon", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("Track warmups and protect tomorrow's Pitch Smart arm eligibility.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-                SmallActionPill(
-                    text = "Link MP4",
-                    onClick = onLinkGameVideo,
-                )
             }
-        }
-
-        TonalListTile(onClick = onOpenDj) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text("Ballpark DJ & Walk-Up Organ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            }
-        }
-
-        TonalListTile(onClick = onOpenScout) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Rounded.Analytics, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text("Dugout Scout Pitcher Card", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            }
-        }
-
-        TonalListTile(onClick = onStampOrResetClock) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Rounded.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text(
-                    text = if (st.firstPitchEpochMs > 0L) "Reset First-Pitch Game Clock" else "Start First-Pitch Game Clock",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-        }
-
-        TonalListTile(onClick = onTogglePa) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            TonalListTile(onClick = onOpenScout) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Stadium PA Announcer", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.Analytics, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column {
+                            Text("Dugout Pitcher Command Scout", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("2-strike put-away zones, fatigue alert & platoon splits.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    SmallActionPill(
+                        text = "Rematch .PNG",
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                        onClick = onOpenRematchCard,
+                    )
                 }
-                StatusCapsule(
-                    text = if (state.paAnnouncerEnabled) "ON" else "OFF",
-                    containerColor = if (state.paAnnouncerEnabled) Gold400 else MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = if (state.paAnnouncerEnabled) Turf950 else MaterialTheme.colorScheme.onSurface,
+            }
+            if (st.rules.lineupMode == "continuous" && !st.isOver) {
+                TonalListTile(onClick = onFairPlayRotate) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text("Fair-Play Auto-Rotate Defense", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // CATEGORY 2: BROADCAST, CAMERA & AUDIO
+        // ---------------------------------------------------------------------
+        BentoCard(contentPadding = PaddingValues(12.dp)) {
+            Text(
+                text = "2. Broadcast, Camera & Audio",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            TonalListTile(onClick = onOpenBroadcastCam) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.Videocam, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column {
+                            Text("Scorebug Cam & ★ Highlight Clipper", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Record H.264 overlays or link an external game video.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    SmallActionPill(
+                        text = "Link MP4",
+                        onClick = onLinkGameVideo,
+                    )
+                }
+            }
+            TonalListTile(onClick = onOpenCastQr) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column {
+                            Text("Spectator QR Cast & 6-Digit Co-Pilot", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Backstop QR poster, dugout second-screen & fence cam.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    StatusCapsule(
+                        text = if (state.liveCastEnabled) "LIVE" else "QR",
+                        containerColor = if (state.liveCastEnabled) BallEmerald else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = if (state.liveCastEnabled) Turf950 else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+            TonalListTile(onClick = onOpenDj) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Gold400)
+                    Column {
+                        Text("Ballpark DJ, Organ & Walk-Up .MP3s", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("Stadium soundboard, batter walk-up fades & inning bumpers.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            TonalListTile(onClick = onTogglePa) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text("Stadium PA Voice Announcer", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    }
+                    StatusCapsule(
+                        text = if (state.paAnnouncerEnabled) "ON" else "OFF",
+                        containerColor = if (state.paAnnouncerEnabled) Gold400 else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = if (state.paAnnouncerEnabled) Turf950 else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // CATEGORY 3: UMPIRE, RULES & FIELD OPS
+        // ---------------------------------------------------------------------
+        BentoCard(contentPadding = PaddingValues(12.dp)) {
+            Text(
+                text = "3. Umpire, Rules & Field Ops",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                SmallActionPill(
+                    text = "Plate & Timers",
+                    icon = Icons.Rounded.Timer,
+                    containerColor = BallEmerald,
+                    contentColor = Turf950,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenPlateToolkit,
+                )
+                SmallActionPill(
+                    text = "Rules & Bats",
+                    icon = Icons.Rounded.Gavel,
+                    containerColor = Gold400,
+                    contentColor = Turf950,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenRulesToolkit,
+                )
+            }
+            TonalListTile(onClick = onOpenRulesCheck) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.Gavel, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column {
+                        Text("OBR 6.03(b) BOO & Situational Rules", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("Batting-out-of-order appeal solver, Infield Fly & D3K check.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            TonalListTile(onClick = onOpenUmpireZone) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column {
+                        Text("Umpire Strike-Zone Audit", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("Called-strike consistency & borderline calls by team.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                SmallActionPill(
+                    text = if (st.rules.weatherSummary.isNotBlank()) "Weather ✓" else "Stamp Weather",
+                    icon = Icons.Rounded.CloudSync,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.weight(1f),
+                    onClick = onStampWeather,
+                )
+                SmallActionPill(
+                    text = if (st.lightningDelayEpochMs > 0L) "End Delay" else "⚡ 30:00 Delay",
+                    icon = Icons.Rounded.Bolt,
+                    containerColor = if (st.lightningDelayEpochMs > 0L) BallEmerald else OutCrimson.copy(alpha = 0.16f),
+                    contentColor = if (st.lightningDelayEpochMs > 0L) Turf950 else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                    onClick = onToggleLightningDelay,
                 )
             }
         }
 
-        if (st.rules.lineupMode == "continuous" && !st.isOver) {
-            TonalListTile(onClick = onFairPlayRotate) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Fair-Play Auto-Rotate Defense", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        TonalListTile(onClick = onOpenScorebook) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text("Scorebook, Awards & PDF Exports", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            }
-        }
-
-        TonalListTile(onClick = onExportUmpireCard) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Rounded.Assignment, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text("4-Copy Umpire Lineup Card (.PDF)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            }
-        }
-
-        TonalListTile(onClick = onOpenRulesCheck) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Rounded.Gavel, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text("Umpire Situational Rules Check", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            }
-        }
-
-        TonalListTile(onClick = onOpenOverride) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Rounded.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text("Manual Situation Override", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            if (!st.isOver) {
-                OutlinedButton(
-                    onClick = onEndHalf,
-                    shape = CircleShape,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("End Half-Inning")
-                }
-            }
-            ExpressivePrimaryButton(
-                text = if (!st.isOver) "Mark Game Final" else "Reopen Live Game",
-                icon = if (!st.isOver) Icons.Rounded.CheckCircle else Icons.Rounded.Refresh,
-                modifier = Modifier.weight(1f),
-                onClick = onEndOrReopenGame,
+        // ---------------------------------------------------------------------
+        // CATEGORY 4: GAME CONTROL, HANDOFF & FIXES
+        // ---------------------------------------------------------------------
+        BentoCard(contentPadding = PaddingValues(12.dp)) {
+            Text(
+                text = "4. Game Control, Handoff & Fixes",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.ExtraBold,
             )
+            if (isProMatchup) {
+                ExpressivePrimaryButton(
+                    text = if (state.isSyncingLiveMlbFeed) "Syncing Live MLB Feed..." else "Sync Live MLB Play-by-Play",
+                    icon = Icons.Rounded.CloudSync,
+                    enabled = !state.isSyncingLiveMlbFeed,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onSyncMlbFeed,
+                )
+            }
+            TonalListTile(onClick = onOpenScorebook) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = Gold400)
+                    Text("Switch to Paper Scorebook, Box & Recap", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+            TonalListTile(onClick = onShareHandoff) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.Share, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("Beam Mid-Game Scorekeeper Handoff (.JSON)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+            }
+            TonalListTile(onClick = onExportUmpireCard) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.Assignment, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("4-Copy Umpire Lineup Card (.PDF)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+            }
+            TonalListTile(onClick = onStampOrResetClock) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = if (st.firstPitchEpochMs > 0L) "Reset First-Pitch Game Clock" else "Start First-Pitch Game Clock",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            TonalListTile(onClick = onOpenOverride) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("Manual Count, Outs & Base Override", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                if (!st.isOver) {
+                    OutlinedButton(
+                        onClick = onEndHalf,
+                        shape = CircleShape,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("End Half-Inning")
+                    }
+                }
+                ExpressivePrimaryButton(
+                    text = if (!st.isOver) "Mark Game Final" else "Reopen Live Game",
+                    icon = if (!st.isOver) Icons.Rounded.CheckCircle else Icons.Rounded.Refresh,
+                    modifier = Modifier.weight(1f),
+                    onClick = onEndOrReopenGame,
+                )
+            }
         }
     }
 }

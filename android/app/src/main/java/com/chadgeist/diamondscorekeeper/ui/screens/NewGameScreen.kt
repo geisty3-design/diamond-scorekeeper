@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -63,6 +64,7 @@ import com.chadgeist.diamondscorekeeper.domain.PlayerModel
 import com.chadgeist.diamondscorekeeper.domain.Presets
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.domain.TeamModel
+import com.chadgeist.diamondscorekeeper.ui.DiamondTab
 import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
 import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
@@ -173,7 +175,19 @@ fun NewGameScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                StatusCapsule(text = "MATCHUP BUILDER", containerColor = Gold400, contentColor = Turf950)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SmallActionPill(
+                        text = "Games",
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        containerColor = Color.White.copy(alpha = 0.18f),
+                        contentColor = Color.White,
+                        onClick = { vm.selectTab(DiamondTab.GAMES) },
+                    )
+                    StatusCapsule(text = "NEW MATCHUP", containerColor = Gold400, contentColor = Turf950)
+                }
                 SmallActionPill(
                     text = "Scan Paper Lineup",
                     icon = Icons.Rounded.DocumentScanner,

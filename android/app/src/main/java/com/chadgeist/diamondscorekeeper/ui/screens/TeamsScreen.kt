@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SportsBaseball
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
@@ -172,6 +173,7 @@ fun TeamsScreen(
     var mechanicsLabTarget by remember { mutableStateOf<Pair<String, String>?>(null) } // (playerLabel, initialClipUri)
     var showDefenseOptimizer by remember { mutableStateOf(false) }
     var showBullpenPracticeLab by remember { mutableStateOf(false) }
+    var bullpenInitialTab by remember { mutableStateOf("bullpen") }
     var showLineupOptimizer by remember { mutableStateOf(false) }
     var showTryoutAndDraft by remember { mutableStateOf(false) }
     var tryoutInitialTab by remember { mutableStateOf("tryout") }
@@ -205,7 +207,7 @@ fun TeamsScreen(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // 1. Clean, Uncluttered Top Bar (Primary Actions + Collapsible Club Tools Drawer)
+        // 1. Clean 3-Button Clubhouse Header (Zero 12-Pill Tool Soup!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -222,149 +224,19 @@ fun TeamsScreen(
                 },
             )
             SmallActionPill(
-                text = "Tryouts & Draft",
-                icon = Icons.Rounded.PersonAdd,
-                containerColor = BallEmerald,
+                text = "Coach & Club Hub",
+                icon = Icons.Rounded.AutoAwesome,
+                containerColor = Gold400,
                 contentColor = Turf950,
-                onClick = {
-                    tryoutInitialTab = "tryout"
-                    showTryoutAndDraft = true
-                },
+                onClick = { showClubToolsDrawer = true },
             )
             SmallActionPill(
                 text = "+ Club",
                 icon = Icons.Rounded.Add,
+                containerColor = BallEmerald,
+                contentColor = Turf950,
                 onClick = { isCreatingNewTeam = true },
             )
-            SmallActionPill(
-                text = if (showClubToolsDrawer) "Tools ▲" else "Club Tools ▾",
-                containerColor = Gold400,
-                contentColor = Turf950,
-                onClick = { showClubToolsDrawer = !showClubToolsDrawer },
-            )
-        }
-
-        AnimatedVisibility(visible = showClubToolsDrawer) {
-            BentoCard(contentPadding = PaddingValues(12.dp)) {
-                Text(
-                    text = "Coaching, Analytics & Print Exports",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.ExtraBold,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    SmallActionPill(
-                        text = "Lineup Optimizer",
-                        icon = Icons.Rounded.AutoAwesome,
-                        enabled = selectedTeam != null,
-                        onClick = { showLineupOptimizer = true },
-                    )
-                    SmallActionPill(
-                        text = "6-Inn Defense",
-                        icon = Icons.Rounded.PictureAsPdf,
-                        containerColor = BallEmerald,
-                        contentColor = Turf950,
-                        enabled = selectedTeam != null,
-                        onClick = { showDefenseOptimizer = true },
-                    )
-                    SmallActionPill(
-                        text = "Bullpen & Practice",
-                        icon = Icons.Rounded.Timer,
-                        containerColor = Gold400,
-                        contentColor = Turf950,
-                        onClick = { showBullpenPracticeLab = true },
-                    )
-                    SmallActionPill(
-                        text = "Mechanics Lab",
-                        icon = Icons.Rounded.Videocam,
-                        onClick = {
-                            mechanicsLabTarget = (selectedTeam?.name ?: "Swing & Bullpen Lab") to ""
-                        },
-                    )
-                    SmallActionPill(
-                        text = "Fee Ledger",
-                        icon = Icons.Rounded.TableChart,
-                        onClick = {
-                            tryoutInitialTab = "expenses"
-                            showTryoutAndDraft = true
-                        },
-                    )
-                    SmallActionPill(
-                        text = "Trading Cards",
-                        icon = Icons.Rounded.PictureAsPdf,
-                        containerColor = Gold400,
-                        contentColor = Turf950,
-                        enabled = selectedTeam != null,
-                        onClick = {
-                            tradingCardInitialPlayerId = ""
-                            showTradingCardStudio = true
-                        },
-                    )
-                    SmallActionPill(
-                        text = "Rematch Scout (.PNG)",
-                        icon = Icons.Rounded.PictureAsPdf,
-                        containerColor = Gold400,
-                        contentColor = Turf950,
-                        enabled = selectedTeam != null,
-                        onClick = { showRematchScoutCard = true },
-                    )
-                    SmallActionPill(
-                        text = "Scouting PDF",
-                        icon = Icons.Rounded.PictureAsPdf,
-                        enabled = selectedTeam != null,
-                        onClick = {
-                            if (selectedTeam != null) {
-                                OpponentPositioningExporter.generateAndSharePositioningPdf(
-                                    context = context,
-                                    opponent = selectedTeam,
-                                    allGames = state.games,
-                                ).onFailure { vm.showToast("Scouting PDF error: ${it.message}") }
-                            }
-                        },
-                    )
-                    SmallActionPill(
-                        text = "Spray Booklet",
-                        icon = Icons.Rounded.PictureAsPdf,
-                        enabled = selectedTeam != null,
-                        onClick = {
-                            if (selectedTeam != null) {
-                                TeamSprayPacketExporter.generateAndShareTeamSprayPacketPdf(
-                                    context = context,
-                                    team = selectedTeam,
-                                    allGames = state.games,
-                                ).onFailure { vm.showToast("Spray PDF error: ${it.message}") }
-                            }
-                        },
-                    )
-                    SmallActionPill(
-                        text = "Yearbook PDF",
-                        icon = Icons.Rounded.EmojiEvents,
-                        enabled = selectedTeam != null,
-                        onClick = {
-                            if (selectedTeam != null) {
-                                SeasonYearbookExporter.generateAndShareYearbookPdf(
-                                    context = context,
-                                    team = selectedTeam,
-                                    allGames = state.games,
-                                ).onFailure { vm.showToast("Yearbook PDF error: ${it.message}") }
-                            }
-                        },
-                    )
-                    SmallActionPill(
-                        text = "Scan Paper Card",
-                        icon = Icons.Rounded.DocumentScanner,
-                        onClick = { showOcrRosterSheet = true },
-                    )
-                    SmallActionPill(
-                        text = "Youth & Merit Clinic",
-                        icon = Icons.Rounded.EmojiEvents,
-                        onClick = { showYouthClinic = true },
-                    )
-                }
-            }
         }
 
         // 2. Dedicated Per-Organization Sections (Zero Flat-List Clutter!)
@@ -816,6 +688,272 @@ fun TeamsScreen(
         )
     }
 
+    if (showClubToolsDrawer) {
+        ProBottomSheet(
+            title = "Coach & Club Hub",
+            subtitle = selectedTeam?.let { "Active Club: ${it.name} (${it.players.size} Players)" }
+                ?: "Select or create a club to run team-specific lineup & card tools.",
+            onDismiss = { showClubToolsDrawer = false },
+        ) {
+            // 1. LINEUPS & OPPONENT SCOUTING
+            BentoCard(contentPadding = PaddingValues(12.dp)) {
+                Text(
+                    text = "1. Lineups & Opponent Scouting",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                if (selectedTeam != null) {
+                    TonalListTile(
+                        onClick = {
+                            showClubToolsDrawer = false
+                            showLineupOptimizer = true
+                        },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Gold400)
+                            Column {
+                                Text("Smart Lineup Optimizer", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("Builds balanced batting order from real OBP, speed & contact data.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    TonalListTile(
+                        onClick = {
+                            showClubToolsDrawer = false
+                            showDefenseOptimizer = true
+                        },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Rounded.SportsBaseball, contentDescription = null, tint = BallEmerald)
+                            Column {
+                                Text("6-Inning Fair-Play Defense Matrix (.PDF)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("Balances infield/outfield/bench innings & prints a dugout fence card.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    TonalListTile(
+                        onClick = {
+                            showClubToolsDrawer = false
+                            showRematchScoutCard = true
+                        },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = Gold400)
+                            Column {
+                                Text("1-Page Opponent Rematch Card (.PNG)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("Spray shade cues, pitcher tendencies & bunting/steal threats.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    TonalListTile(
+                        onClick = {
+                            showClubToolsDrawer = false
+                            OpponentPositioningExporter.generateAndSharePositioningPdf(
+                                context = context,
+                                opponent = selectedTeam,
+                                allGames = state.games,
+                            ).onFailure { vm.showToast("Scouting PDF error: ${it.message}") }
+                        },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Column {
+                                Text("Opponent Positioning Scouting Packet (.PDF)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("Full defensive alignment & pitch-attack packet for ${selectedTeam.shortName}.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
+                        showOcrRosterSheet = true
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.DocumentScanner, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column {
+                            Text("Scan Paper Lineup / Roster Card (OCR)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Snap a photo of a handwritten lineup sheet to import players fast.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+
+            // 2. PRACTICE, VIDEO LAB & YOUTH CLINIC
+            BentoCard(contentPadding = PaddingValues(12.dp)) {
+                Text(
+                    text = "2. Practice, Video Lab & Youth Clinic",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
+                        bullpenInitialTab = "bullpen"
+                        showBullpenPracticeLab = true
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.Timer, contentDescription = null, tint = BallEmerald)
+                        Column {
+                            Text("Bullpen Tracker & Timed Practice Planner", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Chart side sessions and build protected-day-aware practice blocks.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
+                        bullpenInitialTab = "cage"
+                        showBullpenPracticeLab = true
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.SportsBaseball, contentDescription = null, tint = Gold400)
+                        Column {
+                            Text("Batting Cage BP Velocity & Barrel Logger", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Log indoor/winter cage rounds, hard-hit rate & exit velocity.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
+                        mechanicsLabTarget = (selectedTeam?.name ?: "Swing & Bullpen Lab") to ""
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.Videocam, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column {
+                            Text("Dual-Video Mechanics Telestrator Lab", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Side-by-side Baseline vs. Today frame sync & angle drawing.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
+                        showYouthClinic = true
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = Gold400)
+                        Column {
+                            Text("Youth Diamond & Merit Badge Clinic", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Athletics & Sports Merit Badge drills, rules & Scout Law checklists.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+
+            // 3. TRADING CARDS, BOOKS & PRINTABLES
+            if (selectedTeam != null) {
+                BentoCard(contentPadding = PaddingValues(12.dp)) {
+                    Text(
+                        text = "3. Trading Cards, Books & Printables",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    TonalListTile(
+                        onClick = {
+                            showClubToolsDrawer = false
+                            tradingCardInitialPlayerId = ""
+                            showTradingCardStudio = true
+                        },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Rounded.PhotoCamera, contentDescription = null, tint = Gold400)
+                            Column {
+                                Text("Collector 2.5\"×3.5\" Trading Cards (.PNG & .PDF)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("Front & back cards or 9-up printable card stock sheet for ${selectedTeam.shortName}.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    TonalListTile(
+                        onClick = {
+                            showClubToolsDrawer = false
+                            TeamSprayPacketExporter.generateAndShareTeamSprayPacketPdf(
+                                context = context,
+                                team = selectedTeam,
+                                allGames = state.games,
+                            ).onFailure { vm.showToast("Spray PDF error: ${it.message}") }
+                        },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Column {
+                                Text("Team Spray-Chart Booklet (.PDF)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("Printable per-hitter spray diagrams & directional tendencies.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    TonalListTile(
+                        onClick = {
+                            showClubToolsDrawer = false
+                            SeasonYearbookExporter.generateAndShareYearbookPdf(
+                                context = context,
+                                team = selectedTeam,
+                                allGames = state.games,
+                            ).onFailure { vm.showToast("Yearbook PDF error: ${it.message}") }
+                        },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = BallEmerald)
+                            Column {
+                                Text("Season Yearbook & Record Book (.PDF)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("End-of-season awards, box-score log & team leaders keepsake.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. CLUB ADMIN, TRYOUTS & FEE LEDGER
+            BentoCard(contentPadding = PaddingValues(12.dp)) {
+                Text(
+                    text = "4. Club Admin, Tryouts & Fee Ledger",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
+                        tryoutInitialTab = "tryout"
+                        showTryoutAndDraft = true
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = BallEmerald)
+                        Column {
+                            Text("Tryout Evaluator & Snake-Draft Balancer", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("5-tool tryout grading and automatic balanced team draft generator.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
+                        tryoutInitialTab = "expenses"
+                        showTryoutAndDraft = true
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.TableChart, contentDescription = null, tint = Gold400)
+                        Column {
+                            Text("Umpire Pay & Tournament Fee Ledger", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Track umpire cash, game balls, tournament entry fees & receipts.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (showBullpenPracticeLab) {
         BullpenAndPracticeLabSheet(
             teams = state.teams,
@@ -824,6 +962,7 @@ fun TeamsScreen(
             cageLogs = state.cageLogs,
             practicePlans = state.practicePlans,
             initialTeamId = selectedTeam?.id.orEmpty(),
+            initialTab = bullpenInitialTab,
             onSaveBullpen = { vm.saveBullpenSession(it) },
             onDeleteBullpen = { vm.deleteBullpenSession(it) },
             onSaveCage = { vm.saveCageSession(it) },

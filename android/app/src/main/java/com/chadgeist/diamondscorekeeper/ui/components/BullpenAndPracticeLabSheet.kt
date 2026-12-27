@@ -99,7 +99,7 @@ fun BullpenAndPracticeLabSheet(
     onDeletePracticePlan: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var tab by remember { mutableStateOf(initialTab) }
+    var tab by remember(initialTab) { mutableStateOf(initialTab) }
 
     ProBottomSheet(
         title = "Bullpen, Cage BP & Practice Lab",
