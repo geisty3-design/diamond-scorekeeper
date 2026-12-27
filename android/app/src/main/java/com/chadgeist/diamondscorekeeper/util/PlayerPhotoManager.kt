@@ -97,4 +97,28 @@ object PlayerPhotoManager {
         }
         return outFile.absolutePath
     }
+
+    /**
+     * v21.0.0 Wave 4: Persists a real gallery photo locally into `filesDir/scrapbook_photos`
+     * (preserving landscape/portrait aspect ratio up to 1280px) so Game & Ballpark Passport
+     * scrapbook attachments work 100% offline forever without cloud accounts or URI expiry!
+     */
+    fun persistScrapbookPhoto(context: Context, ownerKey: String, uri: Uri): String? = runCatching {
+        val raw = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+            ?: return null
+        val maxDim = 1280f
+        val longest = kotlin.math.max(raw.width, raw.height).coerceAtLeast(1)
+        val scale = if (longest > maxDim) maxDim / longest.toFloat() else 1f
+        val targetW = (raw.width * scale).toInt().coerceAtLeast(1)
+        val targetH = (raw.height * scale).toInt().coerceAtLeast(1)
+        val scaled = if (scale < 1f) Bitmap.createScaledBitmap(raw, targetW, targetH, true) else raw
+
+        val dir = File(context.filesDir, "scrapbook_photos").apply { mkdirs() }
+        val safeKey = ownerKey.filter { it.isLetterOrDigit() || it == '_' }.take(24).ifBlank { "game" }
+        val outFile = File(dir, "scrap_${safeKey}_${System.currentTimeMillis()}.jpg")
+        FileOutputStream(outFile).use { out ->
+            scaled.compress(Bitmap.CompressFormat.JPEG, 88, out)
+        }
+        outFile.absolutePath
+    }.getOrNull()
 }

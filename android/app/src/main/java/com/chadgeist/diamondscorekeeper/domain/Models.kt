@@ -1480,6 +1480,7 @@ data class BallparkPassportVisit(
     val visitedDate: String,
     val matchupAndScore: String = "",
     val memoryNotes: String = "",
+    val photoUris: List<String> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("venueId", venueId)
@@ -1490,19 +1491,26 @@ data class BallparkPassportVisit(
         put("visitedDate", visitedDate)
         put("matchupAndScore", matchupAndScore)
         put("memoryNotes", memoryNotes)
+        put("photoUris", JSONArray().apply { photoUris.forEach { put(it) } })
     }
 
     companion object {
-        fun fromJson(o: JSONObject) = BallparkPassportVisit(
-            venueId = o.optString("venueId", "pk_${System.nanoTime()}"),
-            levelBadge = o.optString("levelBadge", "MLB"),
-            clubName = o.optString("clubName", ""),
-            ballparkName = o.optString("ballparkName", "Ballpark"),
-            cityState = o.optString("cityState", ""),
-            visitedDate = o.optString("visitedDate", ""),
-            matchupAndScore = o.optString("matchupAndScore", ""),
-            memoryNotes = o.optString("memoryNotes", ""),
-        )
+        fun fromJson(o: JSONObject): BallparkPassportVisit {
+            val pArr = o.optJSONArray("photoUris") ?: JSONArray()
+            val photos = (0 until pArr.length())
+                .mapNotNull { pArr.optString(it, "").takeIf { s -> s.isNotBlank() } }
+            return BallparkPassportVisit(
+                venueId = o.optString("venueId", "pk_${System.nanoTime()}"),
+                levelBadge = o.optString("levelBadge", "MLB"),
+                clubName = o.optString("clubName", ""),
+                ballparkName = o.optString("ballparkName", "Ballpark"),
+                cityState = o.optString("cityState", ""),
+                visitedDate = o.optString("visitedDate", ""),
+                matchupAndScore = o.optString("matchupAndScore", ""),
+                memoryNotes = o.optString("memoryNotes", ""),
+                photoUris = photos,
+            )
+        }
     }
 }
 
@@ -1924,3 +1932,173 @@ data class DefensivePositioningCard(
     val defenderNormalizedCoords: Map<String, Pair<Float, Float>>,
     val historicalSprayPoints: List<SprayPoint>,
 )
+
+// =============================================================================
+// v21.0.0 (WAVE 4): HIGHLIGHT BOOKMARKS & BURNED-IN SCOREBUG MP4 CLIPS,
+//                   FINAL SCORE & TOP PERFORMERS POSTER, PRINTABLE TRADING CARDS,
+//                   SPOKEN RADIO BOX-SCORE RECAP, & LOCAL PHOTO SCRAPBOOK
+// =============================================================================
+
+data class HighlightBookmarkEntry(
+    val id: String,
+    val gameId: String,
+    val videoUri: String,
+    val startMs: Long,
+    val endMs: Long,
+    val label: String,
+    val awayShort: String,
+    val awayColorHex: String,
+    val awayRuns: Int,
+    val homeShort: String,
+    val homeColorHex: String,
+    val homeRuns: Int,
+    val inningLabel: String,
+    val countOutsLabel: String,
+    val b1: Boolean,
+    val b2: Boolean,
+    val b3: Boolean,
+    val batterPitcherTicker: String,
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("gameId", gameId)
+        put("videoUri", videoUri)
+        put("startMs", startMs)
+        put("endMs", endMs)
+        put("label", label)
+        put("awayShort", awayShort)
+        put("awayColorHex", awayColorHex)
+        put("awayRuns", awayRuns)
+        put("homeShort", homeShort)
+        put("homeColorHex", homeColorHex)
+        put("homeRuns", homeRuns)
+        put("inningLabel", inningLabel)
+        put("countOutsLabel", countOutsLabel)
+        put("b1", b1)
+        put("b2", b2)
+        put("b3", b3)
+        put("batterPitcherTicker", batterPitcherTicker)
+        put("createdAtEpochMs", createdAtEpochMs)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject) = HighlightBookmarkEntry(
+            id = o.optString("id", "hl_${System.nanoTime()}"),
+            gameId = o.optString("gameId", ""),
+            videoUri = o.optString("videoUri", ""),
+            startMs = o.optLong("startMs", 0L),
+            endMs = o.optLong("endMs", 12_000L),
+            label = o.optString("label", "Bookmarked Highlight"),
+            awayShort = o.optString("awayShort", "AWY"),
+            awayColorHex = o.optString("awayColorHex", "#1E3A8A"),
+            awayRuns = o.optInt("awayRuns", 0),
+            homeShort = o.optString("homeShort", "HOM"),
+            homeColorHex = o.optString("homeColorHex", "#183829"),
+            homeRuns = o.optInt("homeRuns", 0),
+            inningLabel = o.optString("inningLabel", "▲ 1"),
+            countOutsLabel = o.optString("countOutsLabel", "0-0 • 0 OUT"),
+            b1 = o.optBoolean("b1", false),
+            b2 = o.optBoolean("b2", false),
+            b3 = o.optBoolean("b3", false),
+            batterPitcherTicker = o.optString("batterPitcherTicker", ""),
+            createdAtEpochMs = o.optLong("createdAtEpochMs", 0L),
+        )
+    }
+}
+
+data class FinalScorePerformerRow(
+    val playerId: String,
+    val number: String,
+    val name: String,
+    val teamShort: String,
+    val colorHex: String,
+    val photoUri: String,
+    val roleBadge: String,
+    val statLine: String,
+    val impactScore: Int,
+)
+
+data class FinalScorePosterSummary(
+    val statusBanner: String,
+    val dateAndVenue: String,
+    val awayName: String,
+    val awayShort: String,
+    val awayColorHex: String,
+    val awayRuns: Int,
+    val awayHits: Int,
+    val awayErrors: Int,
+    val homeName: String,
+    val homeShort: String,
+    val homeColorHex: String,
+    val homeRuns: Int,
+    val homeHits: Int,
+    val homeErrors: Int,
+    val inningNumbers: List<Int>,
+    val awayInningRuns: List<String>,
+    val homeInningRuns: List<String>,
+    val pitchingDecisionLine: String,
+    val topPerformers: List<FinalScorePerformerRow>,
+)
+
+data class TradingCardData(
+    val playerId: String,
+    val number: String,
+    val name: String,
+    val teamName: String,
+    val teamShort: String,
+    val divisionLabel: String,
+    val colorHex: String,
+    val posBadge: String,
+    val batsThrows: String,
+    val ageLabel: String,
+    val photoUri: String,
+    val gpText: String,
+    val avgText: String,
+    val obpText: String,
+    val slgText: String,
+    val opsText: String,
+    val hitsText: String,
+    val hrText: String,
+    val rbiText: String,
+    val sbText: String,
+    val fpctText: String,
+    val ipText: String,
+    val eraText: String,
+    val pitchKText: String,
+    val characterMotto: String,
+    val sprayPoints: List<SprayPoint>,
+)
+
+data class SpokenRadioRecap(
+    val headline: String,
+    val estimatedDurationSec: Int,
+    val segments: List<String>,
+    val fullScript: String,
+)
+
+data class GamedayScrapbookPhoto(
+    val id: String,
+    val gameId: String,
+    val photoUri: String,
+    val caption: String = "",
+    val addedAtEpochMs: Long = System.currentTimeMillis(),
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("gameId", gameId)
+        put("photoUri", photoUri)
+        put("caption", caption)
+        put("addedAtEpochMs", addedAtEpochMs)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject) = GamedayScrapbookPhoto(
+            id = o.optString("id", "scrap_${System.nanoTime()}"),
+            gameId = o.optString("gameId", ""),
+            photoUri = o.optString("photoUri", ""),
+            caption = o.optString("caption", ""),
+            addedAtEpochMs = o.optLong("addedAtEpochMs", 0L),
+        )
+    }
+}

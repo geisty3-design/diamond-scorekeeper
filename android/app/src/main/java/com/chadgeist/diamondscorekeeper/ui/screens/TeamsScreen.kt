@@ -106,6 +106,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ProClubRosterStatusSheet
 import com.chadgeist.diamondscorekeeper.ui.components.RadialStatGauge
+import com.chadgeist.diamondscorekeeper.ui.components.TradingCardStudioSheet
 import com.chadgeist.diamondscorekeeper.ui.components.SavantZoneHeatmapCard
 import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
 import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
@@ -177,6 +178,8 @@ fun TeamsScreen(
     var showClubToolsDrawer by remember { mutableStateOf(false) }
     var showYouthClinic by remember { mutableStateOf(false) }
     var showRematchScoutCard by remember { mutableStateOf(false) }
+    var tradingCardInitialPlayerId by remember { mutableStateOf("") }
+    var showTradingCardStudio by remember { mutableStateOf(false) }
 
     val orgSections = remember(filteredTeams, state.favoriteMlbIds) {
         ScoreEngine.groupTeamsByOrganization(filteredTeams, state.favoriteMlbIds)
@@ -287,6 +290,17 @@ fun TeamsScreen(
                         onClick = {
                             tryoutInitialTab = "expenses"
                             showTryoutAndDraft = true
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Trading Cards",
+                        icon = Icons.Rounded.PictureAsPdf,
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                        enabled = selectedTeam != null,
+                        onClick = {
+                            tradingCardInitialPlayerId = ""
+                            showTradingCardStudio = true
                         },
                     )
                     SmallActionPill(
@@ -766,6 +780,22 @@ fun TeamsScreen(
                 profilePlayerId = null
                 mechanicsLabTarget = label to clipUri
             },
+            onOpenTradingCard = {
+                val pid = profilePlayer.id
+                profilePlayerId = null
+                tradingCardInitialPlayerId = pid
+                showTradingCardStudio = true
+            },
+        )
+    }
+
+    if (showTradingCardStudio && selectedTeam != null) {
+        TradingCardStudioSheet(
+            team = selectedTeam,
+            allGames = state.games,
+            initialPlayerId = tradingCardInitialPlayerId,
+            onToast = { vm.showToast(it) },
+            onDismiss = { showTradingCardStudio = false },
         )
     }
 
@@ -922,6 +952,7 @@ private fun PlayerCareerCardSheet(
     onDeletePlayer: () -> Unit,
     onEditPlayer: () -> Unit,
     onOpenMechanicsLab: (String) -> Unit,
+    onOpenTradingCard: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val card = remember(player, team, games) {
@@ -1330,6 +1361,15 @@ private fun PlayerCareerCardSheet(
                 },
             )
         }
+
+        ExpressivePrimaryButton(
+            text = "Collector Trading Card (.PNG & Printable .PDF)",
+            icon = Icons.Rounded.PictureAsPdf,
+            containerColor = BallEmerald,
+            contentColor = Turf950,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onOpenTradingCard,
+        )
 
         ExpressivePrimaryButton(
             text = "Export Showcase & Recruiting PDF",

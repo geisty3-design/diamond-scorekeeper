@@ -1062,8 +1062,14 @@ fun LiveScoringScreen(
 
     if (showBroadcastCam) {
         val taggedCount = remember(game.events) { game.events.count { it.videoUri.isNotBlank() } }
+        val gameBookmarks = remember(state.highlightBookmarks, game.id) {
+            state.highlightBookmarks.filter { it.gameId == game.id }
+        }
         ScorebugCameraSheet(
             st = st,
+            gameId = game.id,
+            bookmarks = gameBookmarks,
+            onAddBookmark = { vm.saveHighlightBookmark(it) },
             onDismiss = { showBroadcastCam = false },
             onQuickPitch = { call -> vm.pushEvent(GameEvent(type = "PITCH", call = call)) },
             onQuickPlay = { code -> triggerPlayCode(code, fromQuickMode = true) },

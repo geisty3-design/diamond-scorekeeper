@@ -49,9 +49,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Stop
+import com.chadgeist.diamondscorekeeper.domain.HighlightBookmarkEntry
+import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
+import com.chadgeist.diamondscorekeeper.util.BurnedScorebugMp4Exporter
+import com.chadgeist.diamondscorekeeper.util.VideoHighlightReelExtractor
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -135,6 +141,9 @@ private data class RemoteFenceScoreSnap(
 @Composable
 fun ScorebugCameraSheet(
     st: DerivedGameState,
+    gameId: String = "",
+    bookmarks: List<HighlightBookmarkEntry> = emptyList(),
+    onAddBookmark: (HighlightBookmarkEntry) -> Unit = {},
     onDismiss: () -> Unit,
     onQuickPitch: (String) -> Unit,
     onQuickPlay: (String) -> Unit = {},
@@ -154,7 +163,11 @@ fun ScorebugCameraSheet(
     var activeRecording by remember { mutableStateOf<Recording?>(null) }
     var isRecording by remember { mutableStateOf(false) }
     var recordSec by remember { mutableIntStateOf(0) }
+    var recordingStartEpochMs by remember { mutableStateOf(0L) }
+    var currentRecordingPath by remember { mutableStateOf("") }
     var lastSavedFile by remember { mutableStateOf<File?>(null) }
+    var showBookmarksDrawer by remember { mutableStateOf(false) }
+    var exportingBookmarkId by remember { mutableStateOf("") }
 
     // Two-Phone Fence Cam Receiver State (optional link to another scorer's live channel code)
     var showFenceLinkBox by remember { mutableStateOf(false) }
@@ -314,10 +327,46 @@ fun ScorebugCameraSheet(
                         if (isRecording) {
                             Surface(
                                 shape = CircleShape,
+                                color = Gold400,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        tap()
+                                        val elapsedMs = if (recordingStartEpochMs > 0L) {
+                                            (System.currentTimeMillis() - recordingStartEpochMs).coerceAtLeast(0L)
+                                        } else {
+                                            recordSec * 1000L
+                                        }
+                                        val bm = ScoreEngine.buildHighlightBookmarkFromState(
+                                            gameId = gameId,
+                                            st = st,
+                                            videoUri = currentRecordingPath,
+                                            markElapsedMs = elapsedMs,
+                                        )
+                                        onAddBookmark(bm)
+                                        onToast("★ Highlight Marked (${bm.startMs / 1000}s–${bm.endMs / 1000}s) — ready for Burned-In Scorebug .MP4!")
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Star, contentDescription = null, tint = Turf950, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        text = "Mark Highlight",
+                                        color = Turf950,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = CircleShape,
                                 color = OutCrimson,
                             ) {
                                 Text(
-                                    text = "● REC %02d:%02d • Auto-Clip ($taggedClipsCount)".format(recordSec / 60, recordSec % 60),
+                                    text = "● %02d:%02d (${taggedClipsCount + bookmarks.size})".format(recordSec / 60, recordSec % 60),
                                     color = Color.White,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.ExtraBold,
@@ -325,6 +374,29 @@ fun ScorebugCameraSheet(
                                 )
                             }
                         } else {
+                            if (bookmarks.isNotEmpty()) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Gold400,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { showBookmarksDrawer = !showBookmarksDrawer },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Movie, contentDescription = null, tint = Turf950, modifier = Modifier.size(14.dp))
+                                        Text(
+                                            text = "★ Clips (${bookmarks.size})",
+                                            color = Turf950,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                        )
+                                    }
+                                }
+                            }
                             Surface(
                                 shape = CircleShape,
                                 color = if (activeRemoteChannel.isNotBlank()) BallEmerald else Color.Black.copy(alpha = 0.65f),
@@ -389,6 +461,72 @@ fun ScorebugCameraSheet(
                                     }
                                 },
                             )
+                        }
+                    }
+                }
+                if (showBookmarksDrawer && bookmarks.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Turf950.copy(alpha = 0.94f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, Gold400.copy(alpha = 0.6f), RoundedCornerShape(18.dp)),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "★ BOOKMARKED HIGHLIGHTS — BURNED-IN SCOREBUG .MP4",
+                                color = Gold400,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            bookmarks.take(4).forEach { bm ->
+                                val isBusy = exportingBookmarkId == bm.id
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(
+                                            text = bm.label,
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            text = "Window: ${bm.startMs / 1000}s – ${bm.endMs / 1000}s",
+                                            color = Turf100,
+                                            fontSize = 10.5.sp,
+                                        )
+                                    }
+                                    SmallActionPill(
+                                        text = if (isBusy) "Encoding..." else "Burn Scorebug .MP4",
+                                        containerColor = Gold400,
+                                        contentColor = Turf950,
+                                        enabled = exportingBookmarkId.isEmpty() && !isRecording,
+                                        onClick = {
+                                            exportingBookmarkId = bm.id
+                                            onToast("Burning TV Scorebug graphic into trimmed .MP4 clip...")
+                                            scope.launch {
+                                                val res = BurnedScorebugMp4Exporter.exportBurnedScorebugClip(context, bm)
+                                                exportingBookmarkId = ""
+                                                res.onSuccess { mp4 ->
+                                                    VideoHighlightReelExtractor.shareClipFile(
+                                                        context = context,
+                                                        file = mp4,
+                                                        shareCaption = bm.label,
+                                                    )
+                                                }.onFailure { err ->
+                                                    onToast("Clip export note: ${err.message}")
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -521,6 +659,7 @@ fun ScorebugCameraSheet(
                                     val startTs = System.currentTimeMillis()
                                     val vidDir = File(context.filesDir, "videos").apply { mkdirs() }
                                     val outFile = File(vidDir, "Diamond_${st.away.shortName}_vs_${st.home.shortName}_$startTs.mp4")
+                                    currentRecordingPath = outFile.absolutePath
                                     val outOpts = FileOutputOptions.Builder(outFile).build()
 
                                     var pending = vc.output.prepareRecording(context, outOpts)
@@ -535,8 +674,10 @@ fun ScorebugCameraSheet(
                                     activeRecording = pending.start(ContextCompat.getMainExecutor(context)) { ev ->
                                         when (ev) {
                                             is VideoRecordEvent.Start -> {
-                                                onRecordingSessionChanged(outFile.absolutePath, System.currentTimeMillis())
-                                                onToast("Recording live — every scored hit & K is auto-clipped!")
+                                                val nowMs = System.currentTimeMillis()
+                                                recordingStartEpochMs = nowMs
+                                                onRecordingSessionChanged(outFile.absolutePath, nowMs)
+                                                onToast("Recording live — tap ★ Mark Highlight anytime to bookmark an AB!")
                                             }
                                             is VideoRecordEvent.Finalize -> {
                                                 isRecording = false
@@ -700,6 +841,71 @@ private fun TvBroadcastScorebugOverlay(
                     if (remote == null) {
                         val pCnt = st.currentPitcherStats?.pitches ?: 0
                         Text(text = "P: $pCnt", color = Turf100, fontSize = 10.sp)
+                    }
+                if (showBookmarksDrawer && bookmarks.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Turf950.copy(alpha = 0.94f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, Gold400.copy(alpha = 0.6f), RoundedCornerShape(18.dp)),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "★ BOOKMARKED HIGHLIGHTS — BURNED-IN SCOREBUG .MP4",
+                                color = Gold400,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            bookmarks.take(4).forEach { bm ->
+                                val isBusy = exportingBookmarkId == bm.id
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(
+                                            text = bm.label,
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            text = "Window: ${bm.startMs / 1000}s – ${bm.endMs / 1000}s",
+                                            color = Turf100,
+                                            fontSize = 10.5.sp,
+                                        )
+                                    }
+                                    SmallActionPill(
+                                        text = if (isBusy) "Encoding..." else "Burn Scorebug .MP4",
+                                        containerColor = Gold400,
+                                        contentColor = Turf950,
+                                        enabled = exportingBookmarkId.isEmpty() && !isRecording,
+                                        onClick = {
+                                            exportingBookmarkId = bm.id
+                                            onToast("Burning TV Scorebug graphic into trimmed .MP4 clip...")
+                                            scope.launch {
+                                                val res = BurnedScorebugMp4Exporter.exportBurnedScorebugClip(context, bm)
+                                                exportingBookmarkId = ""
+                                                res.onSuccess { mp4 ->
+                                                    VideoHighlightReelExtractor.shareClipFile(
+                                                        context = context,
+                                                        file = mp4,
+                                                        shareCaption = bm.label,
+                                                    )
+                                                }.onFailure { err ->
+                                                    onToast("Clip export note: ${err.message}")
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

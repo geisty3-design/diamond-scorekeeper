@@ -33,6 +33,7 @@ object BallparkAudioController {
     private var tts: TextToSpeech? = null
     private var ttsReady: Boolean = false
     private var activeRecognizer: SpeechRecognizer? = null
+    private var radioUtteranceCallback: ((Boolean) -> Unit)? = null
 
     fun ensureTts(context: Context, onReady: (() -> Unit)? = null) {
         if (tts != null && ttsReady) {
@@ -48,15 +49,24 @@ object BallparkAudioController {
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
                             BallparkDjController.duckVolume(true)
+                            if (utteranceId?.startsWith("radio_recap_") == true) {
+                                radioUtteranceCallback?.invoke(true)
+                            }
                         }
 
                         override fun onDone(utteranceId: String?) {
                             BallparkDjController.duckVolume(false)
+                            if (utteranceId?.startsWith("radio_recap_") == true) {
+                                radioUtteranceCallback?.invoke(false)
+                            }
                         }
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
                             BallparkDjController.duckVolume(false)
+                            if (utteranceId?.startsWith("radio_recap_") == true) {
+                                radioUtteranceCallback?.invoke(false)
+                            }
                         }
                     })
                     ttsReady = true
@@ -92,6 +102,28 @@ object BallparkAudioController {
         ensureTts(context) {
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ballpark_pa_${System.nanoTime()}")
         }
+    }
+
+    /**
+     * v21.0.0 Wave 4: Narrates the Spoken Post-Game Radio Box-Score Recap (~45s sportscaster audio)
+     * with live play/stop callback tracking.
+     */
+    fun speakRadioRecap(
+        context: Context,
+        script: String,
+        onPlayingChanged: (Boolean) -> Unit,
+    ) {
+        radioUtteranceCallback = onPlayingChanged
+        ensureTts(context) {
+            onPlayingChanged(true)
+            tts?.speak(script, TextToSpeech.QUEUE_FLUSH, null, "radio_recap_${System.nanoTime()}")
+        }
+    }
+
+    fun stopSpeaking() {
+        runCatching { tts?.stop() }
+        BallparkDjController.duckVolume(false)
+        radioUtteranceCallback?.invoke(false)
     }
 
     /**

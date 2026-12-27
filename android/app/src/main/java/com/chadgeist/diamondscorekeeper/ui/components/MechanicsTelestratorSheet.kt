@@ -42,10 +42,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Undo
+import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -140,8 +143,11 @@ fun MechanicsTelestratorSheet(
     var speed by remember { mutableFloatStateOf(0.25f) }
     var durationAMs by remember { mutableIntStateOf(4000) }
     var posAMs by remember { mutableIntStateOf(0) }
+    var durationBMs by remember { mutableIntStateOf(4000) }
+    var posBMs by remember { mutableIntStateOf(0) }
     var footStrikeAnchorAMs by remember { mutableIntStateOf(0) }
     var footStrikeAnchorBMs by remember { mutableIntStateOf(0) }
+    var syncLocked by remember { mutableStateOf(false) }
 
     var playerA by remember { mutableStateOf<MediaPlayer?>(null) }
     var playerB by remember { mutableStateOf<MediaPlayer?>(null) }
@@ -184,22 +190,41 @@ fun MechanicsTelestratorSheet(
         }
     }
 
-    // Poll playhead while playing & keep Clip B phase-locked to Foot-Strike Sync Anchor
-    LaunchedEffect(isPlaying, speed, playerA) {
+    // Poll playhead while playing & keep Clip B phase-locked to shared Foot-Plant / Contact Sync Lock
+    LaunchedEffect(isPlaying, speed, playerA, syncLocked) {
         val mpA = playerA ?: return@LaunchedEffect
         if (isPlaying) {
             runCatching {
                 mpA.playbackParams = PlaybackParams().setSpeed(speed)
                 mpA.start()
-                playerB?.let { mpB ->
-                    mpB.playbackParams = PlaybackParams().setSpeed(speed)
-                    mpB.start()
+                if (compareMode == "dual") {
+                    playerB?.let { mpB ->
+                        if (syncLocked) {
+                            val syncedB = ScoreEngine.computeSyncedClipBPositionMs(
+                                posAMs = mpA.currentPosition,
+                                anchorAMs = footStrikeAnchorAMs,
+                                anchorBMs = footStrikeAnchorBMs,
+                                durationBMs = durationBMs,
+                            )
+                            posBMs = syncedB
+                            mpB.seekTo(syncedB.toLong(), MediaPlayer.SEEK_CLOSEST)
+                        }
+                        mpB.playbackParams = PlaybackParams().setSpeed(speed)
+                        mpB.start()
+                    }
                 }
             }
             while (isPlaying) {
                 runCatching {
                     if (mpA.isPlaying) {
                         posAMs = mpA.currentPosition
+                        if (compareMode == "dual" && playerB != null) {
+                            posBMs = if (syncLocked) {
+                                ScoreEngine.computeSyncedClipBPositionMs(posAMs, footStrikeAnchorAMs, footStrikeAnchorBMs, durationBMs)
+                            } else {
+                                playerB?.currentPosition ?: posBMs
+                            }
+                        }
                     } else {
                         isPlaying = false
                     }
@@ -212,13 +237,26 @@ fun MechanicsTelestratorSheet(
         }
     }
 
-    fun seekBothPhaseLocked(targetAMs: Int) {
+    fun seekClipA(targetAMs: Int) {
         val clampedA = targetAMs.coerceIn(0, durationAMs.coerceAtLeast(100))
         posAMs = clampedA
         runCatching { playerA?.seekTo(clampedA.toLong(), MediaPlayer.SEEK_CLOSEST) }
-        val deltaFromAnchor = clampedA - footStrikeAnchorAMs
-        val targetB = (footStrikeAnchorBMs + deltaFromAnchor).coerceAtLeast(0)
-        runCatching { playerB?.seekTo(targetB.toLong(), MediaPlayer.SEEK_CLOSEST) }
+        if (syncLocked && compareMode == "dual") {
+            val targetB = ScoreEngine.computeSyncedClipBPositionMs(
+                posAMs = clampedA,
+                anchorAMs = footStrikeAnchorAMs,
+                anchorBMs = footStrikeAnchorBMs,
+                durationBMs = durationBMs,
+            )
+            posBMs = targetB
+            runCatching { playerB?.seekTo(targetB.toLong(), MediaPlayer.SEEK_CLOSEST) }
+        }
+    }
+
+    fun seekClipBIndependent(targetBMs: Int) {
+        val clampedB = targetBMs.coerceIn(0, durationBMs.coerceAtLeast(100))
+        posBMs = clampedB
+        runCatching { playerB?.seekTo(clampedB.toLong(), MediaPlayer.SEEK_CLOSEST) }
     }
 
     ProBottomSheet(
@@ -239,8 +277,10 @@ fun MechanicsTelestratorSheet(
                         exportAnnotatedCoachingPng(
                             context = context,
                             playerLabel = playerLabel,
-                            clipUriStr = clipAUri,
-                            posMs = posAMs,
+                            clipAUriStr = clipAUri,
+                            posAMs = posAMs,
+                            clipBUriStr = if (compareMode == "dual") clipBUri else "",
+                            posBMs = posBMs,
                             shapes = shapes.toList(),
                         )
                     }
@@ -257,15 +297,17 @@ fun MechanicsTelestratorSheet(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SmallActionPill(
-                text = if (clipAUri.isBlank()) "Load Swing/Pitch Clip" else "Change Clip A",
+                text = if (clipAUri.isBlank()) "Load Baseline (Clip A)" else "Baseline Clip A ✓",
                 icon = Icons.Rounded.FolderOpen,
                 containerColor = Gold400,
                 contentColor = Turf950,
                 onClick = { pickClipALauncher.launch("video/*") },
             )
             SmallActionPill(
-                text = if (clipBUri.isBlank()) "+ Compare Clip B" else "Change Clip B",
+                text = if (clipBUri.isBlank()) "+ Today (Clip B)" else "Today Clip B ✓",
                 icon = Icons.Rounded.FolderOpen,
+                containerColor = if (clipBUri.isNotBlank()) BallEmerald else MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = if (clipBUri.isNotBlank()) Turf950 else MaterialTheme.colorScheme.onSurface,
                 onClick = { pickClipBLauncher.launch("video/*") },
             )
         }
@@ -273,7 +315,7 @@ fun MechanicsTelestratorSheet(
         SegmentedPillRow(
             options = listOf(
                 "single" to "Single",
-                "dual" to "A/B Split",
+                "dual" to "Baseline vs Today",
                 "pro_hit" to "vs Pro Swing",
                 "pro_pitch" to "vs Pro Arm",
             ),
@@ -345,12 +387,14 @@ fun MechanicsTelestratorSheet(
                                         uriStr = clipBUri,
                                         onReady = { mp ->
                                             playerB = mp
+                                            durationBMs = mp.duration.coerceAtLeast(500)
+                                            posBMs = 0
                                             runCatching { mp.seekTo(1L, MediaPlayer.SEEK_CLOSEST) }
                                         },
                                     )
                                 } else {
                                     SmallActionPill(
-                                        text = "Pick Clip B",
+                                        text = "Pick Today (Clip B)",
                                         icon = Icons.Rounded.FolderOpen,
                                         containerColor = Gold400,
                                         contentColor = Turf950,
@@ -477,9 +521,20 @@ fun MechanicsTelestratorSheet(
                     )
                 }
             }
+            if (compareMode == "dual") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    StatusCapsule(text = "BASELINE (A)", containerColor = Turf950.copy(alpha = 0.82f), contentColor = Gold400)
+                    StatusCapsule(text = "TODAY (B)", containerColor = Turf950.copy(alpha = 0.82f), contentColor = BallEmerald)
+                }
+            }
         }
 
-        // 3. Frame-by-Frame Scrubber + Slow-Mo Speed Controls + Foot-Strike Sync Anchor
+        // 3. Independent & Phase-Locked Frame Scrubbers + Shared Sync Lock Point (Foot Plant / Contact)
         TonalListTile {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -491,7 +546,7 @@ fun MechanicsTelestratorSheet(
                         text = "◀ -1F",
                         onClick = {
                             isPlaying = false
-                            seekBothPhaseLocked(posAMs - 33)
+                            seekClipA(posAMs - 33)
                         },
                     )
                     SmallActionPill(
@@ -505,12 +560,16 @@ fun MechanicsTelestratorSheet(
                         text = "+1F ▶",
                         onClick = {
                             isPlaying = false
-                            seekBothPhaseLocked(posAMs + 33)
+                            seekClipA(posAMs + 33)
                         },
                     )
                 }
                 Text(
-                    text = "%.2fs / %.2fs".format(Locale.US, posAMs / 1000.0, durationAMs / 1000.0),
+                    text = if (compareMode == "dual") {
+                        "Baseline: %.2fs / %.2fs".format(Locale.US, posAMs / 1000.0, durationAMs / 1000.0)
+                    } else {
+                        "%.2fs / %.2fs".format(Locale.US, posAMs / 1000.0, durationAMs / 1000.0)
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.ExtraBold,
                 )
@@ -520,10 +579,83 @@ fun MechanicsTelestratorSheet(
                 value = posAMs.toFloat().coerceIn(0f, durationAMs.coerceAtLeast(100).toFloat()),
                 onValueChange = {
                     isPlaying = false
-                    seekBothPhaseLocked(it.roundToInt())
+                    seekClipA(it.roundToInt())
                 },
                 valueRange = 0f..durationAMs.coerceAtLeast(100).toFloat(),
             )
+
+            // Independent Today (Clip B) Scrubber & Shared Sync Lock Point when comparing Baseline vs Today!
+            if (compareMode == "dual") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SmallActionPill(
+                            text = "B -1F",
+                            enabled = !syncLocked,
+                            onClick = {
+                                isPlaying = false
+                                seekClipBIndependent(posBMs - 33)
+                            },
+                        )
+                        SmallActionPill(
+                            text = "B +1F",
+                            enabled = !syncLocked,
+                            onClick = {
+                                isPlaying = false
+                                seekClipBIndependent(posBMs + 33)
+                            },
+                        )
+                        SmallActionPill(
+                            text = if (syncLocked) "🔒 Sync Locked" else "Lock Sync Point",
+                            icon = if (syncLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                            containerColor = if (syncLocked) BallEmerald else Gold400,
+                            contentColor = Turf950,
+                            onClick = {
+                                isPlaying = false
+                                if (!syncLocked) {
+                                    footStrikeAnchorAMs = posAMs
+                                    footStrikeAnchorBMs = posBMs
+                                    syncLocked = true
+                                } else {
+                                    syncLocked = false
+                                }
+                            },
+                        )
+                    }
+                    Text(
+                        text = "Today: %.2fs / %.2fs".format(Locale.US, posBMs / 1000.0, durationBMs / 1000.0),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = BallEmerald,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+
+                Slider(
+                    value = posBMs.toFloat().coerceIn(0f, durationBMs.coerceAtLeast(100).toFloat()),
+                    enabled = !syncLocked,
+                    onValueChange = {
+                        isPlaying = false
+                        seekClipBIndependent(it.roundToInt())
+                    },
+                    valueRange = 0f..durationBMs.coerceAtLeast(100).toFloat(),
+                )
+                Text(
+                    text = if (syncLocked) {
+                        "✓ Locked at Baseline %.2fs ↔ Today %.2fs — scrubbing or slow-mo plays both clips in exact phase!".format(
+                            Locale.US,
+                            footStrikeAnchorAMs / 1000.0,
+                            footStrikeAnchorBMs / 1000.0,
+                        )
+                    } else {
+                        "Scrub Baseline (A) and Today (B) independently to Foot Plant or Ball Contact, then tap 'Lock Sync Point'."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (syncLocked) BallEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             Row(
                 modifier = Modifier
@@ -539,15 +671,6 @@ fun MechanicsTelestratorSheet(
                         label = { Text(lbl) },
                     )
                 }
-                SmallActionPill(
-                    text = "📍 Sync Foot-Strike",
-                    containerColor = BallEmerald.copy(alpha = 0.22f),
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    onClick = {
-                        footStrikeAnchorAMs = posAMs
-                        footStrikeAnchorBMs = runCatching { playerB?.currentPosition ?: 0 }.getOrDefault(0)
-                    },
-                )
             }
         }
 
@@ -821,24 +944,62 @@ private fun ProKinematicReferenceCanvas(
 private suspend fun exportAnnotatedCoachingPng(
     context: Context,
     playerLabel: String,
-    clipUriStr: String,
-    posMs: Int,
+    clipAUriStr: String,
+    posAMs: Int,
+    clipBUriStr: String = "",
+    posBMs: Int = 0,
     shapes: List<TelestratorShape>,
 ) {
     withContext(Dispatchers.IO) {
         runCatching {
-            val outW = 1080
+            val isDual = clipBUriStr.isNotBlank()
+            val outW = if (isDual) 1280 else 1080
             val outH = 1080
             val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
             val canvas = AndroidCanvas(bmp)
             canvas.drawColor(AndroidColor.rgb(7, 22, 16))
 
             val frameRect = RectF(40f, 130f, outW - 40f, outH - 90f)
-            if (clipUriStr.isNotBlank()) {
+            if (isDual) {
+                val midX = frameRect.centerX()
+                val leftRect = RectF(frameRect.left, frameRect.top, midX - 4f, frameRect.bottom)
+                val rightRect = RectF(midX + 4f, frameRect.top, frameRect.right, frameRect.bottom)
+                if (clipAUriStr.isNotBlank()) {
+                    runCatching {
+                        val mmr = MediaMetadataRetriever()
+                        mmr.setDataSource(context.applicationContext, Uri.parse(clipAUriStr))
+                        val rawA = mmr.getFrameAtTime(posAMs.toLong() * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                            ?: mmr.getFrameAtTime()
+                        mmr.release()
+                        if (rawA != null) {
+                            canvas.drawBitmap(rawA, null, leftRect, null)
+                            rawA.recycle()
+                        }
+                    }
+                }
+                runCatching {
+                    val mmrB = MediaMetadataRetriever()
+                    mmrB.setDataSource(context.applicationContext, Uri.parse(clipBUriStr))
+                    val rawB = mmrB.getFrameAtTime(posBMs.toLong() * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                        ?: mmrB.getFrameAtTime()
+                    mmrB.release()
+                    if (rawB != null) {
+                        canvas.drawBitmap(rawB, null, rightRect, null)
+                        rawB.recycle()
+                    }
+                }
+                canvas.drawRect(
+                    midX - 3f,
+                    frameRect.top,
+                    midX + 3f,
+                    frameRect.bottom,
+                    AndroidPaint().apply { color = AndroidColor.rgb(243, 190, 88) },
+                )
+            } else if (clipAUriStr.isNotBlank()) {
                 runCatching {
                     val mmr = MediaMetadataRetriever()
-                    mmr.setDataSource(context.applicationContext, Uri.parse(clipUriStr))
-                    val rawFrame = mmr.getFrameAtTime(posMs.toLong() * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                    mmr.setDataSource(context.applicationContext, Uri.parse(clipAUriStr))
+                    val rawFrame = mmr.getFrameAtTime(posAMs.toLong() * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
                         ?: mmr.getFrameAtTime()
                     mmr.release()
                     if (rawFrame != null) {
@@ -919,7 +1080,12 @@ private suspend fun exportAnnotatedCoachingPng(
                 textSize = 40f
             }
             canvas.drawText("DIAMOND MECHANICS TELESTRATOR LAB", 44f, 54f, hdrPaint)
-            canvas.drawText("$playerLabel  •  Frame @ %.2fs".format(Locale.US, posMs / 1000.0), 44f, 102f, subPaint)
+            val frameStamp = if (isDual) {
+                "$playerLabel  •  Baseline %.2fs  vs  Today %.2fs".format(Locale.US, posAMs / 1000.0, posBMs / 1000.0)
+            } else {
+                "$playerLabel  •  Frame @ %.2fs".format(Locale.US, posAMs / 1000.0)
+            }
+            canvas.drawText(frameStamp, 44f, 102f, subPaint)
 
             val dir = File(context.cacheDir, "exports").apply { mkdirs() }
             val outFile = File(dir, "MechanicsLab_${System.currentTimeMillis()}.png")

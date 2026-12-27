@@ -7,7 +7,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import java.io.File
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
@@ -175,6 +181,9 @@ fun BallparkPassportSheet(
             var visitDate by remember(venue.venueId) { mutableStateOf(existing?.visitedDate ?: ScoreEngine.todayIso()) }
             var matchup by remember(venue.venueId) { mutableStateOf(existing?.matchupAndScore.orEmpty()) }
             var notes by remember(venue.venueId) { mutableStateOf(existing?.memoryNotes.orEmpty()) }
+            var stampPhotos by remember(venue.venueId, existing?.photoUris) {
+                mutableStateOf(existing?.photoUris.orEmpty())
+            }
 
             TonalListTile {
                 Text(
@@ -199,6 +208,14 @@ fun BallparkPassportSheet(
                     label = "Seats / Family Memory (optional, e.g. Sec 114 w/ Alyssa, Aubree & Chase)",
                     modifier = Modifier.fillMaxWidth(),
                 )
+                LocalPhotoScrapbookCard(
+                    title = "Ballpark Scrapbook Photos (${stampPhotos.size})",
+                    subtitle = "Attach real gallery photos from your ballpark visit (100% offline)",
+                    ownerKey = venue.venueId,
+                    photoPaths = stampPhotos,
+                    onAddPersistedPhoto = { p -> stampPhotos = stampPhotos + p },
+                    onRemovePhoto = { p -> stampPhotos = stampPhotos.filterNot { it == p } },
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ExpressivePrimaryButton(
                         text = "Save Passport Stamp",
@@ -217,6 +234,7 @@ fun BallparkPassportSheet(
                                     visitedDate = visitDate,
                                     matchupAndScore = matchup.trim(),
                                     memoryNotes = notes.trim(),
+                                    photoUris = stampPhotos,
                                 )
                             )
                             activeVenueToStamp = null
@@ -314,6 +332,25 @@ fun BallparkPassportSheet(
                                     }
                                     if (v.memoryNotes.isNotBlank()) {
                                         Text(v.memoryNotes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (v.photoUris.isNotEmpty()) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            v.photoUris.forEach { pPath ->
+                                                AsyncImage(
+                                                    model = if (pPath.startsWith("/")) File(pPath) else pPath,
+                                                    contentDescription = "Ballpark Memory Photo",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .width(88.dp)
+                                                        .height(66.dp)
+                                                        .clip(RoundedCornerShape(10.dp)),
+                                                )
+                                            }
+                                        }
                                     }
                                     if (onOpenOfficialSlateForDate != null && v.visitedDate.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) && v.levelBadge in setOf("MLB", "PA MiLB", "AAA", "AA", "A+")) {
                                         Spacer(Modifier.height(5.dp))

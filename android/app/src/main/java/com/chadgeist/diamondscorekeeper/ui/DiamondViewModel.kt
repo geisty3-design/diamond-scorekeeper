@@ -22,6 +22,8 @@ import com.chadgeist.diamondscorekeeper.domain.GameEvent
 import com.chadgeist.diamondscorekeeper.domain.GameModel
 import com.chadgeist.diamondscorekeeper.domain.GameRules
 import com.chadgeist.diamondscorekeeper.domain.GameSideSetup
+import com.chadgeist.diamondscorekeeper.domain.GamedayScrapbookPhoto
+import com.chadgeist.diamondscorekeeper.domain.HighlightBookmarkEntry
 import com.chadgeist.diamondscorekeeper.domain.LineupSlot
 import com.chadgeist.diamondscorekeeper.domain.PitchRulesConfig
 import com.chadgeist.diamondscorekeeper.domain.PitcherRestRow
@@ -189,6 +191,8 @@ data class DiamondUiState(
     val tryoutCandidates: List<TryoutCandidateEntry> = emptyList(),
     val teamExpenses: List<TeamExpenseEntry> = emptyList(),
     val youthSkillProgressLogs: List<YouthSkillProgressEntry> = emptyList(),
+    val highlightBookmarks: List<HighlightBookmarkEntry> = emptyList(),
+    val gameScrapbookPhotos: List<GamedayScrapbookPhoto> = emptyList(),
     val proAlertPrefs: ProAlertPrefs = ProAlertPrefs(),
     val coPilotHostCode: String = "",
     val coPilotJoinedCode: String = "",
@@ -293,6 +297,8 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                 val decodedTryouts = decodeTryoutCandidatesJson(settingsMap["tryout_candidates_json"])
                 val decodedExpenses = decodeTeamExpensesJson(settingsMap["team_expenses_json"])
                 val decodedYouthSkills = decodeYouthSkillsJson(settingsMap["youth_skill_progress_json"])
+                val decodedBookmarks = decodeHighlightBookmarksJson(settingsMap["highlight_bookmarks_json"])
+                val decodedGamePhotos = decodeGameScrapbookJson(settingsMap["game_scrapbook_photos_json"])
                 val decodedProAlerts = ProAlertPrefs.fromJson(settingsMap["pro_alert_prefs_json"])
 
                 _state.update { prev ->
@@ -322,6 +328,8 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         tryoutCandidates = decodedTryouts,
                         teamExpenses = decodedExpenses,
                         youthSkillProgressLogs = decodedYouthSkills,
+                        highlightBookmarks = decodedBookmarks,
+                        gameScrapbookPhotos = decodedGamePhotos,
                         proAlertPrefs = decodedProAlerts,
                         lastStarredAlertWorkerNote = settingsMap["pro_alerts_last_worker_check"]?.substringAfter("|", "").orEmpty(),
                         coPilotHostCode = settingsMap["copilot_host_code"].orEmpty(),
@@ -2220,6 +2228,72 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             dao.setSetting(SettingEntity("ballpark_passport_json", json))
         }
         showToast("Passport stamp removed")
+    }
+
+    // ---- v21.0.0 Wave 4: Scorebug Highlight Bookmarks & Local Gameday Photo Scrapbook ----
+
+    private fun decodeHighlightBookmarksJson(raw: String?): List<HighlightBookmarkEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length())
+                .mapNotNull { arr.optJSONObject(it)?.let(HighlightBookmarkEntry::fromJson) }
+                .sortedByDescending { it.createdAtEpochMs }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun decodeGameScrapbookJson(raw: String?): List<GamedayScrapbookPhoto> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length())
+                .mapNotNull { arr.optJSONObject(it)?.let(GamedayScrapbookPhoto::fromJson) }
+                .sortedByDescending { it.addedAtEpochMs }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveHighlightBookmark(entry: HighlightBookmarkEntry) {
+        val next = listOf(entry) + _state.value.highlightBookmarks.filterNot { it.id == entry.id }
+        _state.update { it.copy(highlightBookmarks = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("highlight_bookmarks_json", json))
+        }
+    }
+
+    fun deleteHighlightBookmark(bookmarkId: String) {
+        val next = _state.value.highlightBookmarks.filterNot { it.id == bookmarkId }
+        _state.update { it.copy(highlightBookmarks = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("highlight_bookmarks_json", json))
+        }
+    }
+
+    fun addGameScrapbookPhoto(gameId: String, photoUri: String, caption: String = "") {
+        val entry = GamedayScrapbookPhoto(
+            id = "scrap_${System.currentTimeMillis()}",
+            gameId = gameId,
+            photoUri = photoUri,
+            caption = caption,
+        )
+        val next = listOf(entry) + _state.value.gameScrapbookPhotos
+        _state.update { it.copy(gameScrapbookPhotos = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("game_scrapbook_photos_json", json))
+        }
+        showToast("Photo added to Gameday Scrapbook!")
+    }
+
+    fun removeGameScrapbookPhotoByPath(gameId: String, photoUri: String) {
+        val next = _state.value.gameScrapbookPhotos.filterNot { it.gameId == gameId && it.photoUri == photoUri }
+        _state.update { it.copy(gameScrapbookPhotos = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("game_scrapbook_photos_json", json))
+        }
+        showToast("Scrapbook photo removed")
     }
 
     // ---- v16.0.0: Offline Tryout Clipboard, Snake-Draft Balancer & Umpire/Tournament Fee Ledger ----

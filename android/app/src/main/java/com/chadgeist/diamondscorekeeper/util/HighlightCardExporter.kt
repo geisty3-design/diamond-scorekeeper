@@ -15,11 +15,15 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.core.content.FileProvider
 import com.chadgeist.diamondscorekeeper.R
+import com.chadgeist.diamondscorekeeper.domain.FinalScorePerformerRow
 import com.chadgeist.diamondscorekeeper.domain.GameBallAward
 import com.chadgeist.diamondscorekeeper.domain.GameModel
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
+import com.chadgeist.diamondscorekeeper.domain.TeamModel
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * Generates a high-resolution 1080x1350 Ballpark Emerald & Gold Social Scoreboard + Player-of-the-Game
@@ -524,4 +528,306 @@ object HighlightCardExporter {
         )
         pngFile
     }
+
+    /**
+     * v21.0.0 Wave 4: Broadcast Post-Game "Final Score & Top Performers" Social Poster (1080x1350 .PNG).
+     * Features stadium floodlights backdrop, Team Crests, Inning-by-Inning Line Score, Pitching Decision,
+     * and Top 3 Real Player Stat Cards with Circular Portraits/Jersey Shields!
+     */
+    fun generateAndShareFinalScoreTopPerformersPoster(
+        context: Context,
+        game: GameModel,
+        awayTeam: TeamModel? = null,
+        homeTeam: TeamModel? = null,
+    ): Result<File> = runCatching {
+        val st = ScoreEngine.deriveGameState(game)
+        val summary = ScoreEngine.buildFinalScorePosterSummary(game, st, awayTeam, homeTeam)
+        val bmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+
+        // 1. Stadium Night Floodlights Backdrop + Emerald Gradient Scrim
+        canvas.drawColor(Color.rgb(7, 22, 16))
+        runCatching {
+            val stadiumPhoto = BitmapFactory.decodeResource(context.resources, R.drawable.bg_stadium_hero)
+            if (stadiumPhoto != null) {
+                canvas.drawBitmap(stadiumPhoto, null, Rect(0, 0, W, 620), null)
+                stadiumPhoto.recycle()
+            }
+        }
+        val scrim = Paint().apply {
+            shader = LinearGradient(
+                0f, 0f, 0f, H.toFloat(),
+                intArrayOf(Color.argb(120, 7, 22, 16), Color.argb(236, 9, 28, 20), Color.argb(252, 6, 18, 13)),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRect(0f, 0f, W.toFloat(), H.toFloat(), scrim)
+
+        val gold = Color.rgb(243, 190, 88)
+        val emerald = Color.rgb(52, 211, 153)
+        val cardFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(218, 13, 36, 27) }
+        val goldStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(155, 243, 190, 88)
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        }
+
+        val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = gold
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 26f
+            letterSpacing = 0.09f
+        }
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(198, 226, 212)
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            textSize = 26f
+        }
+        val clubNamePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 44f
+        }
+        val bigScorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = gold
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 86f
+            textAlign = Paint.Align.RIGHT
+        }
+
+        // Top Eyebrow & Venue Line
+        canvas.drawText("DIAMOND BROADCAST  •  ${summary.statusBanner}", 58f, 78f, eyePaint)
+        if (summary.dateAndVenue.isNotBlank()) {
+            canvas.drawText(summary.dateAndVenue.take(54), 58f, 118f, subPaint)
+        }
+
+        // 2. Main Matchup Card with Team Crest Badges + R/H/E (y = 148..466)
+        val scoreBox = RectF(52f, 148f, W - 52f, 466f)
+        canvas.drawRoundRect(scoreBox, 40f, 40f, cardFill)
+        canvas.drawRoundRect(scoreBox, 40f, 40f, goldStroke)
+
+        drawPosterTeamCrest(canvas, 84f, 178f, 96f, summary.awayShort, summary.awayColorHex, gold)
+        canvas.drawText(summary.awayName.take(20), 202f, 226f, clubNamePaint)
+        canvas.drawText("${summary.awayHits} H  •  ${summary.awayErrors} E", 202f, 264f, subPaint)
+        canvas.drawText("${summary.awayRuns}", W - 92f, 256f, bigScorePaint)
+
+        canvas.drawLine(84f, 306f, W - 84f, 306f, Paint().apply { color = Color.argb(55, 255, 255, 255); strokeWidth = 2f })
+
+        drawPosterTeamCrest(canvas, 84f, 334f, 96f, summary.homeShort, summary.homeColorHex, gold)
+        canvas.drawText(summary.homeName.take(20), 202f, 382f, clubNamePaint)
+        canvas.drawText("${summary.homeHits} H  •  ${summary.homeErrors} E", 202f, 420f, subPaint)
+        canvas.drawText("${summary.homeRuns}", W - 92f, 412f, bigScorePaint)
+
+        // 3. Official Inning-by-Inning Line Score Strip (y = 486..642)
+        val lineBox = RectF(52f, 486f, W - 52f, 642f)
+        canvas.drawRoundRect(lineBox, 30f, 30f, cardFill)
+        val innCount = summary.inningNumbers.size.coerceAtLeast(1)
+        val colStart = 186f
+        val availInnW = (W - 52f - 210f - colStart).coerceAtLeast(240f)
+        val stepX = (availInnW / innCount.toFloat()).coerceIn(38f, 64f)
+
+        val cellHdr = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = gold
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 22f
+            textAlign = Paint.Align.CENTER
+        }
+        val cellVal = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 25f
+            textAlign = Paint.Align.CENTER
+        }
+        val rowAbbr = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 26f
+        }
+
+        canvas.drawText("TEAM", 84f, 526f, Paint(eyePaint).apply { textSize = 21f })
+        canvas.drawText(summary.awayShort.take(5), 84f, 572f, rowAbbr)
+        canvas.drawText(summary.homeShort.take(5), 84f, 616f, rowAbbr)
+
+        summary.inningNumbers.forEachIndexed { idx, inn ->
+            val cx = colStart + idx * stepX
+            canvas.drawText("$inn", cx, 526f, cellHdr)
+            canvas.drawText(summary.awayInningRuns.getOrElse(idx) { "—" }, cx, 572f, cellVal)
+            canvas.drawText(summary.homeInningRuns.getOrElse(idx) { "—" }, cx, 616f, cellVal)
+        }
+        val rheBase = W - 228f
+        listOf("R", "H", "E").forEachIndexed { i, h ->
+            canvas.drawText(h, rheBase + i * 58f, 526f, cellHdr)
+        }
+        canvas.drawText("${summary.awayRuns}", rheBase, 572f, Paint(cellVal).apply { color = gold })
+        canvas.drawText("${summary.awayHits}", rheBase + 58f, 572f, cellVal)
+        canvas.drawText("${summary.awayErrors}", rheBase + 116f, 572f, cellVal)
+        canvas.drawText("${summary.homeRuns}", rheBase, 616f, Paint(cellVal).apply { color = gold })
+        canvas.drawText("${summary.homeHits}", rheBase + 58f, 616f, cellVal)
+        canvas.drawText("${summary.homeErrors}", rheBase + 116f, 616f, cellVal)
+
+        // 4. Pitching Decision Pill (y = 660..726)
+        val decBox = RectF(52f, 660f, W - 52f, 726f)
+        canvas.drawRoundRect(decBox, 24f, 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(46, 243, 190, 88) })
+        canvas.drawRoundRect(decBox, 24f, 24f, Paint(goldStroke).apply { strokeWidth = 2f })
+        val decText = if (summary.pitchingDecisionLine != "—") summary.pitchingDecisionLine else "PITCHING DECISIONS: —"
+        canvas.drawText(decText.take(58), 84f, 702f, Paint(subPaint).apply { color = Color.WHITE; typeface = Typeface.DEFAULT_BOLD; textSize = 25f })
+
+        // 5. Top 3 Real Performers Section with Circular Portraits / Jersey Shields (y = 752..1260)
+        canvas.drawText("★ TOP PERFORMERS", 58f, 782f, eyePaint)
+        if (summary.topPerformers.isEmpty()) {
+            val emptyBox = RectF(52f, 804f, W - 52f, 940f)
+            canvas.drawRoundRect(emptyBox, 30f, 30f, cardFill)
+            canvas.drawText("— No completed player stat lines recorded yet.", 84f, 882f, subPaint)
+        } else {
+            summary.topPerformers.forEachIndexed { idx, perf ->
+                val topY = 804f + idx * 154f
+                drawPerformerPosterCard(canvas, context, topY, perf, gold, emerald, cardFill, goldStroke)
+            }
+        }
+
+        // Footer
+        canvas.drawText("Diamond Scorekeeper  •  100% Verified Box Score & Top Performers", 58f, H - 36f, Paint(subPaint).apply { textSize = 23f })
+
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val safeAway = summary.awayShort.replace(Regex("[^A-Za-z0-9]"), "")
+        val safeHome = summary.homeShort.replace(Regex("[^A-Za-z0-9]"), "")
+        val outFile = File(dir, "FinalPoster_${game.date}_${safeAway}_${safeHome}.png")
+        FileOutputStream(outFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+        outFile
+    }.onSuccess { pngFile ->
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", pngFile)
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TEXT, "${game.away.name} vs ${game.home.name} — Final Score & Top Performers")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(
+            Intent.createChooser(share, "Share Final Score & Top Performers Poster")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    private fun drawPosterTeamCrest(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        size: Float,
+        shortName: String,
+        colorHex: String,
+        gold: Int,
+    ) {
+        val rect = RectF(left, top, left + size, top + size)
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = runCatching { Color.parseColor(colorHex) }.getOrDefault(Color.rgb(24, 56, 41))
+        }
+        canvas.drawRoundRect(rect, 26f, 26f, fill)
+        canvas.drawRoundRect(
+            rect,
+            26f,
+            26f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = gold
+                style = Paint.Style.STROKE
+                strokeWidth = 3f
+            },
+        )
+        val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = if (shortName.length >= 4) 26f else 31f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(shortName.take(4), rect.centerX(), rect.centerY() + 10f, txt)
+    }
+
+    private fun drawPerformerPosterCard(
+        canvas: Canvas,
+        context: Context,
+        topY: Float,
+        perf: FinalScorePerformerRow,
+        gold: Int,
+        emerald: Int,
+        cardFill: Paint,
+        goldStroke: Paint,
+    ) {
+        val box = RectF(52f, topY, W - 52f, topY + 138f)
+        canvas.drawRoundRect(box, 30f, 30f, cardFill)
+        canvas.drawRoundRect(box, 30f, 30f, Paint(goldStroke).apply { strokeWidth = 2f })
+
+        val cx = 132f
+        val cy = topY + 69f
+        val rad = 48f
+        val headBmp = loadPerformerHeadshot(context, perf.playerId, perf.photoUri)
+        if (headBmp != null) {
+            canvas.save()
+            val clip = Path().apply { addCircle(cx, cy, rad, Path.Direction.CW) }
+            canvas.clipPath(clip)
+            canvas.drawBitmap(headBmp, null, RectF(cx - rad, cy - rad, cx + rad, cy + rad), null)
+            canvas.restore()
+            headBmp.recycle()
+        } else {
+            val shieldCol = runCatching { Color.parseColor(perf.colorHex) }.getOrDefault(Color.rgb(24, 56, 41))
+            canvas.drawCircle(cx, cy, rad, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = shieldCol })
+            val numP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                textSize = 32f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("#${perf.number}", cx, cy + 11f, numP)
+        }
+        canvas.drawCircle(
+            cx,
+            cy,
+            rad,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = gold
+                style = Paint.Style.STROKE
+                strokeWidth = 3f
+            },
+        )
+
+        val roleP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = gold
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 20f
+        }
+        val nameP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 34f
+        }
+        val statP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = emerald
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 27f
+        }
+
+        canvas.drawText(perf.roleBadge, 204f, topY + 38f, roleP)
+        canvas.drawText("#${perf.number} ${perf.name}".take(28), 204f, topY + 80f, nameP)
+        canvas.drawText(perf.statLine.take(46), 204f, topY + 118f, statP)
+    }
+
+    private fun loadPerformerHeadshot(context: Context, playerId: String, photoUri: String): Bitmap? = runCatching {
+        val model = PlayerPhotoManager.resolveHeadshotModel(playerId, photoUri) ?: return null
+        when (model) {
+            is File -> BitmapFactory.decodeFile(model.absolutePath)
+            is String -> if (model.startsWith("http")) {
+                val conn = (URL(model).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 3500
+                    readTimeout = 3500
+                }
+                try {
+                    conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                } finally {
+                    conn.disconnect()
+                }
+            } else null
+            is android.net.Uri -> context.contentResolver.openInputStream(model)?.use { BitmapFactory.decodeStream(it) }
+            else -> null
+        }
+    }.getOrNull()
 }

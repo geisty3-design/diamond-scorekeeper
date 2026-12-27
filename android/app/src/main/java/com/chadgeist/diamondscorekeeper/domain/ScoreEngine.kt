@@ -5963,4 +5963,369 @@ object ScoreEngine {
             historicalSprayPoints = spray.points,
         )
     }
+
+    // =========================================================================
+    // v21.0.0 (WAVE 4): HIGHLIGHT CLIP TRIMMING, DUAL-VIDEO MECHANICS SYNC MATH,
+    //                   FINAL SCORE & TOP PERFORMERS POSTER, TRADING CARD DATA,
+    //                   AND SPOKEN RADIO BOX-SCORE RECAP SCRIPT
+    // =========================================================================
+
+    /**
+     * Computes a clean `[startMs .. endMs]` trim window around a user's `★ Mark Highlight` tap
+     * (default: 10 seconds before tap through 4 seconds after tap, clamped safely to `[0 .. totalDurationMs]`).
+     */
+    fun computeHighlightClipWindow(
+        markElapsedMs: Long,
+        totalDurationMs: Long = 0L,
+        preRollMs: Long = 10_000L,
+        postRollMs: Long = 4_000L,
+    ): Pair<Long, Long> {
+        val safeMark = markElapsedMs.coerceAtLeast(0L)
+        val rawStart = (safeMark - preRollMs.coerceAtLeast(1_000L)).coerceAtLeast(0L)
+        var rawEnd = safeMark + postRollMs.coerceAtLeast(1_000L)
+        if (totalDurationMs > 0L) {
+            rawEnd = rawEnd.coerceAtMost(totalDurationMs)
+        }
+        if (rawEnd <= rawStart + 1_000L) {
+            rawEnd = if (totalDurationMs > 0L) totalDurationMs.coerceAtLeast(rawStart + 1_000L) else rawStart + 4_000L
+        }
+        return rawStart to rawEnd
+    }
+
+    /**
+     * Pure deterministic phase-lock calculator for Dual-Video Split-Screen Mechanics Sync (`Baseline vs. Today`).
+     * Aligns Clip B's playhead so `anchorBMs` (Today's foot plant / contact) matches `anchorAMs` (Baseline's foot plant / contact)
+     * frame-for-frame!
+     */
+    fun computeSyncedClipBPositionMs(
+        posAMs: Int,
+        anchorAMs: Int,
+        anchorBMs: Int,
+        durationBMs: Int,
+    ): Int {
+        val deltaFromSync = posAMs - anchorAMs
+        val maxB = durationBMs.coerceAtLeast(100)
+        return (anchorBMs + deltaFromSync).coerceIn(0, maxB)
+    }
+
+    /**
+     * Captures the exact live broadcast scorebug state when `★ Mark Highlight` is tapped in the CameraX viewfinder.
+     */
+    fun buildHighlightBookmarkFromState(
+        gameId: String,
+        st: DerivedGameState,
+        videoUri: String,
+        markElapsedMs: Long,
+        customNote: String = "",
+    ): HighlightBookmarkEntry {
+        val (startMs, endMs) = computeHighlightClipWindow(markElapsedMs)
+        val innLbl = if (st.isOver) "FINAL" else "${if (st.half == "top") "▲" else "▼"} ${st.inning}"
+        val cntLbl = "${st.balls}-${st.strikes} • ${st.outs} OUT"
+        val batTxt = st.currentBatter?.let { "AB: #${it.number} ${it.name.substringAfterLast(' ')}" }.orEmpty()
+        val pitTxt = st.currentPitcher?.let { "P: #${it.number} ${it.name.substringAfterLast(' ')} (${st.currentPitcherStats?.pitches ?: 0}P)" }.orEmpty()
+        val ticker = listOf(batTxt, pitTxt).filter { it.isNotBlank() }.joinToString("  •  ")
+        val defaultTitle = customNote.ifBlank {
+            val who = st.currentBatter?.let { "#${it.number} ${it.name}" } ?: "${st.away.shortName}@${st.home.shortName}"
+            "$innLbl • $who (${st.away.shortName} ${st.away.runs}-${st.home.runs} ${st.home.shortName})"
+        }
+        return HighlightBookmarkEntry(
+            id = "hl_${System.currentTimeMillis()}_${(markElapsedMs % 1000L)}",
+            gameId = gameId,
+            videoUri = videoUri,
+            startMs = startMs,
+            endMs = endMs,
+            label = defaultTitle,
+            awayShort = st.away.shortName,
+            awayColorHex = st.away.colorHex,
+            awayRuns = st.away.runs,
+            homeShort = st.home.shortName,
+            homeColorHex = st.home.colorHex,
+            homeRuns = st.home.runs,
+            inningLabel = innLbl,
+            countOutsLabel = cntLbl,
+            b1 = st.bases[1] != null,
+            b2 = st.bases[2] != null,
+            b3 = st.bases[3] != null,
+            batterPitcherTicker = ticker,
+        )
+    }
+
+    /**
+     * Builds the 100% real-data model for the `1080x1350` Broadcast Post-Game "Final Score & Top Performers"
+     * Social Poster (`"—"` when pitching decision or untracked innings don't exist — zero invented stats!).
+     */
+    fun buildFinalScorePosterSummary(
+        game: GameModel,
+        st: DerivedGameState = deriveGameState(game),
+        awayTeam: TeamModel? = null,
+        homeTeam: TeamModel? = null,
+    ): FinalScorePosterSummary {
+        val statusBanner = if (st.isOver) {
+            st.endReason.ifBlank { "FINAL SCORE" }.uppercase()
+        } else {
+            "LIVE • ${if (st.half == "top") "TOP" else "BOT"} ${st.inning}"
+        }
+        val dateVenue = listOf(game.date, game.location).filter { it.isNotBlank() }.joinToString("  •  ")
+
+        val maxInn = max(st.regInnings, st.maxInning).coerceIn(1, 12)
+        val innNums = (1..maxInn).toList()
+        val awayInns = innNums.map { i ->
+            st.away.inningRuns[i]?.toString() ?: if (i < st.inning || st.isOver) "0" else "—"
+        }
+        val homeInns = innNums.map { i ->
+            if (st.isOver && i == maxInn && st.half == "bottom" && st.home.runs > st.away.runs && st.home.inningRuns[i] == null) {
+                "X"
+            } else {
+                st.home.inningRuns[i]?.toString() ?: if (i < st.inning || (st.isOver && st.home.runs <= st.away.runs)) "0" else "—"
+            }
+        }
+
+        // Resolve real photo URIs from saved TeamModels when available
+        val photoLookup = buildMap {
+            awayTeam?.players?.forEach { if (it.photoUri.isNotBlank()) put(it.id, it.photoUri) }
+            homeTeam?.players?.forEach { if (it.photoUri.isNotBlank()) put(it.id, it.photoUri) }
+        }
+
+        // Real Winning / Losing / Top Pitching Decision Line (never invents decisions on 0-0 / unscored games!)
+        val awayWon = st.away.runs > st.home.runs
+        val homeWon = st.home.runs > st.away.runs
+        val winSide = when {
+            awayWon -> st.away
+            homeWon -> st.home
+            else -> null
+        }
+        val loseSide = when {
+            awayWon -> st.home
+            homeWon -> st.away
+            else -> null
+        }
+        val winPitcher = winSide?.pitcherOrder
+            ?.mapNotNull { winSide.pitcherStats[it] }
+            ?.filter { it.outsRecorded > 0 }
+            ?.maxByOrNull { it.outsRecorded * 3 + it.k }
+        val losePitcher = loseSide?.pitcherOrder
+            ?.mapNotNull { loseSide.pitcherStats[it] }
+            ?.filter { it.outsRecorded > 0 }
+            ?.maxByOrNull { it.r * 3 + it.outsRecorded }
+
+        val decisionLine = when {
+            winPitcher != null && losePitcher != null && st.isOver ->
+                "W: #${winPitcher.number} ${winPitcher.name} (${formatIp(winPitcher.outsRecorded)} IP, ${winPitcher.k} K)  •  L: #${losePitcher.number} ${losePitcher.name}"
+            winPitcher != null ->
+                "TOP ARM (${winSide.shortName}): #${winPitcher.number} ${winPitcher.name} — ${formatIp(winPitcher.outsRecorded)} IP, ${winPitcher.k} K, ${winPitcher.er} ER"
+            else -> "—"
+        }
+
+        // Top 3 Real Performers across both batting and pitching (strictly real non-zero production!)
+        val candidates = mutableListOf<FinalScorePerformerRow>()
+        listOf(st.away, st.home).forEach { side ->
+            side.batterStats.values.forEach { b ->
+                val score = b.hr * 12 + b.triples * 8 + b.doubles * 6 + b.h * 5 + b.rbi * 4 + b.r * 2 + b.sb * 2 + b.bb
+                if (b.h > 0 || b.rbi > 0 || b.r > 0 || b.sb > 0) {
+                    val bits = buildList {
+                        add("${b.h}-for-${b.ab}")
+                        if (b.hr > 0) add("${b.hr} HR")
+                        if (b.triples > 0) add("${b.triples} 3B")
+                        if (b.doubles > 0) add("${b.doubles} 2B")
+                        if (b.rbi > 0) add("${b.rbi} RBI")
+                        if (b.r > 0) add("${b.r} R")
+                        if (b.sb > 0) add("${b.sb} SB")
+                    }
+                    candidates.add(
+                        FinalScorePerformerRow(
+                            playerId = b.playerId,
+                            number = b.number,
+                            name = b.name,
+                            teamShort = side.shortName,
+                            colorHex = side.colorHex,
+                            photoUri = photoLookup[b.playerId].orEmpty(),
+                            roleBadge = "${side.shortName} BAT",
+                            statLine = bits.joinToString(" • "),
+                            impactScore = score,
+                        )
+                    )
+                }
+            }
+            side.pitcherOrder.mapNotNull { side.pitcherStats[it] }.forEach { p ->
+                if (p.outsRecorded >= 3 || p.k >= 2) {
+                    val score = p.outsRecorded * 3 + p.k * 3 - p.er * 4
+                    val bits = buildList {
+                        add("${formatIp(p.outsRecorded)} IP")
+                        add("${p.k} K")
+                        add("${p.er} ER")
+                        add("${p.h} H")
+                        if (p.pitches > 0) add("${p.pitches} P")
+                    }
+                    candidates.add(
+                        FinalScorePerformerRow(
+                            playerId = p.playerId,
+                            number = p.number,
+                            name = p.name,
+                            teamShort = side.shortName,
+                            colorHex = side.colorHex,
+                            photoUri = photoLookup[p.playerId].orEmpty(),
+                            roleBadge = "${side.shortName} ARM",
+                            statLine = bits.joinToString(" • "),
+                            impactScore = score,
+                        )
+                    )
+                }
+            }
+        }
+
+        val top3 = candidates
+            .sortedByDescending { it.impactScore }
+            .distinctBy { it.playerId }
+            .take(3)
+
+        return FinalScorePosterSummary(
+            statusBanner = statusBanner,
+            dateAndVenue = dateVenue,
+            awayName = st.away.name,
+            awayShort = st.away.shortName,
+            awayColorHex = st.away.colorHex,
+            awayRuns = st.away.runs,
+            awayHits = st.away.hits,
+            awayErrors = st.away.errors,
+            homeName = st.home.name,
+            homeShort = st.home.shortName,
+            homeColorHex = st.home.colorHex,
+            homeRuns = st.home.runs,
+            homeHits = st.home.hits,
+            homeErrors = st.home.errors,
+            inningNumbers = innNums,
+            awayInningRuns = awayInns,
+            homeInningRuns = homeInns,
+            pitchingDecisionLine = decisionLine,
+            topPerformers = top3,
+        )
+    }
+
+    /**
+     * Builds verified front-and-back Youth Baseball/Softball Trading Card data strictly from real scored games.
+     * Shows honest `"—"` for any stat category with `0` chances / `0` AB / `0` IP — zero artificial numbers!
+     */
+    fun buildTradingCardData(
+        player: PlayerModel,
+        team: TeamModel,
+        allGames: List<GameModel>,
+    ): TradingCardData {
+        val summary = computeTeamSeasonSummary(team, allGames)
+        val bRow = summary.battingRows.find { it.playerId == player.id }
+        val pRow = summary.pitchingRows.find { it.playerId == player.id }
+        val dRow = summary.defensiveRows.find { it.playerId == player.id }
+        val spray = collectBatterSprayTendency(player.id, allGames)
+
+        val hasBat = bRow != null && bRow.pa > 0
+        val hasAb = bRow != null && bRow.ab > 0
+        val hasPit = pRow != null && pRow.app > 0 && pRow.ip != "0.0"
+        val hasDef = dRow != null && dRow.totalChances > 0
+
+        return TradingCardData(
+            playerId = player.id,
+            number = player.number,
+            name = player.name,
+            teamName = team.name,
+            teamShort = team.shortName,
+            divisionLabel = team.division.ifBlank { team.sport.uppercase() },
+            colorHex = team.colorHex,
+            posBadge = listOf(player.primaryPos, player.secondaryPos).filter { it.isNotBlank() }.joinToString("/").ifBlank { "UTIL" },
+            batsThrows = "B/T: ${player.bats}/${player.throwsHand}",
+            ageLabel = if (player.age > 0) "Age ${player.age}" else "—",
+            photoUri = player.photoUri,
+            gpText = if (hasBat || hasPit) "${max(bRow?.gp ?: 0, pRow?.app ?: 0)}" else "—",
+            avgText = if (hasAb) bRow!!.avg else "—",
+            obpText = if (hasBat) bRow!!.obp else "—",
+            slgText = if (hasAb) bRow!!.slg else "—",
+            opsText = if (hasBat) bRow!!.ops else "—",
+            hitsText = if (hasBat) "${bRow!!.h}" else "—",
+            hrText = if (hasBat) "${bRow!!.hr}" else "—",
+            rbiText = if (hasBat) "${bRow!!.rbi}" else "—",
+            sbText = if (hasBat) "${bRow!!.sb}" else "—",
+            fpctText = if (hasDef) dRow!!.fpct else "—",
+            ipText = if (hasPit) pRow!!.ip else "—",
+            eraText = if (hasPit) pRow!!.era else "—",
+            pitchKText = if (hasPit) "${pRow!!.k}" else "—",
+            characterMotto = "Hustle • Sportsmanship • Team First",
+            sprayPoints = spray.points,
+        )
+    }
+
+    /**
+     * Builds a ~45-second Spoken Post-Game Radio Box-Score Recap script narrated directly from the real play log,
+     * final line score, and biggest win-probability swing (`0` invented stats!).
+     */
+    fun buildSpokenRadioRecapScript(
+        game: GameModel,
+        st: DerivedGameState = deriveGameState(game),
+    ): SpokenRadioRecap {
+        val venuePhrase = if (game.location.isNotBlank()) " from ${game.location}" else " from the ballpark"
+        if (st.playLog.isEmpty()) {
+            val preScript = "Welcome to Diamond Scorekeeper Radio$venuePhrase! ${st.away.name} and ${st.home.name} are lined up and ready for first pitch on ${game.date}. Score remain zero to zero as we await live play-by-play action."
+            return SpokenRadioRecap(
+                headline = "${st.away.shortName} vs ${st.home.shortName} Pre-Game Broadcast",
+                estimatedDurationSec = 15,
+                segments = listOf(preScript),
+                fullScript = preScript,
+            )
+        }
+
+        val poster = buildFinalScorePosterSummary(game, st)
+        val wpGraph = buildWinProbabilityGraph(game)
+        val segments = mutableListOf<String>()
+
+        // 1. Broadcast Intro & Scoreboard Lead
+        val lead = when {
+            st.isOver && st.away.runs > st.home.runs ->
+                "Welcome inside the Diamond Scorekeeper broadcast booth$venuePhrase! That's a final on ${game.date}: ${st.away.name} defeat ${st.home.name}, ${st.away.runs} to ${st.home.runs}."
+            st.isOver && st.home.runs > st.away.runs ->
+                "Welcome inside the Diamond Scorekeeper broadcast booth$venuePhrase! That's a final on ${game.date}: ${st.home.name} top ${st.away.name}, ${st.home.runs} to ${st.away.runs}."
+            st.isOver ->
+                "Welcome inside the Diamond Scorekeeper broadcast booth$venuePhrase! After full play on ${game.date}, ${st.away.name} and ${st.home.name} finish deadlocked at ${st.away.runs} apiece."
+            else ->
+                "Live update from the Diamond Scorekeeper broadcast booth$venuePhrase! In the ${if (st.half == "top") "top" else "bottom"} of inning ${st.inning}, ${st.away.name} have ${st.away.runs} and ${st.home.name} have ${st.home.runs}."
+        }
+        segments.add(lead)
+
+        // 2. Official R-H-E Line Score
+        segments.add(
+            "Checking the official line score: ${st.away.name} tallied ${st.away.runs} ${if (st.away.runs == 1) "run" else "runs"} on ${st.away.hits} ${if (st.away.hits == 1) "hit" else "hits"} with ${st.away.errors} ${if (st.away.errors == 1) "error" else "errors"}, while ${st.home.name} posted ${st.home.runs} ${if (st.home.runs == 1) "run" else "runs"} on ${st.home.hits} ${if (st.home.hits == 1) "hit" else "hits"} and ${st.home.errors} ${if (st.home.errors == 1) "error" else "errors"}."
+        )
+
+        // 3. Biggest Win-Probability Turning Point
+        wpGraph.biggestSwing?.takeIf { abs(it.swingDeltaPct) >= 5 }?.let { sw ->
+            val cleanPlay = sw.playSummary.replace("#", "number ").replace("▲", "Top ").replace("▼", "Bottom ")
+            segments.add(
+                "The biggest turning point came in ${sw.inningLabel.replace("▲", "the top of ").replace("▼", "the bottom of ")}, shifting win expectancy by ${abs(sw.swingDeltaPct)} percent on ${cleanPlay}."
+            )
+        }
+
+        // 4. Real Top Performers & Pitching Decision
+        if (poster.topPerformers.isNotEmpty()) {
+            val starsSpoken = poster.topPerformers.joinToString("; ") { p ->
+                "number ${p.number} ${p.name} for ${p.teamShort} with ${p.statLine.replace("•", ",")}"
+            }
+            segments.add("Leading today's top performers: $starsSpoken.")
+        }
+        if (poster.pitchingDecisionLine != "—") {
+            val cleanPit = poster.pitchingDecisionLine
+                .replace("W:", "On the mound, the win goes to")
+                .replace("L:", "while the loss goes to")
+                .replace("#", "number ")
+                .replace("•", ",")
+            segments.add("$cleanPit.")
+        }
+
+        segments.add("Thanks for tuning in to Diamond Scorekeeper Radio — great hustle and sportsmanship on both sides!")
+        val full = segments.joinToString(" ")
+        val wordCount = full.split(Regex("\\s+")).size
+        val estSec = ((wordCount * 60) / 145).coerceIn(18, 65)
+
+        return SpokenRadioRecap(
+            headline = "${st.away.shortName} ${st.away.runs} — ${st.home.shortName} ${st.home.runs} Radio Recap",
+            estimatedDurationSec = estSec,
+            segments = segments,
+            fullScript = full,
+        )
+    }
 }

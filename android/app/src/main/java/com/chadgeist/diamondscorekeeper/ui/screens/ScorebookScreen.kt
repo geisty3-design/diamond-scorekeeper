@@ -45,7 +45,9 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,12 +78,14 @@ import com.chadgeist.diamondscorekeeper.ui.components.AnimatedScoreNumber
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
+import com.chadgeist.diamondscorekeeper.ui.components.LocalPhotoScrapbookCard
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
 import com.chadgeist.diamondscorekeeper.ui.components.RadialStatGauge
 import com.chadgeist.diamondscorekeeper.ui.components.SavantZoneHeatmapCard
 import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
 import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
+import com.chadgeist.diamondscorekeeper.ui.components.SpokenRadioRecapPlayerCard
 import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
 import com.chadgeist.diamondscorekeeper.ui.components.TeamCrestBadge
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
@@ -94,10 +98,12 @@ import com.chadgeist.diamondscorekeeper.ui.theme.StrikeAmber
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
 import com.chadgeist.diamondscorekeeper.ui.theme.parseHexColor
+import com.chadgeist.diamondscorekeeper.util.BurnedScorebugMp4Exporter
 import com.chadgeist.diamondscorekeeper.util.CsvStatsExporter
 import com.chadgeist.diamondscorekeeper.util.GameHandoffManager
 import com.chadgeist.diamondscorekeeper.util.HighlightCardExporter
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
+import com.chadgeist.diamondscorekeeper.util.VideoHighlightReelExtractor
 import kotlin.math.max
 
 @Composable
@@ -108,8 +114,10 @@ fun ScorebookScreen(
     val game = state.activeGame
     val st = state.activeDerived
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showExportsSheet by remember { mutableStateOf(false) }
     var showUmpireZoneSheet by remember { mutableStateOf(false) }
+    var exportingBookmarkId by remember { mutableStateOf("") }
 
     if (game == null || st == null) {
         Column(
@@ -449,6 +457,18 @@ fun ScorebookScreen(
             }
 
             "recap" -> {
+                val awayTmObj = remember(state.teams, game.away.teamId) { state.teams.find { it.id == game.away.teamId } }
+                val homeTmObj = remember(state.teams, game.home.teamId) { state.teams.find { it.id == game.home.teamId } }
+                val gamePhotos = remember(state.gameScrapbookPhotos, game.id) {
+                    state.gameScrapbookPhotos.filter { it.gameId == game.id }.map { it.photoUri }
+                }
+                val gameBookmarks = remember(state.highlightBookmarks, game.id) {
+                    state.highlightBookmarks.filter { it.gameId == game.id }
+                }
+
+                // v21.0.0 Wave 4: Spoken Post-Game Radio Box-Score Recap (TTS Audio Player)
+                SpokenRadioRecapPlayerCard(game = game, st = st)
+
                 WinProbabilityGraphCard(
                     game = game,
                     awayColorHex = st.away.colorHex,
@@ -472,7 +492,7 @@ fun ScorebookScreen(
                     }.trim()
                 }
 
-                // 1. Sports-Page Beat-Writer Newspaper Article Card + Final Score Graphic Share
+                // 1. Sports-Page Beat-Writer Newspaper Article Card + Final Score Social Poster
                 ExpressiveHeroCard(useMacroBaseballPhoto = true) {
                     StatusCapsule(text = "DIAMOND SPORTS DESK • BEAT STORY", containerColor = Gold400, contentColor = Turf950)
                     Text(
@@ -487,17 +507,82 @@ fun ScorebookScreen(
                         color = Turf100,
                     )
                     ExpressivePrimaryButton(
-                        text = "Share Story + Final Score Graphic (.PNG)",
+                        text = "Final Score & Top 3 Performers Poster (.PNG)",
                         icon = Icons.Rounded.PhotoCamera,
                         containerColor = Gold400,
                         contentColor = Turf950,
                         modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            HighlightCardExporter.generateAndShareFinalScoreTopPerformersPoster(
+                                context = context,
+                                game = game,
+                                awayTeam = awayTmObj,
+                                homeTeam = homeTmObj,
+                            ).onFailure { vm.showToast("Poster error: ${it.message}") }
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Share Newspaper Story + Line-Score Bundle",
+                        icon = Icons.Rounded.Share,
+                        containerColor = Color.White.copy(alpha = 0.18f),
+                        contentColor = Color.White,
                         onClick = {
                             HighlightCardExporter.generateAndShareSportsPageBundle(context, game)
                                 .onFailure { vm.showToast("Graphic error: ${it.message}") }
                         },
                     )
                 }
+
+                // v21.0.0 Wave 4: Bookmarked Burned-In Scorebug .MP4 Highlight Clips
+                if (gameBookmarks.isNotEmpty()) {
+                    BentoCard {
+                        Text("★ Bookmarked Scorebug Video Highlights", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                        gameBookmarks.forEach { bm ->
+                            val isBusy = exportingBookmarkId == bm.id
+                            TonalListTile {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(bm.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                        Text("Trim Window: ${bm.startMs / 1000}s – ${bm.endMs / 1000}s", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    SmallActionPill(
+                                        text = if (isBusy) "Encoding..." else "Burn Scorebug .MP4",
+                                        containerColor = Gold400,
+                                        contentColor = Turf950,
+                                        enabled = exportingBookmarkId.isEmpty(),
+                                        onClick = {
+                                            exportingBookmarkId = bm.id
+                                            vm.showToast("Burning live scorebug graphic into .MP4 highlight clip...")
+                                            scope.launch {
+                                                val res = BurnedScorebugMp4Exporter.exportBurnedScorebugClip(context, bm)
+                                                exportingBookmarkId = ""
+                                                res.onSuccess { mp4 ->
+                                                    VideoHighlightReelExtractor.shareClipFile(context, mp4, bm.label)
+                                                }.onFailure { err ->
+                                                    vm.showToast("Clip export note: ${err.message}")
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // v21.0.0 Wave 4: 100% Local Gameday Photo Scrapbook
+                LocalPhotoScrapbookCard(
+                    title = "Gameday Photo Scrapbook (${gamePhotos.size})",
+                    subtitle = "Attach real Pixel gallery photos to this game (100% local, zero cloud account)",
+                    ownerKey = game.id,
+                    photoPaths = gamePhotos,
+                    onAddPersistedPhoto = { savedPath -> vm.addGameScrapbookPhoto(game.id, savedPath) },
+                    onRemovePhoto = { path -> vm.removeGameScrapbookPhotoByPath(game.id, path) },
+                )
 
                 BentoCard {
                     beatStory.paragraphs.forEach { para ->
@@ -581,6 +666,23 @@ fun ScorebookScreen(
             subtitle = "${st.away.name} at ${st.home.name} • ${game.date}",
             onDismiss = { showExportsSheet = false },
         ) {
+            TonalListTile(
+                onClick = {
+                    showExportsSheet = false
+                    val awayTm = state.teams.find { it.id == game.away.teamId }
+                    val homeTm = state.teams.find { it.id == game.home.teamId }
+                    HighlightCardExporter.generateAndShareFinalScoreTopPerformersPoster(context, game, awayTm, homeTm)
+                        .onFailure { vm.showToast("Poster error: ${it.message}") }
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.PhotoCamera, contentDescription = null, tint = Gold400)
+                    Column {
+                        Text("Broadcast Final Score & Top 3 Performers Poster (.PNG)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                        Text("1080×1350 stadium-lit card with team crests, line score, winning pitcher & top 3 player headshots", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             TonalListTile(
                 onClick = {
                     showExportsSheet = false

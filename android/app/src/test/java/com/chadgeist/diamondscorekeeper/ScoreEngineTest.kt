@@ -1826,4 +1826,173 @@ class ScoreEngineTest {
         assertEquals("W", wheelerCard.recentStarts.first().decisionBadge)
         assertEquals("@ ATL", wheelerCard.recentStarts[1].opponentLabel)
     }
+
+    @Test
+    fun v210_wave4_highlightClipTrim_dualVideoSync_finalScorePoster_tradingCards_spokenRadioRecap_andScrapbook() {
+        // 1. Highlight Bookmark Trim Window & State Capture
+        val (s1, e1) = ScoreEngine.computeHighlightClipWindow(markElapsedMs = 42_000L)
+        assertEquals(32_000L, s1)
+        assertEquals(46_000L, e1)
+
+        val (sEarly, eEarly) = ScoreEngine.computeHighlightClipWindow(markElapsedMs = 4_000L, totalDurationMs = 7_500L)
+        assertEquals(0L, sEarly)
+        assertEquals(7_500L, eEarly)
+
+        // 2. Dual-Video Split-Screen Mechanics Sync (Baseline vs Today Phase Lock)
+        assertEquals(1850, ScoreEngine.computeSyncedClipBPositionMs(posAMs = 1200, anchorAMs = 1200, anchorBMs = 1850, durationBMs = 4000))
+        assertEquals(1650, ScoreEngine.computeSyncedClipBPositionMs(posAMs = 1000, anchorAMs = 1200, anchorBMs = 1850, durationBMs = 4000))
+        assertEquals(2350, ScoreEngine.computeSyncedClipBPositionMs(posAMs = 1700, anchorAMs = 1200, anchorBMs = 1850, durationBMs = 4000))
+
+        // Build two real youth clubs (including Aubree & Chase + an unplayed bench player) to verify 100% real data
+        val awayRoster = listOf(
+            com.chadgeist.diamondscorekeeper.domain.PlayerModel("aw_1", "7", "Chase Geist", 11, "R", "R", "SS", photoUri = "/data/user/0/portrait_chase.jpg"),
+            com.chadgeist.diamondscorekeeper.domain.PlayerModel("aw_2", "12", "Aubree Geist", 12, "L", "R", "P", "CF"),
+            com.chadgeist.diamondscorekeeper.domain.PlayerModel("aw_3", "24", "Unplayed Bench", 11, "R", "R", "LF"),
+        )
+        val homeRoster = listOf(
+            com.chadgeist.diamondscorekeeper.domain.PlayerModel("hm_1", "10", "Valley Slugger", 12, "R", "R", "1B"),
+            com.chadgeist.diamondscorekeeper.domain.PlayerModel("hm_2", "34", "Valley Starter", 12, "R", "R", "P"),
+        )
+        val awayTeam = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_frn",
+            name = "Frontier Falcons",
+            shortName = "FRN",
+            division = "12U Majors",
+            colorHex = "#183829",
+            players = awayRoster,
+        )
+        val homeTeam = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_val",
+            name = "Valley Vipers",
+            shortName = "VAL",
+            division = "12U Majors",
+            colorHex = "#1E3A8A",
+            players = homeRoster,
+        )
+
+        val awaySetup = GameSideSetup(
+            teamId = awayTeam.id,
+            name = awayTeam.name,
+            shortName = awayTeam.shortName,
+            colorHex = awayTeam.colorHex,
+            roster = awayRoster.take(2).map { LineupSlot(it.id, it.number, it.name, it.age, it.bats, it.throwsHand, it.primaryPos, it.primaryPos) },
+            lineup = awayRoster.take(2).map { LineupSlot(it.id, it.number, it.name, it.age, it.bats, it.throwsHand, it.primaryPos, it.primaryPos) },
+            defense = mapOf("P" to "aw_2", "SS" to "aw_1"),
+        )
+        val homeSetup = GameSideSetup(
+            teamId = homeTeam.id,
+            name = homeTeam.name,
+            shortName = homeTeam.shortName,
+            colorHex = homeTeam.colorHex,
+            roster = homeRoster.map { LineupSlot(it.id, it.number, it.name, it.age, it.bats, it.throwsHand, it.primaryPos, it.primaryPos) },
+            lineup = homeRoster.map { LineupSlot(it.id, it.number, it.name, it.age, it.bats, it.throwsHand, it.primaryPos, it.primaryPos) },
+            defense = mapOf("P" to "hm_2", "1B" to "hm_1"),
+        )
+
+        val rules3Inn = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules.copy(innings = 1)
+        val emptyGame = GameModel(
+            id = "gm_w4_empty",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = rules3Inn,
+            date = "2026-07-18",
+            location = "Frontier Field",
+            away = awaySetup,
+            home = homeSetup,
+            events = emptyList(),
+        )
+        val emptyPoster = ScoreEngine.buildFinalScorePosterSummary(emptyGame, ScoreEngine.deriveGameState(emptyGame), awayTeam, homeTeam)
+        assertEquals("—", emptyPoster.pitchingDecisionLine)
+        assertTrue(emptyPoster.topPerformers.isEmpty())
+
+        // Score a full 1-inning game: Top 1 Chase hits 2B & scores on Aubree's HR (2-0 FRN); Bot 1 Aubree strikes out 3 batters!
+        val playedGame = emptyGame.copy(
+            id = "gm_w4_final",
+            events = listOf(
+                GameEvent(type = "PLAY", code = "2B", location = "LCF", batterTo = 2),
+                GameEvent(
+                    type = "PLAY",
+                    code = "HR",
+                    location = "CF",
+                    batterTo = 4,
+                    runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(from = 2, to = 4, out = false)),
+                ),
+                GameEvent(type = "PLAY", code = "GO", notation = "3u", batterOut = true),
+                GameEvent(type = "PLAY", code = "GO", notation = "3u", batterOut = true),
+                GameEvent(type = "PLAY", code = "GO", notation = "3u", batterOut = true),
+                // Bot 1: Aubree strikes out 3 straight hitters
+                GameEvent(type = "PLAY", code = "K", batterOut = true, pitchesAdded = 3, strikesAdded = 3),
+                GameEvent(type = "PLAY", code = "K", batterOut = true, pitchesAdded = 3, strikesAdded = 3),
+                GameEvent(type = "PLAY", code = "K", batterOut = true, pitchesAdded = 3, strikesAdded = 3),
+            ),
+        )
+        val finalSt = ScoreEngine.deriveGameState(playedGame)
+        assertTrue(finalSt.isOver)
+        assertEquals(2, finalSt.away.runs)
+        assertEquals(0, finalSt.home.runs)
+
+        // Bookmark state snapshot & JSON roundtrip
+        val bm = ScoreEngine.buildHighlightBookmarkFromState("gm_w4_final", finalSt, "/storage/emulated/0/Movies/game.mp4", 25_000L)
+        val bmRoundtrip = com.chadgeist.diamondscorekeeper.domain.HighlightBookmarkEntry.fromJson(bm.toJson())
+        assertEquals(15_000L, bmRoundtrip.startMs)
+        assertEquals(29_000L, bmRoundtrip.endMs)
+        assertEquals("FRN", bmRoundtrip.awayShort)
+        assertEquals(2, bmRoundtrip.awayRuns)
+
+        // 3. Final Score & Top Performers Poster Summary
+        val poster = ScoreEngine.buildFinalScorePosterSummary(playedGame, finalSt, awayTeam, homeTeam)
+        assertTrue(poster.statusBanner.contains("FINAL"))
+        assertTrue(poster.pitchingDecisionLine.contains("Aubree Geist"))
+        assertTrue(poster.topPerformers.isNotEmpty())
+        val chasePerf = poster.topPerformers.find { it.playerId == "aw_1" }
+        assertEquals("/data/user/0/portrait_chase.jpg", chasePerf?.photoUri)
+
+        // 4. Printable Youth Baseball/Softball Trading Card Data (100% Real Data vs Honest "—" for Unplayed Player)
+        val unplayedCard = ScoreEngine.buildTradingCardData(awayRoster[2], awayTeam, listOf(playedGame))
+        assertEquals("—", unplayedCard.gpText)
+        assertEquals("—", unplayedCard.avgText)
+        assertEquals("—", unplayedCard.opsText)
+        assertEquals("—", unplayedCard.fpctText)
+        assertEquals("—", unplayedCard.eraText)
+
+        val aubreeCard = ScoreEngine.buildTradingCardData(awayRoster[1], awayTeam, listOf(playedGame))
+        assertEquals("1", aubreeCard.gpText)
+        assertEquals("1", aubreeCard.hrText)
+        assertEquals("2", aubreeCard.rbiText)
+        assertEquals("1.0", aubreeCard.ipText)
+        assertEquals("0.00", aubreeCard.eraText)
+        assertEquals("3", aubreeCard.pitchKText)
+
+        // 5. Spoken Post-Game Radio Box-Score Recap Script
+        val radio = ScoreEngine.buildSpokenRadioRecapScript(playedGame, finalSt)
+        assertTrue(radio.fullScript.contains("Frontier Falcons"))
+        assertTrue(radio.fullScript.contains("2 runs on 2 hits"))
+        assertTrue(radio.segments.size >= 4)
+
+        // 6. Local Gameday & Ballpark Passport Photo Scrapbook Persistence
+        val stamp = com.chadgeist.diamondscorekeeper.domain.BallparkPassportVisit(
+            venueId = "mlb_phi",
+            levelBadge = "MLB",
+            clubName = "Philadelphia Phillies",
+            ballparkName = "Citizens Bank Park",
+            cityState = "Philadelphia, PA",
+            visitedDate = "2026-07-18",
+            matchupAndScore = "Phillies 6, Pirates 4",
+            memoryNotes = "Sec 114 with Alyssa, Aubree & Chase",
+            photoUris = listOf("/files/scrapbook_photos/cbp_1.jpg", "/files/scrapbook_photos/cbp_2.jpg"),
+        )
+        val decodedStamp = com.chadgeist.diamondscorekeeper.domain.BallparkPassportVisit.fromJson(stamp.toJson())
+        assertEquals(2, decodedStamp.photoUris.size)
+        assertEquals("/files/scrapbook_photos/cbp_1.jpg", decodedStamp.photoUris.first())
+
+        val gPhoto = com.chadgeist.diamondscorekeeper.domain.GamedayScrapbookPhoto(
+            id = "sc_1",
+            gameId = "gm_w4_final",
+            photoUri = "/files/scrapbook_photos/dugout.jpg",
+            caption = "Post-game huddle",
+        )
+        val decodedGPhoto = com.chadgeist.diamondscorekeeper.domain.GamedayScrapbookPhoto.fromJson(gPhoto.toJson())
+        assertEquals("gm_w4_final", decodedGPhoto.gameId)
+        assertEquals("/files/scrapbook_photos/dugout.jpg", decodedGPhoto.photoUri)
+    }
 }
