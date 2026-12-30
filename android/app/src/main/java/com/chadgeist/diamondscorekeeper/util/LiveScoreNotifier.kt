@@ -88,7 +88,7 @@ object LiveScoreNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val notif = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
             .setContentText(subText.ifBlank { "${st.away.name} at ${st.home.name}" })
@@ -98,7 +98,39 @@ object LiveScoreNotifier {
             .setContentIntent(pi)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .build()
+
+        // v22.0.0 Wave 5: Rich Lock-Screen Action Pills (+ Ball, + Strike, Undo) while game is live
+        if (!st.isOver) {
+            val ballPi = PendingIntent.getBroadcast(
+                context,
+                411,
+                Intent(context, LockScreenScoreActionReceiver::class.java).apply {
+                    action = LockScreenScoreActionReceiver.ACTION_LOCK_BALL
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val strikePi = PendingIntent.getBroadcast(
+                context,
+                412,
+                Intent(context, LockScreenScoreActionReceiver::class.java).apply {
+                    action = LockScreenScoreActionReceiver.ACTION_LOCK_STRIKE
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val undoPi = PendingIntent.getBroadcast(
+                context,
+                413,
+                Intent(context, LockScreenScoreActionReceiver::class.java).apply {
+                    action = LockScreenScoreActionReceiver.ACTION_LOCK_UNDO
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, "+ Ball (${st.balls})", ballPi)
+            builder.addAction(0, "+ Strike (${st.strikes})", strikePi)
+            builder.addAction(0, "↶ Undo", undoPi)
+        }
+
+        val notif = builder.build()
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(NOTIF_ID, notif)

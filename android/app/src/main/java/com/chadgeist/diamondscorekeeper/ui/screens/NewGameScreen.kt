@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Nfc
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -74,6 +75,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.LineupOptimizerSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
+import com.chadgeist.diamondscorekeeper.ui.components.NfcLineupExchangeSheet
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
 import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
@@ -103,6 +105,9 @@ fun NewGameScreen(
     }
     var showRuleOverrides by remember { mutableStateOf(false) }
     var showOcrScannerSheet by remember { mutableStateOf(false) }
+    var showNfcTapSheet by remember { mutableStateOf(false) }
+    var tappedAwayOverride by remember { mutableStateOf<Pair<String, GameSideSetup>?>(null) }
+    var tappedHomeOverride by remember { mutableStateOf<Pair<String, GameSideSetup>?>(null) }
     var showDefenseRotationSheet by remember { mutableStateOf(false) }
     var showLineupOptimizerSheet by remember { mutableStateOf(false) }
 
@@ -151,13 +156,23 @@ fun NewGameScreen(
 
     LaunchedEffect(awayTeam, rules.lineupMode, rules.fourOutfielders, rules.twoWayDH, awaySpId) {
         if (awayTeam != null) {
-            awaySetup = vm.buildDefaultSideSetup(awayTeam, rules, awaySpId)
+            val tapped = tappedAwayOverride
+            awaySetup = if (tapped != null && tapped.first == awayTeam.id) {
+                tapped.second
+            } else {
+                vm.buildDefaultSideSetup(awayTeam, rules, awaySpId)
+            }
         }
     }
 
     LaunchedEffect(homeTeam, rules.lineupMode, rules.fourOutfielders, rules.twoWayDH, homeSpId) {
         if (homeTeam != null) {
-            homeSetup = vm.buildDefaultSideSetup(homeTeam, rules, homeSpId)
+            val tapped = tappedHomeOverride
+            homeSetup = if (tapped != null && tapped.first == homeTeam.id) {
+                tapped.second
+            } else {
+                vm.buildDefaultSideSetup(homeTeam, rules, homeSpId)
+            }
         }
     }
 
@@ -188,13 +203,25 @@ fun NewGameScreen(
                     )
                     StatusCapsule(text = "NEW MATCHUP", containerColor = Gold400, contentColor = Turf950)
                 }
-                SmallActionPill(
-                    text = "Scan Paper Lineup",
-                    icon = Icons.Rounded.DocumentScanner,
-                    containerColor = Color.White.copy(alpha = 0.18f),
-                    contentColor = Color.White,
-                    onClick = { showOcrScannerSheet = true },
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SmallActionPill(
+                        text = "NFC Tap",
+                        icon = Icons.Rounded.Nfc,
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                        onClick = { showNfcTapSheet = true },
+                    )
+                    SmallActionPill(
+                        text = "Scan Card",
+                        icon = Icons.Rounded.DocumentScanner,
+                        containerColor = Color.White.copy(alpha = 0.18f),
+                        contentColor = Color.White,
+                        onClick = { showOcrScannerSheet = true },
+                    )
+                }
             }
 
             if (awayTeam != null && homeTeam != null) {
@@ -808,6 +835,41 @@ fun NewGameScreen(
                 onDismiss = { showDefenseRotationSheet = false },
             )
         }
+    }
+
+    if (showNfcTapSheet) {
+        val beamTeam = if (editingLineupSide == "home") homeTeam else awayTeam
+        val beamSetup = if (editingLineupSide == "home") homeSetup else awaySetup
+        val beamSp = if (editingLineupSide == "home") homeSpId else awaySpId
+        NfcLineupExchangeSheet(
+            title = "NFC Plate-Meeting Lineup Tap",
+            outboundTeam = beamTeam,
+            outboundSetup = beamSetup,
+            outboundSpId = beamSp,
+            allowTargetSidePick = true,
+            initialTargetSide = if (editingLineupSide == "away") "home" else "away",
+            onLineupReceived = { packet, assignSide ->
+                vm.saveTeam(packet.team)
+                sport = packet.team.sport
+                if (assignSide == "away") {
+                    tappedAwayOverride = packet.team.id to packet.setup
+                    awayTeamId = packet.team.id
+                    if (packet.startingPitcherId.isNotBlank()) awaySpId = packet.startingPitcherId
+                    awaySetup = packet.setup
+                } else {
+                    tappedHomeOverride = packet.team.id to packet.setup
+                    homeTeamId = packet.team.id
+                    if (packet.startingPitcherId.isNotBlank()) homeSpId = packet.startingPitcherId
+                    homeSetup = packet.setup
+                }
+                vm.showToast("Loaded ${packet.team.shortName} starting lineup into ${if (assignSide == "away") "Visitor" else "Home"}!")
+            },
+            onHandoffReceived = { rawJson ->
+                vm.importOrMergeGameHandoff(rawJson)
+            },
+            onToast = { vm.showToast(it) },
+            onDismiss = { showNfcTapSheet = false },
+        )
     }
 
     if (showOcrScannerSheet) {

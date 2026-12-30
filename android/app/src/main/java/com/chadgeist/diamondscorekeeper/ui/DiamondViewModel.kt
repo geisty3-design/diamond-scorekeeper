@@ -58,11 +58,15 @@ import com.chadgeist.diamondscorekeeper.util.AutopilotSyncScheduler
 import com.chadgeist.diamondscorekeeper.util.StarredClubAlertScheduler
 import com.chadgeist.diamondscorekeeper.util.BallparkAudioController
 import com.chadgeist.diamondscorekeeper.util.BallparkDjController
+import com.chadgeist.diamondscorekeeper.util.BlindThumbCue
+import com.chadgeist.diamondscorekeeper.util.BlindThumbFeedbackController
 import com.chadgeist.diamondscorekeeper.util.DecodedVaultBundle
+import com.chadgeist.diamondscorekeeper.util.DecodedTapPacket
 import com.chadgeist.diamondscorekeeper.util.DugoutCoPilotSync
 import com.chadgeist.diamondscorekeeper.util.GameHandoffManager
 import com.chadgeist.diamondscorekeeper.util.GamedayCastPublisher
 import com.chadgeist.diamondscorekeeper.util.LiveScoreNotifier
+import com.chadgeist.diamondscorekeeper.util.NfcLineupTapManager
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
 import com.chadgeist.diamondscorekeeper.util.VaultBackupManager
 import com.chadgeist.diamondscorekeeper.wearsync.WearSyncBridge
@@ -134,8 +138,9 @@ data class DiamondUiState(
     val teams: List<TeamModel> = emptyList(),
     val games: List<GameModel> = emptyList(),
     val activeGameId: String? = null,
-    val scoringMode: String = "pitch", // "pitch" | "quick" | "booth"
-    val themeMode: String = "system", // "system" | "light" | "dark"
+    val scoringMode: String = "pitch", // "pitch" | "quick" | "clicker" | "booth"
+    val themeMode: String = "system", // "system" | "light" | "dark" | "bleacher"
+    val hapticProfile: String = BlindThumbFeedbackController.PROFILE_HAPTIC, // "off" | "haptic" | "haptic_tone"
     val dynamicColor: Boolean = false,
     val githubRepo: String = AppUpdater.DEFAULT_REPO,
     val autoCheckUpdates: Boolean = true,
@@ -309,6 +314,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         activeGameId = resolvedActiveId,
                         scoringMode = settingsMap["scoring_mode"] ?: prev.scoringMode,
                         themeMode = settingsMap["theme_mode"] ?: prev.themeMode,
+                        hapticProfile = BlindThumbFeedbackController.normalizeProfile(settingsMap["haptic_profile"] ?: prev.hapticProfile),
                         dynamicColor = (settingsMap["dynamic_color"] ?: "false") == "true",
                         githubRepo = settingsMap["github_repo"]?.ifBlank { AppUpdater.DEFAULT_REPO } ?: AppUpdater.DEFAULT_REPO,
                         autoCheckUpdates = (settingsMap["auto_check_updates"] ?: "true") != "false",
@@ -513,17 +519,47 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun setThemeMode(mode: String) {
+        val clean = when (mode) {
+            "dark", "light", "bleacher" -> mode
+            else -> "system"
+        }
+        _state.update { it.copy(themeMode = clean) }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("theme_mode", clean))
+        }
+        val label = when (clean) {
+            "bleacher" -> "1000-Nit Noon Bleacher Daylight"
+            "dark" -> "OLED Stadium Night"
+            "light" -> "Turf Daylight"
+            else -> "System Auto"
+        }
+        showToast("Theme: $label")
+    }
+
     fun cycleThemeMode() {
         val next = when (_state.value.themeMode) {
             "system" -> "dark"
             "dark" -> "light"
+            "light" -> "bleacher"
             else -> "system"
         }
-        _state.update { it.copy(themeMode = next) }
+        setThemeMode(next)
+    }
+
+    fun setHapticProfile(profile: String) {
+        val clean = BlindThumbFeedbackController.normalizeProfile(profile)
+        _state.update { it.copy(hapticProfile = clean) }
         viewModelScope.launch(Dispatchers.IO) {
-            dao.setSetting(SettingEntity("theme_mode", next))
+            dao.setSetting(SettingEntity("haptic_profile", clean))
         }
-        showToast("Theme: ${next.replaceFirstChar { it.uppercase() }}")
+        BlindThumbFeedbackController.triggerCue(getApplication(), clean, BlindThumbCue.STRIKE_DOUBLE_TAP)
+        val label = when (clean) {
+            BlindThumbFeedbackController.PROFILE_OFF -> "Blind-Thumb Feedback Off"
+            BlindThumbFeedbackController.PROFILE_HAPTIC_TONE -> "Haptics + Crisp Confirm Tones"
+            else -> "Blind-Thumb Haptics Active"
+        }
+        showToast(label)
     }
 
     fun toggleDynamicColor() {
@@ -1804,6 +1840,13 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             candidate
         }
         saveActiveGame(finalGame, derived)
+        BlindThumbFeedbackController.triggerForEvent(
+            context = getApplication(),
+            profile = _state.value.hapticProfile,
+            prev = prevDerived,
+            next = derived,
+            event = event,
+        )
 
         val batterChanged = !derived.isOver &&
             (prevDerived.currentBatter?.playerId != derived.currentBatter?.playerId || prevDerived.offenseKey != derived.offenseKey)
@@ -1895,6 +1938,11 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             updatedAt = System.currentTimeMillis(),
         )
         saveActiveGame(updated, ScoreEngine.deriveGameState(updated))
+        BlindThumbFeedbackController.triggerCue(
+            context = getApplication(),
+            profile = _state.value.hapticProfile,
+            cue = BlindThumbCue.UNDO_REVERSE,
+        )
     }
 
     fun redo() {
@@ -2587,6 +2635,27 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                 showToast("Vault restore error: ${err.message}")
             }
         }
+    }
+
+    fun importIncomingTapPayload(rawPayload: String) {
+        NfcLineupTapManager.decodeTapPayload(rawPayload)
+            .onSuccess { packet ->
+                when (packet) {
+                    is DecodedTapPacket.StartingLineup -> {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            dao.upsertTeam(TeamEntity.fromModel(packet.team))
+                        }
+                        _state.update { it.copy(currentTab = DiamondTab.NEW_GAME) }
+                        showToast("NFC Tap received ${packet.team.name} starting lineup (${packet.setup.lineup.size} batters)!")
+                    }
+                    is DecodedTapPacket.ScorekeeperHandoff -> {
+                        importOrMergeGameHandoff(packet.rawHandoffJson)
+                    }
+                }
+            }
+            .onFailure { err ->
+                showToast("Tap packet error: ${err.message}")
+            }
     }
 
     fun importOrMergeGameHandoff(rawJson: String) {

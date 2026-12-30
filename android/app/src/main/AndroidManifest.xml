@@ -5,12 +5,17 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.NFC" />
     <!-- Optional microphone permission for Hands-Free Offline Pixel Voice Scoring -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Optional camera permission for Scorebug Broadcast Highlight Cam -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature
         android:name="android.hardware.camera.any"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.nfc"
         android:required="false" />
 
     <!-- Package & service visibility for Geist Command Center, Pixel Voice Recognition, and PA TTS -->
@@ -42,10 +47,33 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vnd.com.chadgeist.diamond.tap" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="dsktap" />
+            </intent-filter>
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- v22.0.0 Wave 5: Lock-Screen Ongoing Score Notification Action Receiver (+ Ball, + Strike, Undo) -->
+        <receiver
+            android:name=".util.LockScreenScoreActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.chadgeist.diamondscorekeeper.ACTION_LOCK_BALL" />
+                <action android:name="com.chadgeist.diamondscorekeeper.ACTION_LOCK_STRIKE" />
+                <action android:name="com.chadgeist.diamondscorekeeper.ACTION_LOCK_UNDO" />
+            </intent-filter>
+        </receiver>
 
         <!-- Native Pixel Home-Screen Live Scoreboard & Starred MLB/MiLB Widget -->
         <receiver

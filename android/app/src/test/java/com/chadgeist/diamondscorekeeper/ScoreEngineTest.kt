@@ -1995,4 +1995,152 @@ class ScoreEngineTest {
         assertEquals("gm_w4_final", decodedGPhoto.gameId)
         assertEquals("/files/scrapbook_photos/dugout.jpg", decodedGPhoto.photoUri)
     }
+
+    @Test
+    fun wave5_lockScreenActions_nfcLineupTap_blindThumbHaptics_andWatchBaseCoachSync() {
+        val rules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules
+        val pitchRules = Presets.DEFAULT_PITCH_RULES
+        val awaySetup = sampleSide("Frontier Falcons", "FRN")
+        val homeSetup = sampleSide("Valley Hawks", "VLY")
+        val baseGame = GameModel(
+            id = "gm_w5",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = rules,
+            date = "2026-07-20",
+            location = "Field 1",
+            away = awaySetup,
+            home = homeSetup,
+        )
+
+        // 1. Lock-Screen Ongoing Notification Action Pills (+ Ball, + Strike, Undo) & Blind-Thumb Cue Classification
+        val (g1, cue1, ch1) = com.chadgeist.diamondscorekeeper.util.LockScreenScoreActionReceiver.applyLockScreenAction(
+            game = baseGame,
+            action = com.chadgeist.diamondscorekeeper.util.LockScreenScoreActionReceiver.ACTION_LOCK_BALL,
+            pitchRules = pitchRules,
+        )
+        assertTrue(ch1)
+        assertEquals(com.chadgeist.diamondscorekeeper.util.BlindThumbCue.BALL_TICK, cue1)
+        assertEquals(1, ScoreEngine.deriveGameState(g1).balls)
+
+        val (g2, cue2, ch2) = com.chadgeist.diamondscorekeeper.util.LockScreenScoreActionReceiver.applyLockScreenAction(
+            game = g1,
+            action = com.chadgeist.diamondscorekeeper.util.LockScreenScoreActionReceiver.ACTION_LOCK_STRIKE,
+            pitchRules = pitchRules,
+        )
+        assertTrue(ch2)
+        assertEquals(com.chadgeist.diamondscorekeeper.util.BlindThumbCue.STRIKE_DOUBLE_TAP, cue2)
+        val st2 = ScoreEngine.deriveGameState(g2)
+        assertEquals(1, st2.balls)
+        assertEquals(1, st2.strikes)
+        assertEquals(2, st2.currentPaPitches.size)
+
+        // 3rd Strike via Lock Screen -> Out recorded -> OUT_THUD cue!
+        val (g3, _, _) = com.chadgeist.diamondscorekeeper.util.LockScreenScoreActionReceiver.applyLockScreenAction(
+            game = g2,
+            action = com.chadgeist.diamondscorekeeper.util.LockScreenScoreActionReceiver.ACTION_LOCK_STRIKE,
+            pitchRules = pitchRules,
+        )
+        val (g4, cueOut, _) = com.chadgeist.diamondscorekeeper.util.LockScreenScoreActionReceiver.applyLockScreenAction(
+            game = g3,
+            action = com.chadgeist.diamondscorekeeper.util.LockScreenScoreActionReceiver.ACTION_LOCK_STRIKE,
+            pitchRules = pitchRules,
+        )
+        assertEquals(com.chadgeist.diamondscorekeeper.util.BlindThumbCue.OUT_THUD, cueOut)
+        assertEquals(1, ScoreEngine.deriveGameState(g4).outs)
+
+        // Lock-Screen Undo restores 1-2 count
+        val (gUndo, cueUndo, chUndo) = com.chadgeist.diamondscorekeeper.util.LockScreenScoreActionReceiver.applyLockScreenAction(
+            game = g4,
+            action = com.chadgeist.diamondscorekeeper.util.LockScreenScoreActionReceiver.ACTION_LOCK_UNDO,
+            pitchRules = pitchRules,
+        )
+        assertTrue(chUndo)
+        assertEquals(com.chadgeist.diamondscorekeeper.util.BlindThumbCue.UNDO_REVERSE, cueUndo)
+        val stUndo = ScoreEngine.deriveGameState(gUndo)
+        assertEquals(0, stUndo.outs)
+        assertEquals(2, stUndo.strikes)
+
+        // Base Hit cue & 3rd-Out Half-Inning Flip cue
+        val hitEv = GameEvent(type = "PLAY", code = "1B", notation = "1B", batterTo = 1)
+        val gHit = g4.copy(events = g4.events + hitEv)
+        val stHit = ScoreEngine.deriveGameState(gHit)
+        assertEquals(
+            com.chadgeist.diamondscorekeeper.util.BlindThumbCue.HIT_TRIPLE_PULSE,
+            com.chadgeist.diamondscorekeeper.util.BlindThumbFeedbackController.classifyEventCue(
+                ScoreEngine.deriveGameState(g4),
+                stHit,
+                hitEv,
+            ),
+        )
+
+        val dpEv = GameEvent(
+            type = "PLAY",
+            code = "DP",
+            notation = "6-4-3",
+            batterOut = true,
+            runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(from = 1, to = 2, out = true)),
+        )
+        val gFlip = gHit.copy(events = gHit.events + dpEv)
+        val stFlip = ScoreEngine.deriveGameState(gFlip)
+        assertEquals("bottom", stFlip.half)
+        assertEquals(
+            com.chadgeist.diamondscorekeeper.util.BlindThumbCue.HALF_INNING_FLIP,
+            com.chadgeist.diamondscorekeeper.util.BlindThumbFeedbackController.classifyEventCue(stHit, stFlip, dpEv),
+        )
+
+        // 2. NFC Plate-Meeting Starting Lineup & Scorekeeper Handoff Tap Compression Roundtrip
+        val awayTeamModel = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_FRN",
+            name = "Frontier Falcons",
+            shortName = "FRN",
+            sport = "baseball",
+            division = "12U",
+            players = awaySetup.roster.map { sl ->
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel(
+                    id = sl.playerId,
+                    number = sl.number,
+                    name = sl.name,
+                    age = sl.age,
+                    primaryPos = sl.primaryPos.ifBlank { sl.startPos },
+                )
+            },
+        )
+        val rawLineupJson = com.chadgeist.diamondscorekeeper.util.NfcLineupTapManager.encodeStartingLineupJson(
+            team = awayTeamModel,
+            setup = awaySetup,
+            startingPitcherId = "FRN_sp",
+        )
+        val tapUri = com.chadgeist.diamondscorekeeper.util.NfcLineupTapManager.compressToTapUri(rawLineupJson)
+        assertTrue(tapUri.startsWith("dsktap://v1/"))
+
+        val decodedLineup = com.chadgeist.diamondscorekeeper.util.NfcLineupTapManager.decodeTapPayload(tapUri).getOrThrow()
+        assertTrue(decodedLineup is com.chadgeist.diamondscorekeeper.util.DecodedTapPacket.StartingLineup)
+        val slPacket = decodedLineup as com.chadgeist.diamondscorekeeper.util.DecodedTapPacket.StartingLineup
+        assertEquals("Frontier Falcons", slPacket.team.name)
+        assertEquals(9, slPacket.setup.lineup.size)
+        assertEquals("FRN_sp", slPacket.startingPitcherId)
+
+        val handoffTapUri = com.chadgeist.diamondscorekeeper.util.NfcLineupTapManager.buildHandoffTapUri(
+            game = gHit,
+            awayTeam = awayTeamModel,
+            homeTeam = null,
+        )
+        val decodedHandoff = com.chadgeist.diamondscorekeeper.util.NfcLineupTapManager.decodeTapPayload(handoffTapUri).getOrThrow()
+        assertTrue(decodedHandoff is com.chadgeist.diamondscorekeeper.util.DecodedTapPacket.ScorekeeperHandoff)
+
+        // 3. Pixel Watch 4 Base-Coach Wrist Glance & Rotary-Crown Play Log Payload Verification
+        val watchJsonStr = com.chadgeist.diamondscorekeeper.wearsync.WearSyncBridge.encodeStateJson(
+            st = stHit,
+            pitchRules = pitchRules,
+            allGames = listOf(gHit),
+        )
+        val watchObj = org.json.JSONObject(watchJsonStr)
+        assertTrue(watchObj.getBoolean("base1"))
+        assertTrue(watchObj.getString("runner1Text").contains("#2"))
+        assertTrue(watchObj.getString("dueUpText").contains("OD:"))
+        assertTrue(watchObj.getString("batterH2hText").isNotBlank())
+        val recentPlaysArr = watchObj.getJSONArray("recentPlays")
+        assertTrue(recentPlaysArr.length() >= 2)
+    }
 }

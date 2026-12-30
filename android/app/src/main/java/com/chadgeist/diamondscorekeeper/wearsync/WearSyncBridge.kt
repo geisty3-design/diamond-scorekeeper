@@ -39,6 +39,12 @@ object WearSyncBridge {
     @Volatile
     private var cachedFavoriteIds: Set<Int> = MlbStatsClient.DEFAULT_FAVORITE_CLUB_IDS
 
+    @Volatile
+    private var cachedAllGames: List<GameModel> = emptyList()
+
+    @Volatile
+    private var cachedPitchRules: PitchRulesConfig = Presets.DEFAULT_PITCH_RULES
+
     fun updateCachedProSlate(games: List<ScheduledProGame>, favoriteIds: Set<Int>) {
         cachedProSlate = games
         cachedFavoriteIds = favoriteIds
@@ -57,13 +63,18 @@ object WearSyncBridge {
     fun pushGameStateToWatch(
         context: Context,
         st: DerivedGameState?,
-        pitchRules: PitchRulesConfig = Presets.DEFAULT_PITCH_RULES,
+        pitchRules: PitchRulesConfig = cachedPitchRules,
         allGames: List<GameModel> = emptyList(),
     ) {
+        if (allGames.isNotEmpty()) {
+            cachedAllGames = allGames
+        }
+        cachedPitchRules = pitchRules
+        val effectiveGames = if (allGames.isNotEmpty()) allGames else cachedAllGames
         val appCtx = context.applicationContext
         scope.launch {
             runCatching {
-                val payloadStr = encodeStateJson(st, pitchRules, allGames)
+                val payloadStr = encodeStateJson(st, pitchRules, effectiveGames)
                 val bytes = payloadStr.toByteArray(Charsets.UTF_8)
 
                 // 1. Persist in Wearable DataClient so watch & tile read latest state upon wake
@@ -243,6 +254,41 @@ object WearSyncBridge {
         val anyRunners = st.bases.values.any { it != null }
         val clockSec = if (anyRunners) st.rules.pitchClockRunnersSec else st.rules.pitchClockEmptySec
         val (batterTendency, defenseShiftCue) = ScoreEngine.computeBatterWristTendencyCue(st, allGames)
+        val h2hSummary = ScoreEngine.computeCareerHeadToHeadMatchup(st.currentBatter, st.currentPitcher, allGames)
+
+        fun formatRunnerLine(baseNum: Int): String {
+            val occ = st.bases[baseNum] ?: return ""
+            val pl = st.offense.findPlayer(occ.playerId) ?: return "Runner"
+            val bs = st.offense.batterStats[pl.playerId]
+            val sbTag = if (bs != null && (bs.sb > 0 || bs.cs > 0)) " (${bs.sb}SB)" else ""
+            return "#${pl.number} ${pl.name.substringAfterLast(' ')}$sbTag"
+        }
+
+        val dueUpLine = run {
+            val lu = st.offense.lineup
+            if (lu.size <= 1) "" else {
+                val onDeck = lu[(st.offense.batterIdx + 1) % lu.size]
+                val inHole = if (lu.size >= 3) lu[(st.offense.batterIdx + 2) % lu.size] else null
+                buildString {
+                    append("OD: #${onDeck.number} ${onDeck.name.substringAfterLast(' ')}")
+                    if (inHole != null) {
+                        append(" • Hole: #${inHole.number} ${inHole.name.substringAfterLast(' ')}")
+                    }
+                }
+            }
+        }
+
+        val recentPlaysArr = JSONArray().apply {
+            st.playLog.takeLast(10).asReversed().forEach { entry ->
+                put(
+                    JSONObject().apply {
+                        put("inn", "${if (entry.half == "top") "▲" else "▼"}${entry.inning}")
+                        put("txt", entry.summary)
+                        put("code", entry.playCode)
+                    }
+                )
+            }
+        }
 
         return JSONObject().apply {
             put("hasActiveGame", true)
@@ -268,7 +314,12 @@ object WearSyncBridge {
             put("base1", st.bases[1] != null)
             put("base2", st.bases[2] != null)
             put("base3", st.bases[3] != null)
+            put("runner1Text", formatRunnerLine(1))
+            put("runner2Text", formatRunnerLine(2))
+            put("runner3Text", formatRunnerLine(3))
             put("batterText", st.currentBatter?.let { "#${it.number} ${it.name}" } ?: "—")
+            put("batterH2hText", h2hSummary.badgeText)
+            put("dueUpText", dueUpLine)
             put("pitcherText", pitcher?.let { "#${it.number} ${it.name}" } ?: "—")
             put("pitches", pStats?.pitches ?: 0)
             put("strikesThrown", pStats?.strikes ?: 0)
@@ -286,6 +337,7 @@ object WearSyncBridge {
             put("lastPlay", st.playLog.lastOrNull()?.summary ?: "Ready for first pitch")
             put("batterTendency", batterTendency)
             put("defenseShiftCue", defenseShiftCue)
+            put("recentPlays", recentPlaysArr)
             put("proTicker", proArr)
         }.toString()
     }

@@ -18,11 +18,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.chadgeist.diamondscorekeeper.ui.DiamondApp
 import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
 import com.chadgeist.diamondscorekeeper.ui.theme.DiamondScorekeeperTheme
+import com.chadgeist.diamondscorekeeper.util.NfcLineupTapManager
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
 
     private val pendingShortcut = MutableStateFlow<String?>(null)
+    private val pendingTapPayload = MutableStateFlow<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,12 +34,21 @@ class MainActivity : ComponentActivity() {
             val vm: DiamondViewModel = viewModel()
             val uiState by vm.state.collectAsStateWithLifecycle()
             val shortcutCmd by pendingShortcut.collectAsStateWithLifecycle()
+            val tapPayload by pendingTapPayload.collectAsStateWithLifecycle()
 
             LaunchedEffect(shortcutCmd, uiState.isReady) {
                 val cmd = shortcutCmd
                 if (!cmd.isNullOrBlank() && uiState.isReady) {
                     vm.handleLauncherShortcut(cmd)
                     pendingShortcut.value = null
+                }
+            }
+
+            LaunchedEffect(tapPayload, uiState.isReady) {
+                val rawTap = tapPayload
+                if (!rawTap.isNullOrBlank() && uiState.isReady) {
+                    vm.importIncomingTapPayload(rawTap)
+                    pendingTapPayload.value = null
                 }
             }
 
@@ -77,6 +88,10 @@ class MainActivity : ComponentActivity() {
         if (extra.isNotBlank()) {
             pendingShortcut.value = extra
             intent?.removeExtra("extra_shortcut")
+        }
+        val nfcPayload = NfcLineupTapManager.extractPayloadFromIntent(intent)
+        if (!nfcPayload.isNullOrBlank()) {
+            pendingTapPayload.value = nfcPayload
         }
     }
 }

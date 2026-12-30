@@ -23,6 +23,12 @@ import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class WearPlayLogItem(
+    val inningBadge: String,
+    val summary: String,
+    val playCode: String = "",
+)
+
 data class WearProTickerGame(
     val awayAbbr: String,
     val awayScore: Int,
@@ -57,7 +63,12 @@ data class WearLiveState(
     val base1: Boolean = false,
     val base2: Boolean = false,
     val base3: Boolean = false,
+    val runner1Text: String = "",
+    val runner2Text: String = "",
+    val runner3Text: String = "",
     val batterText: String = "—",
+    val batterH2hText: String = "",
+    val dueUpText: String = "",
     val pitcherText: String = "—",
     val pitches: Int = 0,
     val strikesThrown: Int = 0,
@@ -70,10 +81,11 @@ data class WearLiveState(
     val dropDeadMin: Int = 0,
     val isClutch: Boolean = false,
     val lastPlay: String = "Tap Sync or use Standalone Mode",
-    // v11.0.0: 3rd-Base Coach Wrist Tendency + Starred Pro MLB/MiLB Wrist Score Ticker
+    // v11.0.0–v22.0.0: 1B/3B Base-Coach Wrist Glance, Rotary Play Log & Starred Pro MLB/MiLB Ticker
     val batterTendency: String = "Attack Strike 1 • Standard Depth",
     val defenseShiftCue: String = "Standard Alignment • Watch 1B Lead",
     val activeCoachSign: String = "4-Seam In",
+    val recentPlays: List<WearPlayLogItem> = emptyList(),
     val proGames: List<WearProTickerGame> = emptyList(),
 )
 
@@ -152,6 +164,25 @@ object WearStateStore {
         return list
     }
 
+    private fun parseRecentPlays(arr: JSONArray?): List<WearPlayLogItem> {
+        if (arr == null) return emptyList()
+        val list = mutableListOf<WearPlayLogItem>()
+        for (i in 0 until arr.length()) {
+            val p = arr.optJSONObject(i) ?: continue
+            val txt = p.optString("txt", "").trim()
+            if (txt.isNotBlank()) {
+                list.add(
+                    WearPlayLogItem(
+                        inningBadge = p.optString("inn", "▲1"),
+                        summary = txt,
+                        playCode = p.optString("code", ""),
+                    )
+                )
+            }
+        }
+        return list
+    }
+
     fun selectCoachWristSign(context: Context, sign: String) {
         buzzTick(context)
         _state.update { it.copy(activeCoachSign = sign) }
@@ -198,7 +229,12 @@ object WearStateStore {
                 base1 = o.optBoolean("base1", false),
                 base2 = o.optBoolean("base2", false),
                 base3 = o.optBoolean("base3", false),
+                runner1Text = o.optString("runner1Text", ""),
+                runner2Text = o.optString("runner2Text", ""),
+                runner3Text = o.optString("runner3Text", ""),
                 batterText = o.optString("batterText", "—"),
+                batterH2hText = o.optString("batterH2hText", ""),
+                dueUpText = o.optString("dueUpText", ""),
                 pitcherText = o.optString("pitcherText", "—"),
                 pitches = o.optInt("pitches", 0),
                 strikesThrown = o.optInt("strikesThrown", 0),
@@ -213,6 +249,7 @@ object WearStateStore {
                 lastPlay = o.optString("lastPlay", ""),
                 batterTendency = o.optString("batterTendency", "Attack Strike 1 • Standard Depth"),
                 defenseShiftCue = o.optString("defenseShiftCue", "Standard Alignment"),
+                recentPlays = parseRecentPlays(o.optJSONArray("recentPlays")),
                 proGames = if (parsedPro.isNotEmpty()) parsedPro else it.proGames,
             )
         }
@@ -432,6 +469,14 @@ object WearStateStore {
             }
         }
 
+        val updatedHistory = if (cmd == "UNDO") {
+            cur.recentPlays.drop(1)
+        } else if (note.isNotBlank() && note != cur.lastPlay) {
+            listOf(WearPlayLogItem("${if (half == "top") "▲" else "▼"}$inn", note)) + cur.recentPlays.take(9)
+        } else {
+            cur.recentPlays
+        }
+
         val candidate = cur.copy(
             standaloneMode = true,
             hasActiveGame = true,
@@ -445,6 +490,7 @@ object WearStateStore {
             pitches = p,
             strikesThrown = stThrown,
             lastPlay = note,
+            recentPlays = updatedHistory,
         )
         val updated = recalcStandalonePitchAlert(context, candidate)
         _state.value = updated
@@ -560,6 +606,8 @@ object WearStateStore {
                     else -> longArrayOf(0, 45)
                 }
                 "BOOTH" -> if (argVal.contains("RUN") && st.awayRuns >= 0) longArrayOf(0, 55, 45, 95) else null
+                "UNDO" -> longArrayOf(0, 42, 45, 22)
+                "REDO" -> longArrayOf(0, 22, 40, 42)
                 else -> null
             }
             if (pattern != null) {

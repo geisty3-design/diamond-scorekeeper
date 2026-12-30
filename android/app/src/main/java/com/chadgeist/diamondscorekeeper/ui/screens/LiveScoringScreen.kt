@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.view.WindowManager
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -61,6 +63,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Nfc
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
@@ -108,6 +111,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -142,6 +146,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.FieldOpsToolkitSheet
 import com.chadgeist.diamondscorekeeper.ui.components.HistoricalPlayEditorSheet
 import com.chadgeist.diamondscorekeeper.ui.components.JerseyAvatarBadge
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
+import com.chadgeist.diamondscorekeeper.ui.components.NfcLineupExchangeSheet
 import com.chadgeist.diamondscorekeeper.ui.components.OpponentScoutingCardSheet
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
@@ -265,6 +270,8 @@ fun LiveScoringScreen(
     var showDefensiveShiftSheet by remember { mutableStateOf(false) }
     var showBullpenHorizonSheet by remember { mutableStateOf(false) }
     var showOpponentRematchSheet by remember { mutableStateOf(false) }
+    var showNfcHandoffSheet by remember { mutableStateOf(false) }
+    var forceSingleColInLandscape by remember { mutableStateOf(false) }
     var liveClockTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     LaunchedEffect(st.isOver, st.firstPitchEpochMs) {
@@ -429,100 +436,11 @@ fun LiveScoringScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        // 0. Unified Live & Scorebook Workspace Switcher
-        SegmentedPillRow(
-            options = listOf(
-                "live" to "⚾ Live Scorepad",
-                "book" to "📖 Book & Recap",
-            ),
-            selected = "live",
-            onSelect = { mode ->
-                if (mode == "book") vm.selectTab(DiamondTab.SCOREBOOK)
-            },
-        )
+    val configuration = LocalConfiguration.current
+    val isWideLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE || configuration.screenWidthDp >= 700
+    val useTwoPaneCockpit = isWideLandscape && !forceSingleColInLandscape
 
-        // 1. Scoring Mode Switcher
-        SegmentedPillRow(
-            options = listOf(
-                "pitch" to "Pitch",
-                "quick" to "Quick",
-                "clicker" to "Clicker",
-                "booth" to "Booth",
-            ),
-            selected = state.scoringMode,
-            onSelect = { vm.setScoringMode(it) },
-        )
-
-        // 2. Clean 6-Essential Action Bar (Zero 12-Pill Scroll Clutter — Everything Else Grouped in Dugout Menu)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SmallActionPill(
-                text = "Undo",
-                icon = Icons.AutoMirrored.Rounded.Undo,
-                enabled = game.events.isNotEmpty(),
-                onClick = { vm.undo() },
-            )
-            SmallActionPill(
-                text = "Redo",
-                icon = Icons.AutoMirrored.Rounded.Redo,
-                enabled = game.redoStack.isNotEmpty(),
-                onClick = { vm.redo() },
-            )
-            if (!st.isOver) {
-                SmallActionPill(
-                    text = if (isVoiceListening) "Listening" else "Voice",
-                    icon = Icons.Rounded.Mic,
-                    containerColor = if (isVoiceListening) OutCrimson else MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = if (isVoiceListening) Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
-                    onClick = {
-                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                            startVoiceCapture()
-                        } else {
-                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    },
-                )
-            }
-            SmallActionPill(
-                text = "Subs",
-                icon = Icons.Rounded.SwapHoriz,
-                onClick = {
-                    initialDefPos = "P"
-                    subsSheetTab = "defense"
-                },
-            )
-            SmallActionPill(
-                text = "Cam",
-                icon = Icons.Rounded.Videocam,
-                onClick = {
-                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                        showBroadcastCam = true
-                    } else {
-                        camPermLauncher.launch(Manifest.permission.CAMERA)
-                    }
-                },
-            )
-            SmallActionPill(
-                text = "Dugout Menu",
-                icon = Icons.Rounded.MoreHoriz,
-                containerColor = Gold400,
-                contentColor = Turf950,
-                onClick = { showToolsDrawer = true },
-            )
-        }
-
+    val renderAlertBanners: @Composable () -> Unit = {
         // Hands-Free Voice Confirmation Pill with 1-Tap Undo
         if (lastVoiceConfirmBanner.isNotBlank()) {
             Surface(
@@ -643,20 +561,9 @@ fun LiveScoringScreen(
                 },
             )
         }
+    }
 
-        // 3. Broadcast Stadium Scoreboard Strip (Photographic Backdrop + TeamCrestBadge + AnimatedScoreNumber)
-        LiveScoreboardCard(
-            st = st,
-            liveCastActive = state.liveCastEnabled,
-            onStampFirstPitch = { vm.stampFirstPitch(reset = false) },
-            onOpenPlateAndClock = {
-                fieldOpsInitialTab = "plate"
-                showFieldOpsToolkit = true
-            },
-            onOpenCastQr = { showCastQrSheet = true },
-        )
-
-        // 4. Pro MLB / MiLB Rules Bar (Pitch Clock, Disengage, Mound Visits, ABS, Replay)
+    val renderProRulesStrip: @Composable () -> Unit = {
         if (st.rules.proRules && !st.isOver) {
             BentoCard(
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -724,8 +631,9 @@ fun LiveScoringScreen(
                 }
             }
         }
+    }
 
-        // 5. Mode-specific Main Body
+    val renderFieldAndScoringPad: @Composable () -> Unit = {
         if (state.scoringMode == "booth") {
             BoothScoreboardBody(st = st, vm = vm)
         } else if (state.scoringMode == "clicker" && !st.isOver) {
@@ -742,32 +650,10 @@ fun LiveScoringScreen(
                 onUndo = { vm.undo() },
             )
         } else {
-            // Broadcast Batter vs Pitcher Matchup Bento Card (with JerseyAvatarBadges)
-            MatchupCard(
-                st = st,
-                pitchRules = state.pitchRules,
-                h2hBadgeText = h2hSummary.badgeText,
-                onOpenBullpen = {
-                    initialDefPos = "P"
-                    subsSheetTab = "defense"
-                },
-                onOpenPinchHitter = {
-                    subsSheetTab = "lineup"
-                },
-                onOpenDugoutScout = {
-                    showScoutSheet = true
-                },
-                onLockPitchThreshold = { pid, locked ->
-                    vm.pushEvent(GameEvent(type = "FINISH_BATTER_LOCK", pitcherId = pid, lockedCount = locked))
-                },
-            )
-
-            // Cross-Game Opponent Scouting & 1B Steal-Threat Tactical Banner
             if (opponentCue.hasAnyCue) {
                 LiveOpponentScoutingBanner(cue = opponentCue)
             }
 
-            // Broadcast Field Diamond with Animated FieldCast Physics, Wind Vector & Floating Runner Pills!
             InteractiveFieldDiamondCard(
                 st = st,
                 showSprayOverlay = showSprayOverlay,
@@ -785,12 +671,11 @@ fun LiveScoringScreen(
                         tap()
                         selectedRunnerBase = baseNum
                     } else {
-                        vm.showToast("${baseNum}B empty — open Tools ⋯ > Situation Override to place a runner")
+                        vm.showToast("${baseNum}B empty — open Dugout Menu > Manual Override to place a runner")
                     }
                 },
             )
 
-            // Active Scoring Pad (Pitch-by-Pitch with MLB Gameday Zone vs Quick At-Bat)
             if (st.isOver) {
                 BentoCard {
                     Text(
@@ -844,8 +729,9 @@ fun LiveScoringScreen(
                 )
             }
         }
+    }
 
-        // 6. Recent Play-by-Play Log
+    val renderPlayByPlayFeed: @Composable () -> Unit = {
         BentoCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -863,7 +749,7 @@ fun LiveScoringScreen(
             }
             if (st.playLog.isEmpty()) {
                 Text(
-                    "First pitch ready — tap a pitch or at-bat outcome above.",
+                    "First pitch ready — tap a pitch or at-bat outcome.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -948,8 +834,259 @@ fun LiveScoringScreen(
                 }
             }
         }
+    }
 
-        Spacer(Modifier.height(86.dp))
+    val renderActionBar: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SmallActionPill(
+                text = "Undo",
+                icon = Icons.AutoMirrored.Rounded.Undo,
+                enabled = game.events.isNotEmpty(),
+                onClick = { vm.undo() },
+            )
+            SmallActionPill(
+                text = "Redo",
+                icon = Icons.AutoMirrored.Rounded.Redo,
+                enabled = game.redoStack.isNotEmpty(),
+                onClick = { vm.redo() },
+            )
+            if (!st.isOver) {
+                SmallActionPill(
+                    text = if (isVoiceListening) "Listening" else "Voice",
+                    icon = Icons.Rounded.Mic,
+                    containerColor = if (isVoiceListening) OutCrimson else MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = if (isVoiceListening) Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
+                    onClick = {
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            startVoiceCapture()
+                        } else {
+                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                )
+            }
+            SmallActionPill(
+                text = "Subs",
+                icon = Icons.Rounded.SwapHoriz,
+                onClick = {
+                    initialDefPos = "P"
+                    subsSheetTab = "defense"
+                },
+            )
+            SmallActionPill(
+                text = "Cam",
+                icon = Icons.Rounded.Videocam,
+                onClick = {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        showBroadcastCam = true
+                    } else {
+                        camPermLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                },
+            )
+            SmallActionPill(
+                text = "Dugout Menu",
+                icon = Icons.Rounded.MoreHoriz,
+                containerColor = Gold400,
+                contentColor = Turf950,
+                onClick = { showToolsDrawer = true },
+            )
+            if (isWideLandscape) {
+                SmallActionPill(
+                    text = if (useTwoPaneCockpit) "1-Col" else "2-Pane Cockpit",
+                    onClick = { forceSingleColInLandscape = !forceSingleColInLandscape },
+                )
+            }
+        }
+    }
+
+    if (useTwoPaneCockpit) {
+        // =====================================================================
+        // v22.0.0 WAVE 5: TWO-PANE LANDSCAPE / TABLET PRESS-BOX COCKPIT CONSOLE
+        // Left: Interactive Field Diamond + Pitch/Outcome Pad
+        // Right: Live Scoreboard + Matchup + Box Score + Pitch Tunnel + Play Log
+        // =====================================================================
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1.06f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        SegmentedPillRow(
+                            options = listOf(
+                                "live" to "⚾ Live",
+                                "book" to "📖 Book",
+                            ),
+                            selected = "live",
+                            onSelect = { mode ->
+                                if (mode == "book") vm.selectTab(DiamondTab.SCOREBOOK)
+                            },
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1.5f)) {
+                        SegmentedPillRow(
+                            options = listOf(
+                                "pitch" to "Pitch",
+                                "quick" to "Quick",
+                                "clicker" to "Click",
+                                "booth" to "Booth",
+                            ),
+                            selected = state.scoringMode,
+                            onSelect = { vm.setScoringMode(it) },
+                        )
+                    }
+                }
+
+                renderActionBar()
+                renderAlertBanners()
+                renderProRulesStrip()
+                renderFieldAndScoringPad()
+                Spacer(Modifier.height(84.dp))
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(0.94f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                LiveScoreboardCard(
+                    st = st,
+                    liveCastActive = state.liveCastEnabled,
+                    onStampFirstPitch = { vm.stampFirstPitch(reset = false) },
+                    onOpenPlateAndClock = {
+                        fieldOpsInitialTab = "plate"
+                        showFieldOpsToolkit = true
+                    },
+                    onOpenCastQr = { showCastQrSheet = true },
+                )
+
+                if (state.scoringMode !in setOf("booth", "clicker") || st.isOver) {
+                    MatchupCard(
+                        st = st,
+                        pitchRules = state.pitchRules,
+                        h2hBadgeText = h2hSummary.badgeText,
+                        onOpenBullpen = {
+                            initialDefPos = "P"
+                            subsSheetTab = "defense"
+                        },
+                        onOpenPinchHitter = {
+                            subsSheetTab = "lineup"
+                        },
+                        onOpenDugoutScout = {
+                            showScoutSheet = true
+                        },
+                        onLockPitchThreshold = { pid, locked ->
+                            vm.pushEvent(GameEvent(type = "FINISH_BATTER_LOCK", pitcherId = pid, lockedCount = locked))
+                        },
+                    )
+                }
+
+                PressBoxMiniBoxAndTunnelCard(st = st)
+                renderPlayByPlayFeed()
+                Spacer(Modifier.height(84.dp))
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // 0. Unified Live & Scorebook Workspace Switcher
+            SegmentedPillRow(
+                options = listOf(
+                    "live" to "⚾ Live Scorepad",
+                    "book" to "📖 Book & Recap",
+                ),
+                selected = "live",
+                onSelect = { mode ->
+                    if (mode == "book") vm.selectTab(DiamondTab.SCOREBOOK)
+                },
+            )
+
+            // 1. Scoring Mode Switcher
+            SegmentedPillRow(
+                options = listOf(
+                    "pitch" to "Pitch",
+                    "quick" to "Quick",
+                    "clicker" to "Clicker",
+                    "booth" to "Booth",
+                ),
+                selected = state.scoringMode,
+                onSelect = { vm.setScoringMode(it) },
+            )
+
+            // 2. Clean 6-Essential Action Bar
+            renderActionBar()
+
+            renderAlertBanners()
+
+            // 3. Broadcast Stadium Scoreboard Strip
+            LiveScoreboardCard(
+                st = st,
+                liveCastActive = state.liveCastEnabled,
+                onStampFirstPitch = { vm.stampFirstPitch(reset = false) },
+                onOpenPlateAndClock = {
+                    fieldOpsInitialTab = "plate"
+                    showFieldOpsToolkit = true
+                },
+                onOpenCastQr = { showCastQrSheet = true },
+            )
+
+            // 4. Pro MLB / MiLB Rules Bar
+            renderProRulesStrip()
+
+            // 5. Mode-specific Main Body
+            if (state.scoringMode !in setOf("booth") && !(state.scoringMode == "clicker" && !st.isOver)) {
+                MatchupCard(
+                    st = st,
+                    pitchRules = state.pitchRules,
+                    h2hBadgeText = h2hSummary.badgeText,
+                    onOpenBullpen = {
+                        initialDefPos = "P"
+                        subsSheetTab = "defense"
+                    },
+                    onOpenPinchHitter = {
+                        subsSheetTab = "lineup"
+                    },
+                    onOpenDugoutScout = {
+                        showScoutSheet = true
+                    },
+                    onLockPitchThreshold = { pid, locked ->
+                        vm.pushEvent(GameEvent(type = "FINISH_BATTER_LOCK", pitcherId = pid, lockedCount = locked))
+                    },
+                )
+            }
+            renderFieldAndScoringPad()
+
+            // 6. Recent Play-by-Play Log
+            renderPlayByPlayFeed()
+
+            Spacer(Modifier.height(86.dp))
+        }
     }
 
     // =========================================================================
@@ -1008,6 +1145,10 @@ fun LiveScoringScreen(
             onOpenUmpireZone = {
                 showToolsDrawer = false
                 showUmpireZoneSheet = true
+            },
+            onOpenNfcHandoff = {
+                showToolsDrawer = false
+                showNfcHandoffSheet = true
             },
             onShareHandoff = {
                 showToolsDrawer = false
@@ -1139,6 +1280,21 @@ fun LiveScoringScreen(
                 vm.pushEvent(GameEvent(type = "DEF_SUB", side = sideKey, defenseMap = nextDef, note = "Bullpen -> $pName"))
             },
             onDismiss = { showBullpenHorizonSheet = false },
+        )
+    }
+
+    if (showNfcHandoffSheet) {
+        val awayTm = state.teams.find { it.id == game.away.teamId }
+        val homeTm = state.teams.find { it.id == game.home.teamId }
+        NfcLineupExchangeSheet(
+            title = "NFC / QR Live Scorekeeper Handoff",
+            outboundHandoffGame = game,
+            awayTeamForHandoff = awayTm,
+            homeTeamForHandoff = homeTm,
+            allowTargetSidePick = false,
+            onHandoffReceived = { rawJson -> vm.importOrMergeGameHandoff(rawJson) },
+            onToast = { vm.showToast(it) },
+            onDismiss = { showNfcHandoffSheet = false },
         )
     }
 
@@ -3521,6 +3677,7 @@ private fun LiveGameToolsSheet(
     onOpenPlateToolkit: () -> Unit,
     onOpenRulesToolkit: () -> Unit,
     onOpenUmpireZone: () -> Unit,
+    onOpenNfcHandoff: () -> Unit,
     onShareHandoff: () -> Unit,
     onStampOrResetClock: () -> Unit,
     onStampWeather: () -> Unit,
@@ -3772,10 +3929,19 @@ private fun LiveGameToolsSheet(
                     Text("Switch to Paper Scorebook, Box & Recap", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
                 }
             }
+            TonalListTile(onClick = onOpenNfcHandoff) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.Nfc, contentDescription = null, tint = Gold400)
+                    Column {
+                        Text("NFC Tap / Offline QR Scorekeeper Handoff", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                        Text("Tap phones or scan QR to hand off the live game book in 2 seconds.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             TonalListTile(onClick = onShareHandoff) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Rounded.Share, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Beam Mid-Game Scorekeeper Handoff (.JSON)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Share Mid-Game Handoff File (.JSON)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
             }
             TonalListTile(onClick = onExportUmpireCard) {
@@ -5405,6 +5571,294 @@ private fun DugoutScoutSheet(
                 Text("Platoon Splits Today", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text("vs Left-Handed Batters: ${scout.vsLeftLine}", style = MaterialTheme.typography.bodySmall)
                 Text("vs Right-Handed Batters: ${scout.vsRightLine}", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+/**
+ * v22.0.0 Wave 5: Press-Box Cockpit Telemetry Console (Right Pane in Two-Pane Landscape / Tablet Mode).
+ * Displays the live Inning-by-Inning Line Score, Current PA Pitch Tunnel Strike-Zone Plot, and Live Box Score.
+ */
+@Composable
+private fun PressBoxMiniBoxAndTunnelCard(st: DerivedGameState) {
+    var boxTab by remember { mutableStateOf("tunnel") } // "tunnel" | "box"
+
+    BentoCard(contentPadding = PaddingValues(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Press-Box Telemetry",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            StatusCapsule(
+                text = "2-PANE COCKPIT",
+                containerColor = Gold400,
+                contentColor = Turf950,
+            )
+        }
+
+        // Live Inning-by-Inning Line Score (1..maxInning | R H E)
+        val totalCols = max(st.regInnings, st.maxInning)
+        TonalListTile {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("CLUB", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(st.away.shortName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
+                    Text(st.home.shortName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
+                }
+                for (inn in 1..totalCols) {
+                    val awayPlayed = inn < st.inning || (inn == st.inning)
+                    val homePlayed = inn < st.inning || (inn == st.inning && st.half == "bottom")
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("$inn", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = if (awayPlayed) "${st.away.inningRuns[inn] ?: 0}" else "·",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (inn == st.inning && st.half == "top") FontWeight.ExtraBold else FontWeight.Normal,
+                            color = if (inn == st.inning && st.half == "top") Gold400 else MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = if (homePlayed) "${st.home.inningRuns[inn] ?: 0}" else "·",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (inn == st.inning && st.half == "bottom") FontWeight.ExtraBold else FontWeight.Normal,
+                            color = if (inn == st.inning && st.half == "bottom") Gold400 else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
+                listOf(
+                    Triple("R", st.away.runs, st.home.runs),
+                    Triple("H", st.away.hits, st.home.hits),
+                    Triple("E", st.away.errors, st.home.errors),
+                ).forEach { (hdr, av, hv) ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(hdr, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.ExtraBold)
+                        Text("$av", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
+                        Text("$hv", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+            }
+        }
+
+        SegmentedPillRow(
+            options = listOf(
+                "tunnel" to "🎯 Pitch Tunnel (${st.currentPaPitches.size})",
+                "box" to "📊 Live Box Score",
+            ),
+            selected = boxTab,
+            onSelect = { boxTab = it },
+        )
+
+        if (boxTab == "tunnel") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // 3x3 Strike Zone + Outer Shadow Frame Canvas
+                Box(
+                    modifier = Modifier
+                        .size(116.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Turf950),
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val w = size.width
+                        val h = size.height
+                        val zLeft = w * 0.20f
+                        val zTop = h * 0.16f
+                        val zW = w * 0.60f
+                        val zH = h * 0.68f
+
+                        drawRect(
+                            color = Color.White.copy(alpha = 0.72f),
+                            topLeft = Offset(zLeft, zTop),
+                            size = Size(zW, zH),
+                            style = Stroke(width = 2.2f),
+                        )
+                        for (i in 1..2) {
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.25f),
+                                start = Offset(zLeft + (zW / 3f) * i, zTop),
+                                end = Offset(zLeft + (zW / 3f) * i, zTop + zH),
+                                strokeWidth = 1.2f,
+                            )
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.25f),
+                                start = Offset(zLeft, zTop + (zH / 3f) * i),
+                                end = Offset(zLeft + zW, zTop + (zH / 3f) * i),
+                                strokeWidth = 1.2f,
+                            )
+                        }
+
+                        fun centerForZone(zone: Int, idx: Int): Offset {
+                            return when (zone) {
+                                in 1..9 -> {
+                                    val r = (zone - 1) / 3
+                                    val c = (zone - 1) % 3
+                                    Offset(
+                                        zLeft + (c + 0.5f) * (zW / 3f),
+                                        zTop + (r + 0.5f) * (zH / 3f),
+                                    )
+                                }
+                                10 -> Offset(w * 0.50f, h * 0.08f) // High Chase
+                                11 -> Offset(w * 0.50f, h * 0.92f) // Low Dirt
+                                12 -> Offset(w * 0.10f, h * 0.50f) // Inside
+                                13 -> Offset(w * 0.90f, h * 0.50f) // Outside
+                                else -> {
+                                    val spread = ((idx % 3) - 1) * 0.14f
+                                    Offset(w * (0.50f + spread), h * 0.50f)
+                                }
+                            }
+                        }
+
+                        var prevPt: Offset? = null
+                        st.currentPaPitches.forEachIndexed { idx, dot ->
+                            val pt = centerForZone(dot.zone, idx)
+                            prevPt?.let { p0 ->
+                                drawLine(
+                                    color = Color.White.copy(alpha = 0.30f),
+                                    start = p0,
+                                    end = pt,
+                                    strokeWidth = 2f,
+                                )
+                            }
+                            prevPt = pt
+                            val dotCol = when (dot.call) {
+                                "BALL" -> BallEmerald
+                                "SWINGING_STRIKE" -> OutCrimson
+                                else -> Gold400
+                            }
+                            drawCircle(color = dotCol, radius = 10f, center = pt)
+                            drawContext.canvas.nativeCanvas.drawText(
+                                "${dot.seqNum}",
+                                pt.x,
+                                pt.y + 4f,
+                                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                    color = android.graphics.Color.BLACK
+                                    textSize = 18f
+                                    typeface = Typeface.DEFAULT_BOLD
+                                    textAlign = Paint.Align.CENTER
+                                },
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (st.currentPaPitches.isEmpty()) {
+                        Text(
+                            text = "Current PA Tunnel Ready",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Tap zones on the Pitch pad to plot live pitch sequencing & velocity.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        st.currentPaPitches.takeLast(5).forEach { dot ->
+                            val callShort = when (dot.call) {
+                                "BALL" -> "Ball"
+                                "SWINGING_STRIKE" -> "Swing"
+                                "FOUL" -> "Foul"
+                                else -> "Called K"
+                            }
+                            val meta = buildList {
+                                add("#${dot.seqNum} $callShort")
+                                if (dot.pitchType.isNotBlank()) add(dot.pitchType)
+                                if (dot.velocityMph > 0) add("${dot.velocityMph} mph")
+                            }.joinToString(" • ")
+                            Text(
+                                text = meta,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            // Live Batting & Pitching Box-Score Console
+            st.currentPitcherStats?.let { ps ->
+                val ipStr = "${ps.outsRecorded / 3}.${ps.outsRecorded % 3}"
+                TonalListTile {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "P: #${ps.number} ${ps.name}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "${ipStr}IP • ${ps.h}H • ${ps.r}R • ${ps.k}K • ${ps.bb}BB • ${ps.pitches}P",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                st.offense.lineup.forEachIndexed { idx, slot ->
+                    val bs = st.offense.batterStats[slot.playerId]
+                    val isUp = slot.playerId == st.currentBatter?.playerId
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isUp) Gold400.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${if (isUp) "▶ " else ""}${idx + 1}. #${slot.number} ${slot.name}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isUp) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            val h = bs?.h ?: 0
+                            val ab = bs?.ab ?: 0
+                            val rbi = bs?.rbi ?: 0
+                            val bb = (bs?.bb ?: 0) + (bs?.ibb ?: 0)
+                            Text(
+                                text = "$h-$ab${if (rbi > 0) " • ${rbi}RBI" else ""}${if (bb > 0) " • ${bb}BB" else ""}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
             }
         }
     }

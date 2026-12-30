@@ -563,15 +563,10 @@ fun DiamondApp(
             when (settingsTab) {
                 "general" -> {
                     TonalListTile {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f),
                             ) {
                                 Icon(
                                     imageVector = if (currentlyDark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
@@ -579,17 +574,43 @@ fun DiamondApp(
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
                                 Column {
-                                    Text("App Theme", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text("Display & 1000-Nit Daylight Theme", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     Text(
-                                        text = "Current: ${state.themeMode.replaceFirstChar { it.uppercase() }}",
+                                        text = "Use ☀️ Bleacher for ultra-high-contrast ink-on-chalk visibility in July sun.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
-                            SmallActionPill(
-                                text = "Cycle Theme",
-                                onClick = { vm.cycleThemeMode() },
+                            SegmentedPillRow(
+                                options = listOf(
+                                    "system" to "Auto",
+                                    "dark" to "OLED",
+                                    "light" to "Turf",
+                                    "bleacher" to "☀️ Bleacher",
+                                ),
+                                selected = state.themeMode,
+                                onSelect = { vm.setThemeMode(it) },
+                            )
+                        }
+                    }
+
+                    TonalListTile {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Blind-Thumb Scoring Haptics & Tones", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Distinct tactile pulses: Ball (soft tick), Strike (double-tap), Hit (rising triple), Out (firm thud), 3rd Out (flip cadence).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            SegmentedPillRow(
+                                options = listOf(
+                                    "off" to "Off",
+                                    "haptic" to "Haptics",
+                                    "haptic_tone" to "Haptic + Tone",
+                                ),
+                                selected = state.hapticProfile,
+                                onSelect = { vm.setHapticProfile(it) },
                             )
                         }
                     }

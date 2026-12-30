@@ -221,6 +221,38 @@ fun parseHexColor(hex: String, fallback: Color = Turf800): Color {
     }.getOrDefault(fallback)
 }
 
+private val NoonBleacherColors = lightColorScheme(
+    primary = Color(0xFF062819),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFD1FAE5),
+    onPrimaryContainer = Color(0xFF02140B),
+    secondary = Color(0xFF92400E),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFFEF08A),
+    onSecondaryContainer = Color(0xFF1C1002),
+    tertiary = Color(0xFF1E3A8A),
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFBFDBFE),
+    onTertiaryContainer = Color(0xFF0B1739),
+    background = Color.White,
+    onBackground = Color.Black,
+    surface = Color.White,
+    onSurface = Color.Black,
+    surfaceVariant = Color(0xFFE2E8F0),
+    onSurfaceVariant = Color(0xFF0F172A),
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFF8FAFC),
+    surfaceContainer = Color(0xFFF1F5F9),
+    surfaceContainerHigh = Color(0xFFE2E8F0),
+    surfaceContainerHighest = Color(0xFFCBD5E1),
+    outline = Color(0xFF0F172A),
+    outlineVariant = Color(0xFF334155),
+    error = Color(0xFF991B1B),
+    onError = Color.White,
+    errorContainer = Color(0xFFFEE2E2),
+    onErrorContainer = Color(0xFF450A0A),
+)
+
 @Composable
 fun DiamondScorekeeperTheme(
     themeMode: String = "system",
@@ -228,6 +260,15 @@ fun DiamondScorekeeperTheme(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
+    if (themeMode == "bleacher") {
+        MaterialTheme(
+            colorScheme = NoonBleacherColors,
+            typography = DiamondTypography,
+            shapes = DiamondShapes,
+            content = content,
+        )
+        return
+    }
     val useDark = when (themeMode) {
         "dark" -> true
         "light" -> false

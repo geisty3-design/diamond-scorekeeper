@@ -12,6 +12,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,12 +42,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -111,7 +116,7 @@ private fun DiamondWearApp(
     ota: WearOtaUiState,
     onKeepAwake: (Boolean) -> Unit,
 ) {
-    val pagerState = rememberPagerState(pageCount = { 7 })
+    val pagerState = rememberPagerState(pageCount = { 8 })
     val scope = rememberCoroutineScope()
 
     Scaffold(
@@ -133,23 +138,24 @@ private fun DiamondWearApp(
                 when (page) {
                     0 -> WristLivePitchPage(st = st)
                     1 -> WristQuickOutcomesPage(st = st)
-                    2 -> WristCoachTendencyPage(st = st)
-                    3 -> WristProMlbTickerPage(st = st)
-                    4 -> WristPitchClockPage(st = st, onKeepAwake = onKeepAwake)
-                    5 -> WristBallparkDjPage(st = st)
+                    2 -> WristBaseCoachGlancePage(st = st, isCurrentPage = pagerState.currentPage == 2)
+                    3 -> WristRotaryPlayLogPage(st = st, isCurrentPage = pagerState.currentPage == 3)
+                    4 -> WristProMlbTickerPage(st = st)
+                    5 -> WristPitchClockPage(st = st, onKeepAwake = onKeepAwake)
+                    6 -> WristBallparkDjPage(st = st)
                     else -> WristModeSettingsPage(st = st, ota = ota)
                 }
             }
 
             // Floating Watch OTA Update Ready Capsule (1-tap jump to OTA Page!)
-            if ((ota.isUpdateAvailable || ota.downloading || ota.installing) && pagerState.currentPage != 6) {
+            if ((ota.isUpdateAvailable || ota.downloading || ota.installing) && pagerState.currentPage != 7) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 18.dp)
                         .clip(CircleShape)
                         .background(GoldAccent)
-                        .clickable { scope.launch { pagerState.animateScrollToPage(6) } }
+                        .clickable { scope.launch { pagerState.animateScrollToPage(7) } }
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
@@ -165,19 +171,19 @@ private fun DiamondWearApp(
                 }
             }
 
-            // Round Bottom 7-Dot Page Indicator inside Pixel Watch 4 bezel
+            // Round Bottom 8-Dot Page Indicator inside Pixel Watch 4 bezel
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                for (i in 0 until 7) {
+                for (i in 0 until 8) {
                     val active = pagerState.currentPage == i
                     Box(
                         modifier = Modifier
-                            .size(if (active) 7.dp else 4.5.dp)
+                            .size(if (active) 6.5.dp else 4.dp)
                             .clip(CircleShape)
                             .background(if (active) GoldAccent else Color.White.copy(alpha = 0.28f)),
                     )
@@ -814,87 +820,335 @@ private fun WristModeSettingsPage(
     }
 }
 
+/**
+ * v22.0.0 Wave 5: Pixel Watch 4 Base-Coach Wrist Glance Card (1B / 3B Coaching Mode)
+ * High-contrast coaching-box view showing Outs, Count, Base-Runner notes, Batter Career H2H, Due-Up & Wrist Signs.
+ */
 @Composable
-private fun WristCoachTendencyPage(st: WearLiveState) {
+private fun WristBaseCoachGlancePage(
+    st: WearLiveState,
+    isCurrentPage: Boolean = false,
+) {
     val context = LocalContext.current
     val listState = rememberScalingLazyListState()
+    val focusRequester = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+    var coachBox by remember { mutableStateOf("3B") } // "1B" | "3B" | "SIGNS"
+
+    LaunchedEffect(isCurrentPage) {
+        if (isCurrentPage) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
+
     val signs = listOf(
         "4-Seam In" to "2-Seam Away",
         "Change Low" to "Curve Dirt",
         "Hold 1B" to "Bunt Wheel",
+        "Green Light" to "Take 1",
     )
 
     ScalingLazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 26.dp, bottom = 28.dp, start = 12.dp, end = 12.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .onRotaryScrollEvent { event ->
+                scope.launch { listState.scrollBy(event.verticalScrollPixels) }
+                true
+            }
+            .focusRequester(focusRequester)
+            .focusable(),
+        contentPadding = PaddingValues(top = 24.dp, bottom = 28.dp, start = 11.dp, end = 11.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf("1B" to "1B Box", "3B" to "3B Box", "SIGNS" to "Signs").forEach { (k, lbl) ->
+                    val active = coachBox == k
+                    WristSmallPill(
+                        label = lbl,
+                        bg = if (active) GoldAccent else TurfSurface,
+                        fg = if (active) TurfBg else Color.White,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            WearStateStore.buzzTick(context)
+                            coachBox = k
+                        },
+                    )
+                }
+            }
+        }
+
+        // High-Contrast Outs + Count + Pitcher Count Bar
+        item {
+            val outBg = when (st.outs) {
+                2 -> OutRed
+                1 -> StrikeGold
+                else -> BallGreen
+            }
+            val outFg = if (st.outs == 2) Color.White else TurfBg
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(TurfCard)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(outBg)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = "${st.outs} OUT${if (st.outs == 1) "" else "S"}",
+                        color = outFg,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+                Text(
+                    text = "${st.balls}-${st.strikes}",
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                    text = "${st.pitches}P",
+                    color = if (st.pitchLevel == "danger") OutRed else GoldAccent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            }
+        }
+
+        if (coachBox != "SIGNS") {
+            // Active Base-Runner Notes for 1B / 3B Coach
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(TurfSurface)
+                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    val r1 = st.runner1Text.ifBlank { if (st.base1) "Occupied" else "—" }
+                    val r2 = st.runner2Text.ifBlank { if (st.base2) "Occupied" else "—" }
+                    val r3 = st.runner3Text.ifBlank { if (st.base3) "Occupied" else "—" }
+                    val ordered = if (coachBox == "1B") {
+                        listOf("1B" to r1, "2B" to r2, "3B" to r3)
+                    } else {
+                        listOf("3B" to r3, "2B" to r2, "1B" to r1)
+                    }
+                    ordered.forEach { (bLbl, rTxt) ->
+                        val onBase = rTxt != "—"
+                        Text(
+                            text = "$bLbl: $rTxt",
+                            color = if (onBase) GoldAccent else MutedMint,
+                            fontSize = if (onBase) 11.sp else 9.5.sp,
+                            fontWeight = if (onBase) FontWeight.ExtraBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            // Batter Career H2H + Spray/Shift Cue + Due-Up Strip
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(TurfCard)
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = st.batterText,
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (st.batterH2hText.isNotBlank()) {
+                        Text(
+                            text = "H2H: ${st.batterH2hText}",
+                            color = BallGreen,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = if (coachBox == "1B") st.defenseShiftCue else st.batterTendency,
+                        color = GoldAccent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (st.dueUpText.isNotBlank()) {
+                        Text(
+                            text = st.dueUpText,
+                            color = MutedMint,
+                            fontSize = 9.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        } else {
+            item {
+                Text(
+                    text = "SIGN: ${st.activeCoachSign.uppercase()}",
+                    color = BallGreen,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            }
+            signs.forEach { (leftSign, rightSign) ->
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        listOf(leftSign, rightSign).forEach { s ->
+                            val active = st.activeCoachSign == s
+                            WristSmallPill(
+                                label = s,
+                                bg = if (active) GoldAccent else TurfSurface,
+                                fg = if (active) TurfBg else Color.White,
+                                modifier = Modifier.weight(1f),
+                                onClick = { WearStateStore.selectCoachWristSign(context, s) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * v22.0.0 Wave 5: Pixel Watch 4 Rotary-Crown Play-by-Play Scroller & Tactile Wrist Undo / Redo.
+ */
+@Composable
+private fun WristRotaryPlayLogPage(
+    st: WearLiveState,
+    isCurrentPage: Boolean = false,
+) {
+    val context = LocalContext.current
+    val listState = rememberScalingLazyListState()
+    val focusRequester = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(isCurrentPage) {
+        if (isCurrentPage) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
+
+    ScalingLazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .onRotaryScrollEvent { event ->
+                scope.launch { listState.scrollBy(event.verticalScrollPixels) }
+                true
+            }
+            .focusRequester(focusRequester)
+            .focusable(),
+        contentPadding = PaddingValues(top = 24.dp, bottom = 28.dp, start = 12.dp, end = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         item {
             Text(
-                text = "3B / DUGOUT TENDENCY",
+                text = "CROWN PLAY LOG",
                 color = GoldAccent,
-                fontSize = 10.sp,
+                fontSize = 10.5.sp,
                 fontWeight = FontWeight.ExtraBold,
             )
         }
+
+        // 1-Tap Tactile Wrist Undo + Redo Row
         item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(TurfCard)
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Text(
-                    text = st.batterText,
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                WristActionButton(
+                    label = "↶ UNDO",
+                    bg = OutRed.copy(alpha = 0.85f),
+                    fg = Color.White,
+                    modifier = Modifier.weight(1.2f),
+                    onClick = { WearStateStore.dispatchAction(context, "UNDO") },
                 )
-                Text(
-                    text = st.batterTendency,
-                    color = GoldAccent,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = st.defenseShiftCue,
-                    color = MutedMint,
-                    fontSize = 10.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                WristActionButton(
+                    label = "↷ REDO",
+                    bg = TurfCard,
+                    fg = GoldAccent,
+                    modifier = Modifier.weight(1f),
+                    onClick = { WearStateStore.dispatchAction(context, "REDO") },
                 )
             }
         }
-        item {
-            Text(
-                text = "WRIST CALL: ${st.activeCoachSign.uppercase()}",
-                color = BallGreen,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.ExtraBold,
-            )
-        }
-        signs.forEach { (leftSign, rightSign) ->
+
+        if (st.recentPlays.isEmpty()) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(TurfCard)
+                        .padding(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    listOf(leftSign, rightSign).forEach { s ->
-                        val active = st.activeCoachSign == s
-                        WristSmallPill(
-                            label = s,
-                            bg = if (active) GoldAccent else TurfSurface,
-                            fg = if (active) TurfBg else Color.White,
+                    Text(
+                        text = st.lastPlay.ifBlank { "No plays logged yet — spin crown as plays stream in." },
+                        color = MutedMint,
+                        fontSize = 10.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        } else {
+            st.recentPlays.forEachIndexed { idx, item ->
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(if (idx == 0) Color(0xFF1F3F2E) else TurfCard)
+                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = item.inningBadge,
+                            color = GoldAccent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        Text(
+                            text = item.summary,
+                            color = Color.White,
+                            fontSize = 10.5.sp,
+                            fontWeight = if (idx == 0) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
-                            onClick = { WearStateStore.selectCoachWristSign(context, s) },
                         )
                     }
                 }
