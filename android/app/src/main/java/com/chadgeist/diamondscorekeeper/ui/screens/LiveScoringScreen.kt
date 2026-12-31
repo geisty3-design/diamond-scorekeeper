@@ -4717,6 +4717,7 @@ private fun RunnerActionSheet(
  * Unified Substitutions Bottom Sheet combining Mound/Defense swaps & Lineup/Pinch-Hitter subs
  * with v19.0.0 Rulebook Re-Entry Guardrails & 1-tap Bullpen Warmup Horizon!
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SubstitutionsSheet(
     game: GameModel,
