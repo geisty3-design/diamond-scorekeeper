@@ -167,8 +167,11 @@ object ScoreEngine {
         // IntArray(4): [ab, h, k, bb]
         val pitcherVsLeft = mutableMapOf<String, IntArray>()
         val pitcherVsRight = mutableMapOf<String, IntArray>()
-        var isOver = false
-        var endReason = ""
+        val isSummaryBoxImport = game.rules.seasonTag == "Imported Box Score" ||
+            game.id.startsWith("imp_") ||
+            game.id.startsWith("gm_imp_")
+        var isOver = isSummaryBoxImport && game.status == "final"
+        var endReason = if (isOver) "Final" else ""
 
         val fairPlayCredited = mutableSetOf<String>()
         val extraResourcesGranted = mutableSetOf<Int>()
