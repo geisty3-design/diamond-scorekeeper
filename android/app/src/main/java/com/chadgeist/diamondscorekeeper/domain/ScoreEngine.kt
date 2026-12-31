@@ -2872,7 +2872,7 @@ object ScoreEngine {
 
     fun moundDistanceFeet(sport: String, presetId: String): Double = when {
         sport == "softball" && (presetId.contains("8u") || presetId.contains("10u")) -> 35.0
-        sport == "softball" && presetId.contains("12u") -> 40.0
+        sport == "softball" && presetId == "sb-12u-rec" -> 40.0
         sport == "softball" -> 43.0
         presetId in setOf("bb-ll-majors", "bb-8u-coach", "bb-8u-cp", "bb-cal-ripken-4660") -> 46.0
         presetId.contains("5070") || presetId.contains("50") || presetId == "bb-pony-bronco" -> 50.0
