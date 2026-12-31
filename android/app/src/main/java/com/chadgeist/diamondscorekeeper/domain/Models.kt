@@ -22,6 +22,9 @@ data class PlayerModel(
     val bestHomeToFirstSec: Double = 0.0,
     val bestPopTimeSec: Double = 0.0,
     val bestSixtyYdSec: Double = 0.0,
+    // v26.0.0 Wave 9: Multi-Split Base-Running Personal Bests (1B->3B & Home->Home)
+    val bestFirstToThirdSec: Double = 0.0,
+    val bestHomeToHomeSec: Double = 0.0,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -41,6 +44,8 @@ data class PlayerModel(
         if (bestHomeToFirstSec > 0.0) put("bestHomeToFirstSec", bestHomeToFirstSec)
         if (bestPopTimeSec > 0.0) put("bestPopTimeSec", bestPopTimeSec)
         if (bestSixtyYdSec > 0.0) put("bestSixtyYdSec", bestSixtyYdSec)
+        if (bestFirstToThirdSec > 0.0) put("bestFirstToThirdSec", bestFirstToThirdSec)
+        if (bestHomeToHomeSec > 0.0) put("bestHomeToHomeSec", bestHomeToHomeSec)
     }
 
     companion object {
@@ -62,6 +67,8 @@ data class PlayerModel(
             bestHomeToFirstSec = o.optDouble("bestHomeToFirstSec", 0.0),
             bestPopTimeSec = o.optDouble("bestPopTimeSec", 0.0),
             bestSixtyYdSec = o.optDouble("bestSixtyYdSec", 0.0),
+            bestFirstToThirdSec = o.optDouble("bestFirstToThirdSec", 0.0),
+            bestHomeToHomeSec = o.optDouble("bestHomeToHomeSec", 0.0),
         )
     }
 }
@@ -2328,4 +2335,154 @@ data class ScorebookAuditReport(
     val inningRows: List<ScorebookInningAuditRow>,
     val protestMarkers: List<String>,
     val shareableSummaryText: String,
+)
+
+// =============================================================================
+// v26.0.0 WAVE 9: MERIT BADGE WORKBOOK, VOLUNTEER DUTY ROSTER & GEAR INVENTORY
+// =============================================================================
+
+data class MeritBadgeRequirementDef(
+    val id: String,
+    val code: String,
+    val title: String,
+    val detail: String,
+)
+
+data class MeritBadgeWorkbookRecord(
+    val id: String,
+    val scoutName: String,
+    val unitLabel: String = "Frontier District",
+    val badgeType: String = "SPORTS", // "SPORTS" | "ATHLETICS"
+    val completedReqIds: Set<String> = emptySet(),
+    val counselorName: String = "Chad Geist",
+    val counselorNotes: String = "",
+    val updatedDate: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("scoutName", scoutName)
+        put("unitLabel", unitLabel)
+        put("badgeType", badgeType)
+        put("completedReqIds", JSONArray().apply { completedReqIds.forEach { put(it) } })
+        put("counselorName", counselorName)
+        if (counselorNotes.isNotEmpty()) put("counselorNotes", counselorNotes)
+        if (updatedDate.isNotEmpty()) put("updatedDate", updatedDate)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): MeritBadgeWorkbookRecord {
+            val arr = o.optJSONArray("completedReqIds") ?: JSONArray()
+            val reqs = (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }.toSet()
+            return MeritBadgeWorkbookRecord(
+                id = o.optString("id", "mb_${System.nanoTime()}"),
+                scoutName = o.optString("scoutName", ""),
+                unitLabel = o.optString("unitLabel", "Frontier District"),
+                badgeType = o.optString("badgeType", "SPORTS"),
+                completedReqIds = reqs,
+                counselorName = o.optString("counselorName", "Chad Geist"),
+                counselorNotes = o.optString("counselorNotes", ""),
+                updatedDate = o.optString("updatedDate", ""),
+            )
+        }
+    }
+}
+
+data class GamedayVolunteerRoster(
+    val id: String,
+    val teamId: String = "",
+    val teamName: String,
+    val gameDate: String,
+    val opponentAndVenue: String,
+    val assignments: Map<String, String> = emptyMap(), // role -> volunteer name
+    val notes: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("teamId", teamId)
+        put("teamName", teamName)
+        put("gameDate", gameDate)
+        put("opponentAndVenue", opponentAndVenue)
+        put("assignments", JSONObject().apply { assignments.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) } })
+        if (notes.isNotEmpty()) put("notes", notes)
+    }
+
+    companion object {
+        val STANDARD_ROLES = listOf(
+            "Official Pitch Counter",
+            "Diamond App / Scorebook",
+            "Press-Box Scoreboard / PA",
+            "1B Base Coach",
+            "3B Base Coach",
+            "Dugout Safety & Bat Rack",
+            "Cooler & Hydration",
+        )
+
+        fun fromJson(o: JSONObject): GamedayVolunteerRoster {
+            val aObj = o.optJSONObject("assignments")
+            val map = linkedMapOf<String, String>()
+            aObj?.keys()?.forEach { k ->
+                val v = aObj.optString(k, "").trim()
+                if (v.isNotBlank()) map[k] = v
+            }
+            return GamedayVolunteerRoster(
+                id = o.optString("id", "vol_${System.nanoTime()}"),
+                teamId = o.optString("teamId", ""),
+                teamName = o.optString("teamName", ""),
+                gameDate = o.optString("gameDate", ""),
+                opponentAndVenue = o.optString("opponentAndVenue", ""),
+                assignments = map,
+                notes = o.optString("notes", ""),
+            )
+        }
+    }
+}
+
+data class EquipmentCheckoutItem(
+    val id: String,
+    val teamId: String = "",
+    val teamShort: String = "",
+    val category: String, // "Jersey / Uniform", "Batting Helmet", "Catcher's Gear", "Team Bat / Bag"
+    val itemLabel: String,
+    val numberOrSize: String = "",
+    val assignedToName: String,
+    val checkedOutDate: String,
+    val returnedDate: String = "",
+    val conditionNote: String = "",
+) {
+    val isReturned: Boolean
+        get() = returnedDate.isNotBlank()
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("teamId", teamId)
+        put("teamShort", teamShort)
+        put("category", category)
+        put("itemLabel", itemLabel)
+        if (numberOrSize.isNotEmpty()) put("numberOrSize", numberOrSize)
+        put("assignedToName", assignedToName)
+        put("checkedOutDate", checkedOutDate)
+        if (returnedDate.isNotEmpty()) put("returnedDate", returnedDate)
+        if (conditionNote.isNotEmpty()) put("conditionNote", conditionNote)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject) = EquipmentCheckoutItem(
+            id = o.optString("id", "eq_${System.nanoTime()}"),
+            teamId = o.optString("teamId", ""),
+            teamShort = o.optString("teamShort", ""),
+            category = o.optString("category", "Jersey / Uniform"),
+            itemLabel = o.optString("itemLabel", ""),
+            numberOrSize = o.optString("numberOrSize", ""),
+            assignedToName = o.optString("assignedToName", ""),
+            checkedOutDate = o.optString("checkedOutDate", ""),
+            returnedDate = o.optString("returnedDate", ""),
+            conditionNote = o.optString("conditionNote", ""),
+        )
+    }
+}
+
+data class EquipmentInventorySummary(
+    val totalItems: Int,
+    val checkedOutActiveCount: Int,
+    val returnedCount: Int,
 )

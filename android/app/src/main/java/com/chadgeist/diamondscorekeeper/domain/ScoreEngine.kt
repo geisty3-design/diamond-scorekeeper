@@ -7748,4 +7748,97 @@ object ScoreEngine {
             shareableSummaryText = shareText,
         )
     }
+
+    // =========================================================================
+    // v26.0.0 WAVE 9: PROTECTED-DAY 60/90-MIN PRACTICE TEMPLATES, VOLUNTEER
+    //                 DUTY ROSTER FORMATTER (ZERO CALENDAR WRITES) & GEAR AUDIT
+    // =========================================================================
+
+    fun buildPresetPracticeScript(
+        templateCode: String, // "60_INFIELD_CUTOFFS" | "90_FOUR_STATION" | "60_FASTPITCH_SHORT"
+        proposedDateIso: String = todayIso(),
+    ): PracticePlanScript {
+        val safeOpenDate = nextOpenPracticeDate(proposedDateIso)
+        val ts = System.currentTimeMillis()
+        return when (templateCode) {
+            "90_FOUR_STATION" -> PracticePlanScript(
+                id = "prac_${ts}_90",
+                title = "90-Min 4-Station Rotation (IF • Cutoffs • Cage • Situational)",
+                date = safeOpenDate,
+                blocks = listOf(
+                    PracticeStationBlock("blk_${ts}_1", "Dynamic Warmup & Arm-Care Progression", 12, "Hip mobility, 4-seam chest-high catch, long toss"),
+                    PracticeStationBlock("blk_${ts}_2", "Station 1: Infield Footwork & 1B Feeds", 16, "Pre-pitch hop, glove out front, P covering 1B"),
+                    PracticeStationBlock("blk_${ts}_3", "Station 2: Outfield Drops & Tandem Relays", 16, "First step drop, hit lead cutoff chest-high"),
+                    PracticeStationBlock("blk_${ts}_4", "Station 3: Cage BP & 2-Strike Approach", 16, "Middle-away line drives & situational runner-on-3B"),
+                    PracticeStationBlock("blk_${ts}_5", "Station 4: Battery Bullpen & Pop-Time Reps", 15, "Target-spot fastballs & quick catcher footwork to 2B"),
+                    PracticeStationBlock("blk_${ts}_6", "Team Cutoffs, Bunt Wheel & Base-Running Splits", 15, "Live 9-position communication & Home-to-1B / 1B-to-3B sprints"),
+                ),
+            )
+            "60_FASTPITCH_SHORT" -> PracticePlanScript(
+                id = "prac_${ts}_fp60",
+                title = "60-Min Fastpitch Slap, Bunt & Circle Defense",
+                date = safeOpenDate,
+                blocks = listOf(
+                    PracticeStationBlock("blk_${ts}_1", "Dynamic Warmup & Overhand Throwing", 10, "Quick release & 60-ft accuracy"),
+                    PracticeStationBlock("blk_${ts}_2", "Corners Crash: Bounce Slap, Drag & Bunt Wheel", 18, "1B/3B read hands, 2B covers 1B, SS covers 2B/3B"),
+                    PracticeStationBlock("blk_${ts}_3", "Circle Pitching Spots & Look-Back Drill", 18, "Rise/Drop/Change spots + controlling runner leads"),
+                    PracticeStationBlock("blk_${ts}_4", "Home-to-1B Beat-Time & First-to-Third Reads", 14, "Aggressive turns & dirt-ball reads"),
+                ),
+            )
+            else -> PracticePlanScript(
+                id = "prac_${ts}_60",
+                title = "60-Min Game-Prep Infield, Cutoffs & Situational",
+                date = safeOpenDate,
+                blocks = listOf(
+                    PracticeStationBlock("blk_${ts}_1", "Dynamic Warmup & Throwing Progression", 10, "Active feet & chest-high targets"),
+                    PracticeStationBlock("blk_${ts}_2", "Infield / Outfield 2-Station Split", 18, "Grounder footwork + OF gap angles"),
+                    PracticeStationBlock("blk_${ts}_3", "9-Position Cutoffs, Relays & 1st-and-3rd Defense", 18, "Every player moving & backing up a base on every ball"),
+                    PracticeStationBlock("blk_${ts}_4", "Live 2-Strike Situational & Base-Running Reads", 14, "Move runners & sprint through 1B"),
+                ),
+            )
+        }
+    }
+
+    /**
+     * Formats a plain-English Gameday Dugout & Press-Box Volunteer Duty Roster message
+     * in Chad's grounded first-person coach voice for BAND / SMS (strictly ZERO calendar writes!).
+     */
+    fun formatVolunteerDutyRosterMessage(roster: GamedayVolunteerRoster): String = buildString {
+        appendLine("⚾ ${roster.teamName.uppercase(Locale.US)} — GAMEDAY VOLUNTEER CREW")
+        appendLine("Date: ${roster.gameDate}${if (roster.opponentAndVenue.isNotBlank()) " • ${roster.opponentAndVenue}" else ""}")
+        appendLine()
+        appendLine("Hey families — here's our dugout and press-box crew lineup so everything runs smooth at the field:")
+        val filled = GamedayVolunteerRoster.STANDARD_ROLES.mapNotNull { role ->
+            roster.assignments[role]?.trim()?.takeIf { it.isNotBlank() }?.let { role to it }
+        } + roster.assignments.entries
+            .filter { it.key !in GamedayVolunteerRoster.STANDARD_ROLES && it.value.isNotBlank() }
+            .map { it.key to it.value.trim() }
+
+        if (filled.isEmpty()) {
+            appendLine("• Open volunteer spots — reply in the thread if you can grab Pitch Count, Scoreboard, or Dugout Gate!")
+        } else {
+            filled.forEach { (role, volunteer) ->
+                appendLine("• $role: $volunteer")
+            }
+        }
+        if (roster.notes.isNotBlank()) {
+            appendLine()
+            appendLine("Notes: ${roster.notes.trim()}")
+        }
+        appendLine()
+        append("Appreciate everyone pitching in for the kids — let's have a great game!")
+    }
+
+    fun summarizeEquipmentInventory(
+        items: List<EquipmentCheckoutItem>,
+        teamIdFilter: String = "",
+    ): EquipmentInventorySummary {
+        val scoped = if (teamIdFilter.isBlank()) items else items.filter { it.teamId == teamIdFilter }
+        val returned = scoped.count { it.isReturned }
+        return EquipmentInventorySummary(
+            totalItems = scoped.size,
+            checkedOutActiveCount = scoped.size - returned,
+            returnedCount = returned,
+        )
+    }
 }

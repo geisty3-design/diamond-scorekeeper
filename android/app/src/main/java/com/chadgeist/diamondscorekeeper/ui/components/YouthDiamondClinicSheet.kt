@@ -1,12 +1,10 @@
 package com.chadgeist.diamondscorekeeper.ui.components
 
 import android.content.Intent
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,7 +14,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,6 +32,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.chadgeist.diamondscorekeeper.domain.FieldOpsReference
+import com.chadgeist.diamondscorekeeper.domain.MeritBadgeWorkbookRecord
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.domain.YouthSkillProgressEntry
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
@@ -39,6 +41,7 @@ import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
 import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
+import com.chadgeist.diamondscorekeeper.util.MeritBadgeWorkbookExporter
 
 private data class DiamondFlashcard(
     val id: String,
@@ -76,7 +79,7 @@ private val YOUTH_TEACHING_FLASHCARDS = listOf(
         id = "fc_cutoff",
         badge = "RELAYS",
         question = "Single to RF with a runner on 1B advancing toward 3B — who is the cutoff and where do they line up?",
-        coachingAnswer = "First baseman (or SS depending on league system) lines up directly on a straight string between the RF and 3B about 45–60 feet in front of 3B, hands up calling 'BALL! BALL!' while P backs up behind 3B.",
+        coachingAnswer = "Shortstop (or 1B depending on league system) lines up directly on a straight string between the RF and 3B about 45–60 feet in front of 3B, hands up calling 'BALL! BALL!' while P backs up behind 3B.",
     ),
     DiamondFlashcard(
         id = "fc_pitcher_cover",
@@ -96,38 +99,267 @@ private val SCOUT_LAW_DIAMOND_POINTS = listOf(
 )
 
 /**
- * v17.0.0: Youth Teaching & Scouting America Sports / Athletics Diamond Clinic Sheet.
- * Aligned with the Scout Oath & Scout Law, starting with 0 synthetic progress logs,
- * and strictly respecting Chad's Protected Days (Wed Roundtable, Thu Scouts, Fri Rest, Sun Family).
+ * v26.0.0 Wave 9: Complete Scouting America Sports & Athletics Merit Badge Counselor Workbook,
+ * Youth Diamond Sportsmanship Code, Situational IQ Flashcards & Real Open-Day Skill Progress Log.
+ * Strictly respects Chad's Protected Days (Wed Roundtable, Thu Scouts, Fri Rest, Sun Family).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun YouthDiamondClinicSheet(
     progressLogs: List<YouthSkillProgressEntry>,
+    meritRecords: List<MeritBadgeWorkbookRecord> = emptyList(),
     onSaveProgress: (YouthSkillProgressEntry) -> Unit,
     onDeleteProgress: (String) -> Unit,
+    onSaveMeritRecord: (MeritBadgeWorkbookRecord) -> Unit = {},
+    onDeleteMeritRecord: (String) -> Unit = {},
     onToast: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    var tab by remember { mutableStateOf("code") } // "code" | "flashcards" | "progress"
+    var tab by remember { mutableStateOf("merit") } // "merit" | "code" | "flashcards" | "progress"
 
     ProBottomSheet(
-        title = "Youth Diamond Clinic & Merit Workbook",
-        subtitle = "Sportsmanship Code, Situational IQ Flashcards & Real Baseline-to-Goal Skill Log.",
+        title = "Scouting America Merit Workbook & Youth Clinic",
+        subtitle = "Sports & Athletics Merit Badge Counselor Tracker (.PDF) • Scout Law Code • Open-Day Skill Log",
         onDismiss = onDismiss,
     ) {
         SegmentedPillRow(
             options = listOf(
-                "code" to "Diamond Code",
-                "flashcards" to "IQ Cards",
+                "merit" to "Merit Badge",
                 "progress" to "Skill Log (${progressLogs.size})",
+                "code" to "Code",
+                "flashcards" to "IQ Cards",
             ),
             selected = tab,
             onSelect = { tab = it },
         )
 
         when (tab) {
+            "merit" -> {
+                var badgeType by remember { mutableStateOf("SPORTS") } // "SPORTS" | "ATHLETICS"
+                var activeRecordId by remember { mutableStateOf("") }
+                var scoutName by remember { mutableStateOf("") }
+                var unitLabel by remember { mutableStateOf("Frontier District") }
+                var counselorName by remember { mutableStateOf("Chad Geist") }
+                var counselorNotes by remember { mutableStateOf("") }
+                var reviewDate by remember { mutableStateOf(ScoreEngine.nextOpenPracticeDate(ScoreEngine.todayIso())) }
+                var checkedIds by remember { mutableStateOf(emptySet<String>()) }
+
+                val reqDefs = if (badgeType == "ATHLETICS") {
+                    FieldOpsReference.ATHLETICS_MERIT_BADGE_REQUIREMENTS
+                } else {
+                    FieldOpsReference.SPORTS_MERIT_BADGE_REQUIREMENTS
+                }
+                val doneCnt = reqDefs.count { it.id in checkedIds }
+
+                SegmentedPillRow(
+                    options = listOf(
+                        "SPORTS" to "Sports Merit Badge",
+                        "ATHLETICS" to "Athletics Merit Badge",
+                    ),
+                    selected = badgeType,
+                    onSelect = { badgeType = it },
+                )
+
+                // Saved Workbooks Switcher
+                val matchingWorkbooks = remember(meritRecords, badgeType) {
+                    meritRecords.filter { it.badgeType.equals(badgeType, ignoreCase = true) }
+                }
+                if (matchingWorkbooks.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FilterChip(
+                            selected = activeRecordId.isBlank(),
+                            onClick = {
+                                activeRecordId = ""
+                                scoutName = ""
+                                counselorNotes = ""
+                                checkedIds = emptySet()
+                            },
+                            label = { Text("+ New Scout") },
+                        )
+                        matchingWorkbooks.forEach { rec ->
+                            FilterChip(
+                                selected = activeRecordId == rec.id,
+                                onClick = {
+                                    activeRecordId = rec.id
+                                    scoutName = rec.scoutName
+                                    unitLabel = rec.unitLabel
+                                    counselorName = rec.counselorName
+                                    counselorNotes = rec.counselorNotes
+                                    reviewDate = ScoreEngine.nextOpenPracticeDate(rec.updatedDate.ifBlank { ScoreEngine.todayIso() })
+                                    checkedIds = rec.completedReqIds
+                                },
+                                label = { Text("${rec.scoutName} (${rec.completedReqIds.size}/${reqDefs.size})") },
+                            )
+                        }
+                    }
+                }
+
+                TonalListTile {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Counselor Review Sheet ($doneCnt / ${reqDefs.size} Complete)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        StatusCapsule(
+                            text = "OPEN DAYS ONLY",
+                            containerColor = BallEmerald,
+                            contentColor = Turf950,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ModernTextField(
+                            value = scoutName,
+                            onValueChange = { scoutName = it },
+                            label = "Scout Name",
+                            modifier = Modifier.weight(1f),
+                        )
+                        ModernTextField(
+                            value = unitLabel,
+                            onValueChange = { unitLabel = it },
+                            label = "Troop / District",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ModernTextField(
+                            value = counselorName,
+                            onValueChange = { counselorName = it },
+                            label = "Counselor",
+                            modifier = Modifier.weight(1f),
+                        )
+                        DatePickerPillField(
+                            label = "Open Review Date",
+                            dateIso = reviewDate,
+                            onDateSelected = { picked ->
+                                val shifted = ScoreEngine.nextOpenPracticeDate(picked)
+                                if (shifted != picked) {
+                                    onToast("Protected Wed/Thu/Fri/Sun day — shifted to $shifted")
+                                }
+                                reviewDate = shifted
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                reqDefs.forEach { req ->
+                    val isDone = req.id in checkedIds
+                    TonalListTile(
+                        onClick = {
+                            checkedIds = if (isDone) checkedIds - req.id else checkedIds + req.id
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Checkbox(
+                                checked = isDone,
+                                onCheckedChange = { on ->
+                                    checkedIds = if (on) checkedIds + req.id else checkedIds - req.id
+                                },
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${req.code} — ${req.title}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                                Text(
+                                    text = req.detail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                ModernTextField(
+                    value = counselorNotes,
+                    onValueChange = { counselorNotes = it },
+                    label = "Counselor Review Notes (Sportsmanship, Effort & Next Steps)",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    ExpressivePrimaryButton(
+                        text = "Save Workbook",
+                        icon = Icons.Rounded.CheckCircle,
+                        enabled = scoutName.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            val id = activeRecordId.ifBlank { "mb_${System.currentTimeMillis()}" }
+                            activeRecordId = id
+                            onSaveMeritRecord(
+                                MeritBadgeWorkbookRecord(
+                                    id = id,
+                                    scoutName = scoutName.trim(),
+                                    unitLabel = unitLabel.trim().ifBlank { "Frontier District" },
+                                    badgeType = badgeType,
+                                    completedReqIds = checkedIds,
+                                    counselorName = counselorName.trim().ifBlank { "Chad Geist" },
+                                    counselorNotes = counselorNotes.trim(),
+                                    updatedDate = ScoreEngine.nextOpenPracticeDate(reviewDate),
+                                )
+                            )
+                        },
+                    )
+                    ExpressivePrimaryButton(
+                        text = "Export .PDF",
+                        icon = Icons.Rounded.PictureAsPdf,
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            val rec = MeritBadgeWorkbookRecord(
+                                id = activeRecordId.ifBlank { "mb_pdf" },
+                                scoutName = scoutName.trim().ifBlank { "Scout" },
+                                unitLabel = unitLabel.trim().ifBlank { "Frontier District" },
+                                badgeType = badgeType,
+                                completedReqIds = checkedIds,
+                                counselorName = counselorName.trim().ifBlank { "Chad Geist" },
+                                counselorNotes = counselorNotes.trim(),
+                                updatedDate = ScoreEngine.nextOpenPracticeDate(reviewDate),
+                            )
+                            if (scoutName.isNotBlank()) {
+                                onSaveMeritRecord(rec)
+                            }
+                            MeritBadgeWorkbookExporter.generateAndShareWorkbookPdf(
+                                context = context,
+                                record = rec,
+                                skillLogs = progressLogs,
+                            ).onFailure { onToast("PDF export error: ${it.message}") }
+                        },
+                    )
+                }
+
+                if (activeRecordId.isNotBlank()) {
+                    SmallActionPill(
+                        text = "Delete Selected Workbook",
+                        icon = Icons.Rounded.Delete,
+                        containerColor = OutCrimson.copy(alpha = 0.18f),
+                        contentColor = OutCrimson,
+                        onClick = {
+                            onDeleteMeritRecord(activeRecordId)
+                            activeRecordId = ""
+                            scoutName = ""
+                            checkedIds = emptySet()
+                        },
+                    )
+                }
+            }
+
             "code" -> {
                 ExpressiveHeroCard(useMacroBaseballPhoto = true) {
                     StatusCapsule(
@@ -224,7 +456,10 @@ fun YouthDiamondClinicSheet(
 
             else -> {
                 val categories = listOf(
-                    "Sprint (60-Yd / H-1B)",
+                    "Home→1B Split",
+                    "1B→3B Split",
+                    "Home→Home 4-Base",
+                    "60-Yd Dash",
                     "Throwing Accuracy",
                     "Fielding Clean Reps",
                     "Conditioning / Push-Ups",
@@ -237,41 +472,12 @@ fun YouthDiamondClinicSheet(
                 var latestVal by remember { mutableStateOf("") }
                 var goalNote by remember { mutableStateOf("") }
 
-                val protectedWarning = remember(baseDate, latestDate) {
-                    ScoreEngine.isProtectedScheduleDay(latestDate) ?: ScoreEngine.isProtectedScheduleDay(baseDate)
-                }
-
                 TonalListTile {
                     Text(
-                        text = "Log Real Baseline → Current Skill Progress",
+                        text = "Log Real Baseline → Current Skill Progress (Open Days Only)",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.ExtraBold,
                     )
-
-                    if (protectedWarning != null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Protected Day ($protectedWarning) — keep Wed/Thu/Fri/Sun clear!",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = OutCrimson,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.weight(1f),
-                            )
-                            SmallActionPill(
-                                text = "Shift Open Day",
-                                containerColor = Gold400,
-                                contentColor = Turf950,
-                                onClick = {
-                                    baseDate = ScoreEngine.nextOpenPracticeDate(baseDate)
-                                    latestDate = ScoreEngine.nextOpenPracticeDate(latestDate)
-                                },
-                            )
-                        }
-                    }
 
                     ModernTextField(
                         value = athleteName,
@@ -334,9 +540,6 @@ fun YouthDiamondClinicSheet(
                                 onToast("Enter athlete name and real baseline measurement")
                                 return@ExpressivePrimaryButton
                             }
-                            if (ScoreEngine.isProtectedScheduleDay(baseDate) != null || ScoreEngine.isProtectedScheduleDay(latestDate) != null) {
-                                onToast("Shifted off protected Wed/Thu/Fri/Sun day automatically")
-                            }
                             onSaveProgress(
                                 YouthSkillProgressEntry(
                                     id = "sk_${System.currentTimeMillis()}",
@@ -360,7 +563,7 @@ fun YouthDiamondClinicSheet(
                 if (progressLogs.isEmpty()) {
                     TonalListTile {
                         Text(
-                            text = "0 skill entries logged yet — record an athlete's real Day-1 baseline above to track improvement over the season.",
+                            text = "0 skill entries logged yet — record an athlete's real Day-1 baseline above (or from Speed Lab) to track improvement over the season.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

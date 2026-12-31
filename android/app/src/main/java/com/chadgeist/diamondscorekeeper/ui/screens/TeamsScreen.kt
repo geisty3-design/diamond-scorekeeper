@@ -99,6 +99,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.DatePickerPillField
 import com.chadgeist.diamondscorekeeper.ui.components.DefensiveRotationSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
+import com.chadgeist.diamondscorekeeper.ui.components.FieldOpsToolkitSheet
 import com.chadgeist.diamondscorekeeper.ui.components.LineupOptimizerSheet
 import com.chadgeist.diamondscorekeeper.ui.components.LocalDivisionStandingsSheet
 import com.chadgeist.diamondscorekeeper.ui.components.MechanicsTelestratorSheet
@@ -118,6 +119,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.TeamColorSwatchPicker
 import com.chadgeist.diamondscorekeeper.ui.components.TeamCrestBadge
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
 import com.chadgeist.diamondscorekeeper.ui.components.TryoutAndDraftSheet
+import com.chadgeist.diamondscorekeeper.ui.components.VolunteerAndGearInventorySheet
 import com.chadgeist.diamondscorekeeper.ui.components.YouthDiamondClinicSheet
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.ClayDirt
@@ -185,6 +187,9 @@ fun TeamsScreen(
     var showRematchScoutCard by remember { mutableStateOf(false) }
     var showMultiTeamArmMonitor by remember { mutableStateOf(false) }
     var showDivisionStandingsLedger by remember { mutableStateOf(false) }
+    var showCutoffsChalkboard by remember { mutableStateOf(false) }
+    var showVolunteerAndGearSheet by remember { mutableStateOf(false) }
+    var volunteerAndGearInitialTab by remember { mutableStateOf("volunteers") }
     var tradingCardInitialPlayerId by remember { mutableStateOf("") }
     var showTradingCardStudio by remember { mutableStateOf(false) }
 
@@ -570,6 +575,8 @@ fun TeamsScreen(
                                                 )
                                                 val splitNote = when {
                                                     pl.bestHomeToFirstSec > 0.0 -> "H→1B %.2fs".format(Locale.US, pl.bestHomeToFirstSec)
+                                                    pl.bestFirstToThirdSec > 0.0 -> "1B→3B %.2fs".format(Locale.US, pl.bestFirstToThirdSec)
+                                                    pl.bestHomeToHomeSec > 0.0 -> "H→H %.2fs".format(Locale.US, pl.bestHomeToHomeSec)
                                                     pl.bestPopTimeSec > 0.0 -> "Pop %.2fs".format(Locale.US, pl.bestPopTimeSec)
                                                     pl.walkupTheme.isNotBlank() -> "Walk-Up Set"
                                                     else -> "Age ${pl.age}"
@@ -831,6 +838,35 @@ fun TeamsScreen(
                 TonalListTile(
                     onClick = {
                         showClubToolsDrawer = false
+                        bullpenInitialTab = "speed"
+                        showBullpenPracticeLab = true
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = BallEmerald)
+                        Column {
+                            Text("Base-Running Split Stopwatch Lab (H→1B • 1B→3B • H→H)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Log real sprint personal bests onto player cards & Merit Badge logs.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
+                        showCutoffsChalkboard = true
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.SportsBaseball, contentDescription = null, tint = Gold400)
+                        Column {
+                            Text("Animated 9-Position Cutoffs, Relays & Bunt Chalkboard", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Animate where all 9 defenders sprint & back up + draw finger chalk.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
                         bullpenInitialTab = "cage"
                         showBullpenPracticeLab = true
                     },
@@ -866,8 +902,8 @@ fun TeamsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = Gold400)
                         Column {
-                            Text("Youth Diamond & Merit Badge Clinic", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text("Athletics & Sports Merit Badge drills, rules & Scout Law checklists.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Scouting America Sports & Athletics Merit Workbook (.PDF)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Counselor requirement tracker, Scout Law code & real open-day skill log.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -1036,6 +1072,36 @@ fun TeamsScreen(
                 TonalListTile(
                     onClick = {
                         showClubToolsDrawer = false
+                        volunteerAndGearInitialTab = "volunteers"
+                        showVolunteerAndGearSheet = true
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = Gold400)
+                        Column {
+                            Text("Gameday Volunteer Crew Roster (BAND / SMS • Zero Calendar)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Assign Pitch Counter, Scoreboard, Base Coaches & share plain text.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
+                        volunteerAndGearInitialTab = "gear"
+                        showVolunteerAndGearSheet = true
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.SportsBaseball, contentDescription = null, tint = BallEmerald)
+                        Column {
+                            Text("Uniform Number, Helmet & Catcher's Gear Check-Out", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Track issued jerseys and loaner catcher gear through return day.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
                         showDivisionStandingsLedger = true
                     },
                 ) {
@@ -1104,9 +1170,36 @@ fun TeamsScreen(
             onSaveCage = { vm.saveCageSession(it) },
             onDeleteCage = { vm.deleteCageSession(it) },
             onRecordPlayerPopTime = { tmId, plId, sec -> vm.recordPlayerPopTime(tmId, plId, sec) },
+            onRecordPlayerBaseRunningSplit = { tmId, plId, kind, sec, logClinic ->
+                vm.recordPlayerBaseRunningSplit(tmId, plId, kind, sec, logClinic)
+            },
             onSavePracticePlan = { vm.savePracticePlan(it) },
             onDeletePracticePlan = { vm.deletePracticePlan(it) },
             onDismiss = { showBullpenPracticeLab = false },
+        )
+    }
+
+    if (showCutoffsChalkboard) {
+        FieldOpsToolkitSheet(
+            initialTab = "whiteboard",
+            onDismiss = { showCutoffsChalkboard = false },
+        )
+    }
+
+    if (showVolunteerAndGearSheet) {
+        VolunteerAndGearInventorySheet(
+            teams = state.teams,
+            initialTeamId = selectedTeam?.id.orEmpty(),
+            initialTab = volunteerAndGearInitialTab,
+            volunteerRosters = state.volunteerRosters,
+            equipmentItems = state.equipmentItems,
+            onSaveVolunteerRoster = { vm.saveVolunteerRoster(it) },
+            onDeleteVolunteerRoster = { vm.deleteVolunteerRoster(it) },
+            onSaveEquipmentItem = { vm.saveEquipmentItem(it) },
+            onToggleEquipmentReturned = { vm.toggleEquipmentReturned(it) },
+            onDeleteEquipmentItem = { vm.deleteEquipmentItem(it) },
+            onToast = { vm.showToast(it) },
+            onDismiss = { showVolunteerAndGearSheet = false },
         )
     }
 
@@ -1146,8 +1239,11 @@ fun TeamsScreen(
     if (showYouthClinic) {
         YouthDiamondClinicSheet(
             progressLogs = state.youthSkillProgressLogs,
+            meritRecords = state.meritBadgeRecords,
             onSaveProgress = { vm.saveYouthSkillProgress(it) },
             onDeleteProgress = { vm.deleteYouthSkillProgress(it) },
+            onSaveMeritRecord = { vm.saveMeritBadgeRecord(it) },
+            onDeleteMeritRecord = { vm.deleteMeritBadgeRecord(it) },
             onToast = { vm.showToast(it) },
             onDismiss = { showYouthClinic = false },
         )

@@ -28,6 +28,8 @@ data class RelayCutScenario(
     val ballPos: Offset,             // Normalized 0..1 on diamond canvas
     val throwChain: List<Offset>,    // Dotted throw vector chain
     val defenderPositions: Map<String, Pair<Offset, String>>, // PosCode -> (NormCoord, RoleNote)
+    val runnerRoutes: List<Pair<Offset, Offset>> = emptyList(), // (StartBaseCoord -> TargetBaseCoord)
+    val isBuntOrStealOrigin: Boolean = false,
 )
 
 object FieldOpsReference {
@@ -301,13 +303,51 @@ object FieldOpsReference {
         }
     }
 
+    val BASE_DEFENSIVE_ALIGNMENT: Map<String, Offset> = mapOf(
+        "P" to Offset(0.50f, 0.61f),
+        "C" to Offset(0.50f, 0.87f),
+        "1B" to Offset(0.68f, 0.54f),
+        "2B" to Offset(0.59f, 0.40f),
+        "SS" to Offset(0.41f, 0.40f),
+        "3B" to Offset(0.32f, 0.54f),
+        "LF" to Offset(0.24f, 0.25f),
+        "CF" to Offset(0.50f, 0.19f),
+        "RF" to Offset(0.76f, 0.25f),
+    )
+
     val RELAY_SCENARIOS: List<RelayCutScenario> = listOf(
         RelayCutScenario(
+            id = "rf_single_r1",
+            title = "Single to RF (Runner on 1B → 3B)",
+            coachingCue = "SS (or 3B/SS league system: 1B/SS) cuts to 3B • 2B covers 1B/2B • P backs up behind 3B in foul ground!",
+            ballPos = Offset(0.78f, 0.30f),
+            throwChain = listOf(Offset(0.78f, 0.30f), Offset(0.48f, 0.49f), Offset(0.30f, 0.58f)),
+            runnerRoutes = listOf(
+                Offset(0.70f, 0.58f) to Offset(0.30f, 0.58f), // R1 -> 3B
+                Offset(0.50f, 0.86f) to Offset(0.70f, 0.58f), // BR -> 1B
+            ),
+            defenderPositions = mapOf(
+                "RF" to (Offset(0.78f, 0.30f) to "Charge cleanly & hit cutoff chest-high toward 3B"),
+                "CF" to (Offset(0.66f, 0.19f) to "Sprint over to back up RF"),
+                "LF" to (Offset(0.18f, 0.54f) to "Back up overthrow behind 3B"),
+                "SS" to (Offset(0.48f, 0.49f) to "CUT TO 3B (line up RF-to-3B string)"),
+                "2B" to (Offset(0.50f, 0.36f) to "Cover 2B bag for back-pick on BR"),
+                "3B" to (Offset(0.30f, 0.58f) to "Straddle 3B bag & call 'BALL!'"),
+                "1B" to (Offset(0.70f, 0.58f) to "Watch BR touch 1B, then trail toward 2B"),
+                "P" to (Offset(0.20f, 0.63f) to "BACK UP 3B IN FOUL TERRITORY"),
+                "C" to (Offset(0.50f, 0.85f) to "Protect open Home Plate"),
+            ),
+        ),
+        RelayCutScenario(
             id = "lf_single_r2",
-            title = "Single to LF (Runner on 2B)",
-            coachingCue = "SS cuts Home • 3B cuts 3rd • 2B covers 2B • P backs up Home Plate!",
+            title = "Single to LF (Runner on 2B → Home)",
+            coachingCue = "SS cuts Home • 3B covers 3rd • 2B covers 2B • P backs up Home Plate!",
             ballPos = Offset(0.20f, 0.30f),
             throwChain = listOf(Offset(0.20f, 0.30f), Offset(0.38f, 0.60f), Offset(0.50f, 0.86f)),
+            runnerRoutes = listOf(
+                Offset(0.50f, 0.36f) to Offset(0.50f, 0.86f), // R2 -> Home
+                Offset(0.50f, 0.86f) to Offset(0.70f, 0.58f), // BR -> 1B
+            ),
             defenderPositions = mapOf(
                 "LF" to (Offset(0.20f, 0.30f) to "Charge & hit SS chest-high"),
                 "CF" to (Offset(0.34f, 0.18f) to "Back up LF"),
@@ -322,10 +362,14 @@ object FieldOpsReference {
         ),
         RelayCutScenario(
             id = "lcf_double_r1",
-            title = "Extra-Base Gap Shot to LCF (Runner on 1B)",
-            coachingCue = "SS leads Tandem Relay • 2B trails SS by 15 ft • 1B trails BR into 2B or cuts bottom!",
+            title = "Double to LCF Gap (R1 & R2 Tandem Relay)",
+            coachingCue = "SS leads Tandem Relay • 2B trails SS by 15 ft • 1B cuts bottom to Home • P backs up Home!",
             ballPos = Offset(0.30f, 0.13f),
             throwChain = listOf(Offset(0.30f, 0.13f), Offset(0.37f, 0.36f), Offset(0.50f, 0.86f)),
+            runnerRoutes = listOf(
+                Offset(0.70f, 0.58f) to Offset(0.50f, 0.86f), // R1 -> Home
+                Offset(0.50f, 0.86f) to Offset(0.50f, 0.36f), // BR -> 2B
+            ),
             defenderPositions = mapOf(
                 "CF" to (Offset(0.31f, 0.13f) to "Field & hit lead relay (SS)"),
                 "LF" to (Offset(0.20f, 0.19f) to "Communicate & back up CF"),
@@ -344,6 +388,9 @@ object FieldOpsReference {
             coachingCue = "2B goes out as Lead Relay • SS trails/covers 2B • 1B cuts Home • P backs up 3B/Home!",
             ballPos = Offset(0.86f, 0.24f),
             throwChain = listOf(Offset(0.86f, 0.24f), Offset(0.68f, 0.40f), Offset(0.30f, 0.58f)),
+            runnerRoutes = listOf(
+                Offset(0.50f, 0.86f) to Offset(0.30f, 0.58f), // BR -> 3B
+            ),
             defenderPositions = mapOf(
                 "RF" to (Offset(0.85f, 0.24f) to "Barehand/glove & hit 2B"),
                 "CF" to (Offset(0.72f, 0.18f) to "Sprint over to back up RF"),
@@ -357,11 +404,37 @@ object FieldOpsReference {
             ),
         ),
         RelayCutScenario(
+            id = "first_third_bunt",
+            title = "1st & 3rd Bunt Defense",
+            coachingCue = "P & 1B charge bunt • 3B protects 3B until P commits, then retreats to 3B • 2B covers 1B • SS covers 2B!",
+            ballPos = Offset(0.55f, 0.74f),
+            throwChain = listOf(Offset(0.55f, 0.74f), Offset(0.50f, 0.85f), Offset(0.70f, 0.58f)),
+            runnerRoutes = listOf(
+                Offset(0.70f, 0.58f) to Offset(0.50f, 0.36f), // R1 -> 2B
+                Offset(0.50f, 0.86f) to Offset(0.70f, 0.58f), // BR -> 1B
+            ),
+            defenderPositions = mapOf(
+                "P" to (Offset(0.52f, 0.73f) to "Field bunt, freeze/check R3 first, then fire to 1B (2B covering)"),
+                "1B" to (Offset(0.58f, 0.71f) to "Charge hard down 1B line for push/drag"),
+                "2B" to (Offset(0.70f, 0.58f) to "COVER 1B BAG (inside edge)"),
+                "SS" to (Offset(0.50f, 0.38f) to "Cover 2B bag to hold R1"),
+                "3B" to (Offset(0.31f, 0.60f) to "Hold R3 close & cover 3B bag"),
+                "C" to (Offset(0.50f, 0.85f) to "Protect Home Plate & call 'FOUR!' or 'ONE!'"),
+                "RF" to (Offset(0.84f, 0.56f) to "Sprint in to back up throw to 1B"),
+                "CF" to (Offset(0.50f, 0.22f) to "Back up 2B"),
+                "LF" to (Offset(0.20f, 0.56f) to "Back up 3B"),
+            ),
+        ),
+        RelayCutScenario(
             id = "first_third_steal",
             title = "1st & 3rd Double-Steal Defense",
             coachingCue = "C throws hard through to SS in front of 2B • SS checks R3 break & cuts Home if R3 commits!",
             ballPos = Offset(0.50f, 0.85f),
             throwChain = listOf(Offset(0.50f, 0.85f), Offset(0.50f, 0.46f), Offset(0.50f, 0.85f)),
+            runnerRoutes = listOf(
+                Offset(0.70f, 0.58f) to Offset(0.50f, 0.36f),
+            ),
+            isBuntOrStealOrigin = true,
             defenderPositions = mapOf(
                 "C" to (Offset(0.50f, 0.85f) to "Look R3 back, fire 2B line"),
                 "P" to (Offset(0.50f, 0.62f) to "Duck throw cleanly!"),
@@ -377,9 +450,13 @@ object FieldOpsReference {
         RelayCutScenario(
             id = "bunt_wheel",
             title = "1st & 2nd Bunt Coverage / Wheel Play",
-            coachingCue = "P & 1B crash bunt • 3B holds until P fields 3B-side, or SS rotates early to 3B on Wheel!",
+            coachingCue = "P & 1B crash bunt • 3B crashes & SS rotates early to 3B bag on Wheel!",
             ballPos = Offset(0.45f, 0.74f),
             throwChain = listOf(Offset(0.45f, 0.74f), Offset(0.30f, 0.58f)),
+            runnerRoutes = listOf(
+                Offset(0.50f, 0.36f) to Offset(0.30f, 0.58f),
+                Offset(0.70f, 0.58f) to Offset(0.50f, 0.36f),
+            ),
             defenderPositions = mapOf(
                 "P" to (Offset(0.46f, 0.73f) to "Attack 3B-side bunt & listen to C"),
                 "1B" to (Offset(0.60f, 0.70f) to "Crash 1B-side bunt lane"),
@@ -391,6 +468,84 @@ object FieldOpsReference {
                 "RF" to (Offset(0.82f, 0.56f) to "Back up throw at 1B!"),
                 "C" to (Offset(0.50f, 0.85f) to "Quarterback play ('THREE!' / 'ONE!')"),
             ),
+        ),
+    )
+
+    val SPORTS_MERIT_BADGE_REQUIREMENTS: List<MeritBadgeRequirementDef> = listOf(
+        MeritBadgeRequirementDef(
+            id = "sp_1a",
+            code = "Req 1a",
+            title = "Health Hazards, Heat/Hydration & Concussion Safety",
+            detail = "Explain ways to prevent heat illness, dehydration, and overuse injuries, and describe concussion warning signs and mandatory removal from play.",
+        ),
+        MeritBadgeRequirementDef(
+            id = "sp_1b",
+            code = "Req 1b",
+            title = "First Aid for Sprains, Strains, Blisters & Bruises",
+            detail = "Demonstrate first-aid steps for sprains, strains, contusions, abrasions, and blisters, plus pre-season medical exam verification.",
+        ),
+        MeritBadgeRequirementDef(
+            id = "sp_2",
+            code = "Req 2",
+            title = "Warm-Up, Cool-Down & Open-Day Training Plan",
+            detail = "Explain dynamic warm-up and cool-down importance and maintain a personal training chart (scheduled strictly on open Mon/Tue/Sat days).",
+        ),
+        MeritBadgeRequirementDef(
+            id = "sp_3",
+            code = "Req 3",
+            title = "Official Rules, Equipment Care & Scout Law Sportsmanship",
+            detail = "Discuss official sport rules, officiating signals, safe equipment inspection (NOCSAE helmets, bats, throat guards), and Scout Oath/Law sportsmanship.",
+        ),
+        MeritBadgeRequirementDef(
+            id = "sp_4",
+            code = "Req 4",
+            title = "Organized Team Season Participation & Practice Habits",
+            detail = "Take part in organized competitive team play, demonstrating consistent attendance, hustle, teamwork, and respect for coaches and officials.",
+        ),
+        MeritBadgeRequirementDef(
+            id = "sp_5",
+            code = "Req 5",
+            title = "Personal Skill & Conditioning Improvement Review",
+            detail = "Review real Baseline-to-Current skill and sprint logs with your Merit Badge Counselor and discuss personal growth over the season.",
+        ),
+    )
+
+    val ATHLETICS_MERIT_BADGE_REQUIREMENTS: List<MeritBadgeRequirementDef> = listOf(
+        MeritBadgeRequirementDef(
+            id = "ath_1",
+            code = "Req 1",
+            title = "First Aid, Heat Safety & Warm-Up / Cool-Down Routine",
+            detail = "Show first aid for athletic injuries and demonstrate a safe dynamic warm-up and post-workout cool-down routine.",
+        ),
+        MeritBadgeRequirementDef(
+            id = "ath_2",
+            code = "Req 2",
+            title = "Healthy Nutrition, Hydration & Daily Fitness Habits",
+            detail = "Track healthy hydration, sleep, and physical conditioning habits across the training period.",
+        ),
+        MeritBadgeRequirementDef(
+            id = "ath_3",
+            code = "Req 3",
+            title = "Four Event Groups Baseline & Multi-Month Improvement",
+            detail = "Record real baseline and follow-up marks across sprinting (Home-to-1B / 60-Yd), agility/jumping, throwing/core, and endurance on open practice days.",
+        ),
+        MeritBadgeRequirementDef(
+            id = "ath_4",
+            code = "Req 4",
+            title = "Track & Field / Athletic Competition Rules & Signals",
+            detail = "Explain rules of athletic events, false starts, lane/exchange rules, and fair competition standards.",
+        ),
+        MeritBadgeRequirementDef(
+            id = "ath_5",
+            code = "Req 5",
+            title = "Plan & Help Conduct an Athletic Clinic or Meet",
+            detail = "Help organize and run a youth diamond/athletic station workout or friendly skills competition.",
+        ),
+        MeritBadgeRequirementDef(
+            id = "ath_6",
+            code = "Req 6",
+            title = "Scout Oath & Scout Law Character Reflection",
+            detail = "Discuss with your Counselor how fair play, perseverance, and helping younger teammates reflect the Scout Oath and Scout Law.",
         ),
     )
 

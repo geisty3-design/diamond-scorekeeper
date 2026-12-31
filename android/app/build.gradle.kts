@@ -13,8 +13,8 @@ android {
         applicationId = "com.chadgeist.diamondscorekeeper"
         minSdk = 26
         targetSdk = 35
-        versionCode = 37
-        versionName = "25.0.0"
+        versionCode = 38
+        versionName = "26.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

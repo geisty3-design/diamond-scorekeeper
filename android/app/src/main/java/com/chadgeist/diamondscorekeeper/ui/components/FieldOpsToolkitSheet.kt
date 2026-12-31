@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Typeface
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,12 +31,14 @@ import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +48,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,12 +77,14 @@ import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf900
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 private const val GEAR_PREFS = "diamond_field_ops_prefs"
+private val ProSapphireCol = Color(0xFF2563EB)
 
 /**
  * v13.0.0: 100% Offline Field Ops, Plate Meeting & Umpire Toolkit Sheet:
@@ -800,6 +808,13 @@ private fun RelayCutWhiteboardTab() {
     val scenario = FieldOpsReference.RELAY_SCENARIOS[scenarioIdx]
     val chalkPaths = remember { mutableStateListOf<List<Offset>>() }
     val activeChalk = remember { mutableStateListOf<Offset>() }
+    val animProgress = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope()
+
+    fun lerpOffset(a: Offset, b: Offset, t: Float): Offset {
+        val c = t.coerceIn(0f, 1f)
+        return Offset(a.x + (b.x - a.x) * c, a.y + (b.y - a.y) * c)
+    }
 
     Row(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -811,6 +826,13 @@ private fun RelayCutWhiteboardTab() {
                 onClick = {
                     scenarioIdx = idx
                     chalkPaths.clear()
+                    scope.launch {
+                        animProgress.snapTo(0f)
+                        animProgress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(durationMillis = 3200, easing = LinearEasing),
+                        )
+                    }
                 },
                 label = { Text(sc.title) },
             )
@@ -829,12 +851,29 @@ private fun RelayCutWhiteboardTab() {
                 fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier.weight(1f),
             )
-            if (chalkPaths.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SmallActionPill(
-                    text = "Erase Chalk",
-                    icon = Icons.Rounded.Delete,
-                    onClick = { chalkPaths.clear() },
+                    text = if (animProgress.isRunning) "Animating..." else "▶ Animate 9",
+                    icon = Icons.Rounded.PlayArrow,
+                    containerColor = Gold400,
+                    contentColor = Turf950,
+                    onClick = {
+                        scope.launch {
+                            animProgress.snapTo(0f)
+                            animProgress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(durationMillis = 3200, easing = LinearEasing),
+                            )
+                        }
+                    },
                 )
+                if (chalkPaths.isNotEmpty()) {
+                    SmallActionPill(
+                        text = "Erase",
+                        icon = Icons.Rounded.Delete,
+                        onClick = { chalkPaths.clear() },
+                    )
+                }
             }
         }
 
@@ -846,11 +885,21 @@ private fun RelayCutWhiteboardTab() {
                 textAlign = AndroidPaint.Align.CENTER
             }
         }
+        val runnerTextPaint = remember {
+            AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                textSize = 19f
+                textAlign = AndroidPaint.Align.CENTER
+            }
+        }
+
+        val prog = animProgress.value.coerceIn(0f, 1f)
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(270.dp)
+                .height(276.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(Turf900),
         ) {
@@ -895,27 +944,71 @@ private fun RelayCutWhiteboardTab() {
                 drawPath(infield, ClayDirt.copy(alpha = 0.55f))
                 drawPath(infield, Color.White.copy(alpha = 0.6f), style = Stroke(width = 2f))
 
-                // Throw vector dotted relay chain
-                val dash = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
-                for (i in 1 until scenario.throwChain.size) {
-                    val a = Offset(scenario.throwChain[i - 1].x * w, scenario.throwChain[i - 1].y * h)
-                    val b = Offset(scenario.throwChain[i].x * w, scenario.throwChain[i].y * h)
-                    drawLine(Gold400, a, b, strokeWidth = 5f, pathEffect = dash)
+                val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 9f), 0f)
+                val sprintDash = PathEffect.dashPathEffect(floatArrayOf(7f, 7f), 0f)
+
+                // Phase 1 (0..0.44): Ball travels off bat & all 9 defenders sprint to their cutoff/backup spots
+                // Phase 2 (0.44..1.0): Throw travels through cutoff/relay chain
+                val defenderT = (prog / 0.58f).coerceIn(0f, 1f)
+
+                // Throw vector dotted relay chain (drawn progressively during throw phase)
+                if (prog >= 0.36f && scenario.throwChain.size >= 2) {
+                    for (i in 1 until scenario.throwChain.size) {
+                        val a = Offset(scenario.throwChain[i - 1].x * w, scenario.throwChain[i - 1].y * h)
+                        val b = Offset(scenario.throwChain[i].x * w, scenario.throwChain[i].y * h)
+                        drawLine(Gold400.copy(alpha = 0.85f), a, b, strokeWidth = 4.5f, pathEffect = dash)
+                    }
                 }
 
-                // Baseball location marker
-                val ball = Offset(scenario.ballPos.x * w, scenario.ballPos.y * h)
-                drawCircle(OutCrimson, radius = 12f, center = ball)
-                drawCircle(Color.White, radius = 8f, center = ball)
+                // Animated Base Runners (R)
+                scenario.runnerRoutes.forEach { (rStart, rEnd) ->
+                    val rNow = lerpOffset(rStart, rEnd, prog)
+                    val rPt = Offset(rNow.x * w, rNow.y * h)
+                    drawCircle(ProSapphireCol, radius = 14f, center = rPt)
+                    drawContext.canvas.nativeCanvas.drawText("R", rPt.x, rPt.y + 6.5f, runnerTextPaint)
+                }
 
-                // 9 Fielders in situation positions
+                // Animated 9 Fielders sprinting from Pre-Pitch alignment -> Cutoff/Backup spot
                 scenario.defenderPositions.forEach { (posCode, pair) ->
-                    val pt = Offset(pair.first.x * w, pair.first.y * h)
-                    val isRelay = pair.second.contains("CUT", ignoreCase = true) || pair.second.contains("RELAY", ignoreCase = true)
+                    val baseStart = FieldOpsReference.BASE_DEFENSIVE_ALIGNMENT[posCode] ?: pair.first
+                    val curNorm = lerpOffset(baseStart, pair.first, defenderT)
+                    val startPt = Offset(baseStart.x * w, baseStart.y * h)
+                    val pt = Offset(curNorm.x * w, curNorm.y * h)
+                    // Draw defender sprint trail
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.32f),
+                        start = startPt,
+                        end = pt,
+                        strokeWidth = 2.5f,
+                        pathEffect = sprintDash,
+                    )
+                    val isRelay = pair.second.contains("CUT", ignoreCase = true) ||
+                        pair.second.contains("RELAY", ignoreCase = true) ||
+                        pair.second.contains("COVER", ignoreCase = true) ||
+                        pair.second.contains("WHEEL", ignoreCase = true)
                     drawCircle(Color.White, radius = 21f, center = pt)
                     drawCircle(if (isRelay) Gold400 else BallEmerald, radius = 18.5f, center = pt)
                     drawContext.canvas.nativeCanvas.drawText(posCode, pt.x, pt.y + 8f, posTextPaint)
                 }
+
+                // Animated Live Baseball Location (Hit phase -> Relay throw chain)
+                val liveBallNorm = if (prog < 0.42f) {
+                    val hitT = (prog / 0.42f).coerceIn(0f, 1f)
+                    val origin = if (scenario.isBuntOrStealOrigin) Offset(0.50f, 0.85f) else Offset(0.50f, 0.86f)
+                    lerpOffset(origin, scenario.ballPos, hitT)
+                } else if (scenario.throwChain.size >= 2) {
+                    val throwT = ((prog - 0.42f) / 0.58f).coerceIn(0f, 1f)
+                    val segCount = scenario.throwChain.size - 1
+                    val scaled = throwT * segCount
+                    val segIdx = scaled.toInt().coerceIn(0, segCount - 1)
+                    val localT = (scaled - segIdx).coerceIn(0f, 1f)
+                    lerpOffset(scenario.throwChain[segIdx], scenario.throwChain[segIdx + 1], localT)
+                } else {
+                    scenario.ballPos
+                }
+                val ball = Offset(liveBallNorm.x * w, liveBallNorm.y * h)
+                drawCircle(OutCrimson, radius = 12.5f, center = ball)
+                drawCircle(Color.White, radius = 8.5f, center = ball)
 
                 // Freehand coach chalk lines
                 (chalkPaths + listOf(activeChalk)).forEach { pts ->
@@ -930,8 +1023,23 @@ private fun RelayCutWhiteboardTab() {
             }
         }
 
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Scrub:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+            Slider(
+                value = prog,
+                onValueChange = { v -> scope.launch { animProgress.snapTo(v) } },
+                valueRange = 0f..1f,
+                modifier = Modifier.weight(1f),
+            )
+            Text("${(prog * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold)
+        }
+
         Text(
-            text = "Draw on the field with your finger to sketch custom shifts or rundown lanes.",
+            text = "Tap ▶ Animate 9 to watch every defender sprint & back up, or draw chalk lines with your finger.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

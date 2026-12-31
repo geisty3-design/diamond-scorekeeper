@@ -17,15 +17,18 @@ import com.chadgeist.diamondscorekeeper.domain.BullpenSessionLog
 import com.chadgeist.diamondscorekeeper.domain.CageHittingSessionLog
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
 import com.chadgeist.diamondscorekeeper.domain.DraftedTeamBucket
+import com.chadgeist.diamondscorekeeper.domain.EquipmentCheckoutItem
 import com.chadgeist.diamondscorekeeper.domain.FairPlayStats
 import com.chadgeist.diamondscorekeeper.domain.GameEvent
 import com.chadgeist.diamondscorekeeper.domain.GameModel
 import com.chadgeist.diamondscorekeeper.domain.GameRules
 import com.chadgeist.diamondscorekeeper.domain.GameSideSetup
 import com.chadgeist.diamondscorekeeper.domain.GamedayScrapbookPhoto
+import com.chadgeist.diamondscorekeeper.domain.GamedayVolunteerRoster
 import com.chadgeist.diamondscorekeeper.domain.HighlightBookmarkEntry
 import com.chadgeist.diamondscorekeeper.domain.LineupSlot
 import com.chadgeist.diamondscorekeeper.domain.LocalDivisionGameResult
+import com.chadgeist.diamondscorekeeper.domain.MeritBadgeWorkbookRecord
 import com.chadgeist.diamondscorekeeper.domain.PitchRulesConfig
 import com.chadgeist.diamondscorekeeper.domain.PitcherRestRow
 import com.chadgeist.diamondscorekeeper.domain.PlayerModel
@@ -201,6 +204,9 @@ data class DiamondUiState(
     val gameScrapbookPhotos: List<GamedayScrapbookPhoto> = emptyList(),
     val crossTeamAthleteLinks: List<Set<String>> = emptyList(),
     val localDivisionResults: List<LocalDivisionGameResult> = emptyList(),
+    val meritBadgeRecords: List<MeritBadgeWorkbookRecord> = emptyList(),
+    val volunteerRosters: List<GamedayVolunteerRoster> = emptyList(),
+    val equipmentItems: List<EquipmentCheckoutItem> = emptyList(),
     val proAlertPrefs: ProAlertPrefs = ProAlertPrefs(),
     val coPilotHostCode: String = "",
     val coPilotJoinedCode: String = "",
@@ -309,6 +315,9 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                 val decodedGamePhotos = decodeGameScrapbookJson(settingsMap["game_scrapbook_photos_json"])
                 val decodedAthleteLinks = decodeCrossTeamLinksJson(settingsMap["cross_team_athlete_links_json"])
                 val decodedDivisionResults = decodeLocalDivisionResultsJson(settingsMap["local_division_results_json"])
+                val decodedMeritRecords = decodeMeritBadgeRecordsJson(settingsMap["merit_badge_records_json"])
+                val decodedVolunteerRosters = decodeVolunteerRostersJson(settingsMap["volunteer_rosters_json"])
+                val decodedEquipmentItems = decodeEquipmentItemsJson(settingsMap["equipment_inventory_json"])
                 val decodedProAlerts = ProAlertPrefs.fromJson(settingsMap["pro_alert_prefs_json"])
 
                 _state.update { prev ->
@@ -343,6 +352,9 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         gameScrapbookPhotos = decodedGamePhotos,
                         crossTeamAthleteLinks = decodedAthleteLinks,
                         localDivisionResults = decodedDivisionResults,
+                        meritBadgeRecords = decodedMeritRecords,
+                        volunteerRosters = decodedVolunteerRosters,
+                        equipmentItems = decodedEquipmentItems,
                         proAlertPrefs = decodedProAlerts,
                         lastStarredAlertWorkerNote = settingsMap["pro_alerts_last_worker_check"]?.substringAfter("|", "").orEmpty(),
                         coPilotHostCode = settingsMap["copilot_host_code"].orEmpty(),
@@ -1441,6 +1453,88 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         }
         saveTeam(tm.copy(players = nextPlayers))
         showToast("Saved #${target.number} ${target.name} 2B Pop Time: %.2fs (Best %.2fs)".format(java.util.Locale.US, popTimeSec, nextBest))
+    }
+
+    /**
+     * v26.0.0 Wave 9: Multi-Split Base-Running Stopwatch Saver (`H2F`, `1B_3B`, `H2H`, `60YD`).
+     * Logs personal bests directly onto the athlete's PlayerModel AND optionally appends a real
+     * Protected-Day-safe entry to Youth Diamond & Merit Badge Clinic skill progress logs!
+     */
+    fun recordPlayerBaseRunningSplit(
+        teamId: String?,
+        playerId: String,
+        splitKind: String, // "H2F" | "1B_3B" | "H2H" | "60YD"
+        splitSec: Double,
+        alsoLogToYouthClinic: Boolean = true,
+    ) {
+        if (playerId.isBlank() || splitSec <= 0.0) return
+        val tm = _state.value.teams.find { it.id == teamId }
+            ?: _state.value.teams.find { t -> t.players.any { it.id == playerId } }
+            ?: return
+        val target = tm.players.find { it.id == playerId } ?: return
+
+        fun minBest(cur: Double, cand: Double): Double = if (cur <= 0.0 || cand < cur) cand else cur
+
+        val (updatedPl, splitLabel, bestVal) = when (splitKind) {
+            "1B_3B" -> {
+                val nb = minBest(target.bestFirstToThirdSec, splitSec)
+                Triple(target.copy(bestFirstToThirdSec = nb), "1B→3B Split", nb)
+            }
+            "H2H" -> {
+                val nb = minBest(target.bestHomeToHomeSec, splitSec)
+                Triple(target.copy(bestHomeToHomeSec = nb), "Home→Home 4-Base", nb)
+            }
+            "60YD" -> {
+                val nb = minBest(target.bestSixtyYdSec, splitSec)
+                Triple(target.copy(bestSixtyYdSec = nb), "60-Yd Dash", nb)
+            }
+            else -> {
+                val nb = minBest(target.bestHomeToFirstSec, splitSec)
+                Triple(target.copy(bestHomeToFirstSec = nb), "Home→1B Split", nb)
+            }
+        }
+
+        val nextPlayers = tm.players.map { if (it.id == playerId) updatedPl else it }
+        saveTeam(tm.copy(players = nextPlayers))
+
+        if (alsoLogToYouthClinic) {
+            val openDate = ScoreEngine.nextOpenPracticeDate(ScoreEngine.todayIso())
+            val fmtNow = String.format(java.util.Locale.US, "%.2fs", splitSec)
+            val existing = _state.value.youthSkillProgressLogs.firstOrNull {
+                it.athleteName.equals(target.name, ignoreCase = true) && it.skillCategory == splitLabel
+            }
+            val progressEntry = if (existing != null) {
+                existing.copy(
+                    latestDate = openDate,
+                    latestValue = fmtNow,
+                )
+            } else {
+                YouthSkillProgressEntry(
+                    id = "sk_spd_${System.currentTimeMillis()}",
+                    athleteName = target.name,
+                    skillCategory = splitLabel,
+                    baselineDate = openDate,
+                    baselineValue = fmtNow,
+                    latestDate = openDate,
+                    latestValue = fmtNow,
+                    goalNote = "Logged from Base-Running Split Stopwatch Lab",
+                )
+            }
+            val nextLogs = listOf(progressEntry) + _state.value.youthSkillProgressLogs.filterNot { it.id == progressEntry.id }
+            _state.update { it.copy(youthSkillProgressLogs = nextLogs) }
+            viewModelScope.launch(Dispatchers.IO) {
+                val json = JSONArray().apply { nextLogs.forEach { put(it.toJson()) } }.toString()
+                dao.setSetting(SettingEntity("youth_skill_progress_json", json))
+            }
+        }
+
+        showToast(
+            "Saved #${target.number} ${target.name} $splitLabel: %.2fs (Best %.2fs)".format(
+                java.util.Locale.US,
+                splitSec,
+                bestVal,
+            )
+        )
     }
 
     fun triggerLightningDelay(clear: Boolean = false) {
@@ -2637,6 +2731,107 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         val derived = ScoreEngine.deriveGameState(updated)
         saveActiveGame(updated, derived)
         showToast("Saved Umpire Crew on ${updated.away.shortName} @ ${updated.home.shortName}!")
+    }
+
+    // ---- v26.0.0 (Wave 9): Merit Badge Workbooks, Volunteer Duty Rosters & Equipment Inventory ----
+
+    private fun decodeMeritBadgeRecordsJson(raw: String?): List<MeritBadgeWorkbookRecord> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(MeritBadgeWorkbookRecord::fromJson) }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveMeritBadgeRecord(record: MeritBadgeWorkbookRecord) {
+        val safeDate = ScoreEngine.nextOpenPracticeDate(record.updatedDate.ifBlank { ScoreEngine.todayIso() })
+        val clean = record.copy(updatedDate = safeDate)
+        val next = listOf(clean) + _state.value.meritBadgeRecords.filterNot { it.id == clean.id }
+        _state.update { it.copy(meritBadgeRecords = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("merit_badge_records_json", json))
+        }
+        showToast("Saved ${clean.badgeType} Merit Badge workbook for ${clean.scoutName}!")
+    }
+
+    fun deleteMeritBadgeRecord(recordId: String) {
+        val next = _state.value.meritBadgeRecords.filterNot { it.id == recordId }
+        _state.update { it.copy(meritBadgeRecords = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("merit_badge_records_json", json))
+        }
+        showToast("Removed Merit Badge workbook")
+    }
+
+    private fun decodeVolunteerRostersJson(raw: String?): List<GamedayVolunteerRoster> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(GamedayVolunteerRoster::fromJson) }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveVolunteerRoster(roster: GamedayVolunteerRoster) {
+        val next = listOf(roster) + _state.value.volunteerRosters.filterNot { it.id == roster.id }
+        _state.update { it.copy(volunteerRosters = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("volunteer_rosters_json", json))
+        }
+        showToast("Saved gameday volunteer crew (${roster.gameDate}) — zero calendar writes!")
+    }
+
+    fun deleteVolunteerRoster(rosterId: String) {
+        val next = _state.value.volunteerRosters.filterNot { it.id == rosterId }
+        _state.update { it.copy(volunteerRosters = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("volunteer_rosters_json", json))
+        }
+        showToast("Removed volunteer duty roster")
+    }
+
+    private fun decodeEquipmentItemsJson(raw: String?): List<EquipmentCheckoutItem> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(EquipmentCheckoutItem::fromJson) }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveEquipmentItem(item: EquipmentCheckoutItem) {
+        val next = listOf(item) + _state.value.equipmentItems.filterNot { it.id == item.id }
+        _state.update { it.copy(equipmentItems = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("equipment_inventory_json", json))
+        }
+        showToast("Checked out ${item.itemLabel} to ${item.assignedToName}!")
+    }
+
+    fun toggleEquipmentReturned(itemId: String) {
+        val next = _state.value.equipmentItems.map { item ->
+            if (item.id == itemId) {
+                item.copy(returnedDate = if (item.isReturned) "" else ScoreEngine.todayIso())
+            } else item
+        }
+        _state.update { it.copy(equipmentItems = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("equipment_inventory_json", json))
+        }
+    }
+
+    fun deleteEquipmentItem(itemId: String) {
+        val next = _state.value.equipmentItems.filterNot { it.id == itemId }
+        _state.update { it.copy(equipmentItems = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("equipment_inventory_json", json))
+        }
+        showToast("Removed equipment entry")
     }
 
     fun assignGameTournamentTag(

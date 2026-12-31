@@ -2645,4 +2645,112 @@ class ScoreEngineTest {
         assertEquals("Ridge Timberwolves", standings[2].teamName)
         assertEquals("2.0", standings[2].gamesBackText)
     }
+
+    @Test
+    fun wave9_protectedDayPracticeTemplates_animated9PositionCutoffs_meritBadgeWorkbook_volunteerRoster_gearInventory_andBaseRunningSplits() {
+        // 1. Protected-Day-Aware 60-Min & 90-Min Multi-Station Practice Templates (Wed/Thu/Fri/Sun -> Open Sat/Mon!)
+        // 2026-07-15 is Wednesday (Roundtable), 16 is Thursday (Scouts), 17 is Friday (Rest) -> all shift to 2026-07-18 (Saturday)!
+        val prac60 = ScoreEngine.buildPresetPracticeScript("60_INFIELD_CUTOFFS", "2026-07-15")
+        val prac90 = ScoreEngine.buildPresetPracticeScript("90_FOUR_STATION", "2026-07-19") // Sunday -> shifts to Monday 2026-07-20
+        val pracFp = ScoreEngine.buildPresetPracticeScript("60_FASTPITCH_SHORT", "2026-07-16")
+        assertEquals("2026-07-18", prac60.date)
+        assertEquals(60, prac60.totalMinutes)
+        assertEquals("2026-07-20", prac90.date)
+        assertEquals(90, prac90.totalMinutes)
+        assertEquals(6, prac90.blocks.size)
+        assertEquals("2026-07-18", pracFp.date)
+        assertEquals(60, pracFp.totalMinutes)
+        assertNull(ScoreEngine.isProtectedScheduleDay(prac60.date))
+        assertNull(ScoreEngine.isProtectedScheduleDay(prac90.date))
+
+        // 2. Animated 9-Position Cutoffs, Relays & Bunt-Defense Teaching Chalkboard Coverage
+        val expectedNine = setOf("P", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF")
+        assertEquals(expectedNine, com.chadgeist.diamondscorekeeper.domain.FieldOpsReference.BASE_DEFENSIVE_ALIGNMENT.keys)
+        assertTrue(com.chadgeist.diamondscorekeeper.domain.FieldOpsReference.RELAY_SCENARIOS.size >= 7)
+        com.chadgeist.diamondscorekeeper.domain.FieldOpsReference.RELAY_SCENARIOS.forEach { sc ->
+            assertEquals("Scenario ${sc.id} must position all 9 defenders", expectedNine, sc.defenderPositions.keys)
+            assertTrue(sc.throwChain.size >= 2)
+        }
+
+        // 3. Complete Scouting America Sports & Athletics Merit Badge Counselor Workbook Round-Trip
+        assertEquals(6, com.chadgeist.diamondscorekeeper.domain.FieldOpsReference.SPORTS_MERIT_BADGE_REQUIREMENTS.size)
+        assertEquals(6, com.chadgeist.diamondscorekeeper.domain.FieldOpsReference.ATHLETICS_MERIT_BADGE_REQUIREMENTS.size)
+        val mbRec = com.chadgeist.diamondscorekeeper.domain.MeritBadgeWorkbookRecord(
+            id = "mb_chase_sports",
+            scoutName = "Chase Geist",
+            unitLabel = "Frontier District",
+            badgeType = "SPORTS",
+            completedReqIds = setOf("sp_1a", "sp_1b", "sp_2", "sp_3"),
+            counselorName = "Chad Geist",
+            counselorNotes = "Great hustle and Scout Law leadership in the dugout.",
+            updatedDate = ScoreEngine.nextOpenPracticeDate("2026-07-16"), // Thu -> Sat 2026-07-18
+        )
+        val mbRoundTrip = com.chadgeist.diamondscorekeeper.domain.MeritBadgeWorkbookRecord.fromJson(mbRec.toJson())
+        assertEquals("Chase Geist", mbRoundTrip.scoutName)
+        assertEquals(4, mbRoundTrip.completedReqIds.size)
+        assertEquals("2026-07-18", mbRoundTrip.updatedDate)
+
+        // 4. Gameday Dugout & Press-Box Volunteer Duty Roster (Plain-English Share, Zero Calendar Writes)
+        val vol = com.chadgeist.diamondscorekeeper.domain.GamedayVolunteerRoster(
+            id = "vol_1",
+            teamId = "tm_frn",
+            teamName = "Frontier Hawks",
+            gameDate = "2026-07-18",
+            opponentAndVenue = "vs Valley Eagles @ Field 2",
+            assignments = mapOf(
+                "Official Pitch Counter" to "Alyssa",
+                "Press-Box Scoreboard / PA" to "Chad",
+                "1B Base Coach" to "Coach Mike",
+            ),
+            notes = "Warmups start 45m prior behind Field 2.",
+        )
+        val volRoundTrip = com.chadgeist.diamondscorekeeper.domain.GamedayVolunteerRoster.fromJson(vol.toJson())
+        val volMsg = ScoreEngine.formatVolunteerDutyRosterMessage(volRoundTrip)
+        assertTrue(volMsg.contains("Official Pitch Counter: Alyssa"))
+        assertTrue(volMsg.contains("Press-Box Scoreboard / PA: Chad"))
+        assertTrue(volMsg.contains("Warmups start 45m prior"))
+
+        // 5. Team Uniform Number, Helmet & Catcher's Gear Check-Out Inventory
+        val eq1 = com.chadgeist.diamondscorekeeper.domain.EquipmentCheckoutItem.fromJson(
+            com.chadgeist.diamondscorekeeper.domain.EquipmentCheckoutItem(
+                id = "eq_1",
+                teamId = "tm_frn",
+                teamShort = "FRN",
+                category = "Catcher's Gear",
+                itemLabel = "Easton Youth Catcher Set w/ Throat Guard",
+                numberOrSize = "Youth M",
+                assignedToName = "Catcher Kid",
+                checkedOutDate = "2026-04-04",
+            ).toJson()
+        )
+        val eq2 = com.chadgeist.diamondscorekeeper.domain.EquipmentCheckoutItem(
+            id = "eq_2",
+            teamId = "tm_frn",
+            teamShort = "FRN",
+            category = "Jersey / Uniform",
+            itemLabel = "Home Emerald Jersey",
+            numberOrSize = "#12",
+            assignedToName = "Chase Geist",
+            checkedOutDate = "2026-04-04",
+            returnedDate = "2026-07-18",
+        )
+        val eqSummary = ScoreEngine.summarizeEquipmentInventory(listOf(eq1, eq2), "tm_frn")
+        assertEquals(2, eqSummary.totalItems)
+        assertEquals(1, eqSummary.checkedOutActiveCount)
+        assertEquals(1, eqSummary.returnedCount)
+
+        // 6. Base-Running Multi-Split Personal Bests (Home-to-1B, 1B-to-3B, Home-to-Home)
+        val speedster = com.chadgeist.diamondscorekeeper.domain.PlayerModel(
+            id = "pl_aubree",
+            number = "2",
+            name = "Aubree Geist",
+            bestHomeToFirstSec = 2.84,
+            bestFirstToThirdSec = 5.72,
+            bestHomeToHomeSec = 11.95,
+        )
+        val speedRoundTrip = com.chadgeist.diamondscorekeeper.domain.PlayerModel.fromJson(speedster.toJson())
+        assertEquals(2.84, speedRoundTrip.bestHomeToFirstSec, 0.001)
+        assertEquals(5.72, speedRoundTrip.bestFirstToThirdSec, 0.001)
+        assertEquals(11.95, speedRoundTrip.bestHomeToHomeSec, 0.001)
+    }
 }

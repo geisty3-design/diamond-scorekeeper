@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -96,13 +97,14 @@ fun BullpenAndPracticeLabSheet(
     bullpenLogs: List<BullpenSessionLog>,
     cageLogs: List<CageHittingSessionLog> = emptyList(),
     practicePlans: List<PracticePlanScript>,
-    initialTab: String = "bullpen", // "bullpen" | "cage" | "poptime" | "practice"
+    initialTab: String = "bullpen", // "bullpen" | "poptime" | "speed" | "cage" | "practice"
     initialTeamId: String = "",
     onSaveBullpen: (BullpenSessionLog) -> Unit,
     onDeleteBullpen: (String) -> Unit,
     onSaveCage: (CageHittingSessionLog) -> Unit = {},
     onDeleteCage: (String) -> Unit = {},
     onRecordPlayerPopTime: (teamId: String?, playerId: String, popTimeSec: Double) -> Unit = { _, _, _ -> },
+    onRecordPlayerBaseRunningSplit: (teamId: String?, playerId: String, splitKind: String, splitSec: Double, alsoLogToClinic: Boolean) -> Unit = { _, _, _, _, _ -> },
     onSavePracticePlan: (PracticePlanScript) -> Unit,
     onDeletePracticePlan: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -110,15 +112,16 @@ fun BullpenAndPracticeLabSheet(
     var tab by remember(initialTab) { mutableStateOf(initialTab) }
 
     ProBottomSheet(
-        title = "Bullpen, Battery & Practice Lab",
-        subtitle = "Target-Spot Bullpen Grader, Catcher Pop-Time Stopwatch, Cage BP & Horn Timer",
+        title = "Bullpen, Battery, Speed & Practice Lab",
+        subtitle = "Target-Spot Bullpen, Pop-Time, Base-Running Splits, Cage BP & Horn Practice Timer",
         onDismiss = onDismiss,
     ) {
         SegmentedPillRow(
             options = listOf(
                 "bullpen" to "Bullpen",
-                "poptime" to "Pop-Time",
-                "cage" to "Cage BP",
+                "poptime" to "Pop",
+                "speed" to "Speed",
+                "cage" to "Cage",
                 "practice" to "Practice",
             ),
             selected = tab,
@@ -138,6 +141,11 @@ fun BullpenAndPracticeLabSheet(
                 teams = teams,
                 initialTeamId = initialTeamId,
                 onRecordPlayerPopTime = onRecordPlayerPopTime,
+            )
+            "speed" -> BaseRunningStopwatchTabBody(
+                teams = teams,
+                initialTeamId = initialTeamId,
+                onRecordPlayerBaseRunningSplit = onRecordPlayerBaseRunningSplit,
             )
             "cage" -> CageHittingLoggerTabBody(
                 teams = teams,
@@ -885,7 +893,10 @@ private fun PracticeTimerAndBuilderTabBody(
         while (!timerPaused && remainingSec > 0) {
             delay(1000L)
             remainingSec -= 1
-            if (remainingSec == 0) {
+            if (remainingSec == 60) {
+                // 1-minute station wrap-up alert chime
+                BallparkDjController.playStinger(context, "charge", "⏱ 1 MINUTE LEFT IN STATION!")
+            } else if (remainingSec == 0) {
                 // Blast stadium horn over Bluetooth dugout speaker on station rotation!
                 BallparkDjController.playStinger(context, "hr_horn", "🚨 ROTATE STATIONS!")
                 if (currentBlockIdx + 1 < plan.blocks.size) {
@@ -947,6 +958,12 @@ private fun PracticeTimerAndBuilderTabBody(
                     contentColor = Turf950,
                     onClick = { timerPaused = !timerPaused },
                 )
+                SmallActionPill(
+                    text = "+1m",
+                    containerColor = Color.White.copy(alpha = 0.16f),
+                    contentColor = Color.White,
+                    onClick = { remainingSec += 60 },
+                )
                 if (nextBlk != null) {
                     SmallActionPill(
                         text = "Next Station",
@@ -975,7 +992,39 @@ private fun PracticeTimerAndBuilderTabBody(
     val protectedDayNote = remember(planDate) { ScoreEngine.isProtectedScheduleDay(planDate) }
 
     TonalListTile {
-        Text("Build Custom Practice Script", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Protected-Day Practice Script Builder", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+            StatusCapsule(text = "MON • TUE • SAT", containerColor = BallEmerald, contentColor = Turf950)
+        }
+
+        // Wave 9: 1-Tap 60-Min & 90-Min Multi-Station Preset Scripts
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            listOf(
+                "60_INFIELD_CUTOFFS" to "⚡ 60m IF & Cutoffs",
+                "90_FOUR_STATION" to "⚡ 90m 4-Station Script",
+                "60_FASTPITCH_SHORT" to "⚡ 60m Fastpitch Slap/Def",
+            ).forEach { (tplCode, tplLbl) ->
+                SmallActionPill(
+                    text = tplLbl,
+                    containerColor = Gold400.copy(alpha = 0.25f),
+                    onClick = {
+                        val tpl = ScoreEngine.buildPresetPracticeScript(tplCode, planDate)
+                        planTitle = tpl.title
+                        planDate = tpl.date
+                        draftBlocks.clear()
+                        draftBlocks.addAll(tpl.blocks)
+                    },
+                )
+            }
+        }
+
         ModernTextField(
             value = planTitle,
             onValueChange = { planTitle = it },
@@ -983,13 +1032,13 @@ private fun PracticeTimerAndBuilderTabBody(
             modifier = Modifier.fillMaxWidth(),
         )
         DatePickerPillField(
-            label = "Practice Date",
+            label = "Practice Date (Auto-skips Protected Wed/Thu/Fri/Sun)",
             dateIso = planDate,
-            onDateSelected = { planDate = it },
+            onDateSelected = { picked -> planDate = ScoreEngine.nextOpenPracticeDate(picked) },
         )
         if (protectedDayNote != null) {
             Text(
-                text = "Protected Day Reminder: $protectedDayNote — consider moving to ${ScoreEngine.nextOpenPracticeDate(planDate)}.",
+                text = "Protected Day Reminder: $protectedDayNote — shifted to ${ScoreEngine.nextOpenPracticeDate(planDate)}.",
                 style = MaterialTheme.typography.labelSmall,
                 color = OutCrimson,
                 fontWeight = FontWeight.Bold,
@@ -1434,6 +1483,220 @@ private fun CatcherPopTimeStopwatchTabBody(
                     StatusCapsule(
                         text = "#${sessionReps.size - idx} → $b: ${String.format(Locale.US, "%.2fs", sec)}",
                         containerColor = if (sec <= 2.15) BallEmerald.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * v26.0.0 Wave 9: Multi-Split Base-Running Stopwatch Lab (`Home→1B`, `1B→3B`, `Home→Home`, `60-Yd`).
+ * Logs real sprint personal bests onto the athlete's PlayerModel AND Youth Diamond / Merit Badge Clinic!
+ */
+@Composable
+private fun BaseRunningStopwatchTabBody(
+    teams: List<TeamModel>,
+    initialTeamId: String,
+    onRecordPlayerBaseRunningSplit: (teamId: String?, playerId: String, splitKind: String, splitSec: Double, alsoLogToClinic: Boolean) -> Unit,
+) {
+    var selectedTeamId by remember(teams, initialTeamId) {
+        mutableStateOf(
+            teams.find { it.id == initialTeamId }?.id
+                ?: teams.firstOrNull { it.mlbId == 0 }?.id
+                ?: teams.firstOrNull()?.id
+                ?: ""
+        )
+    }
+    val activeTeam = teams.find { it.id == selectedTeamId }
+    var selectedPlayerId by remember(activeTeam) {
+        mutableStateOf(activeTeam?.players?.firstOrNull()?.id ?: "")
+    }
+    val activePlayer = activeTeam?.players?.find { it.id == selectedPlayerId }
+
+    var splitKind by remember { mutableStateOf("H2F") } // "H2F" | "1B_3B" | "H2H" | "60YD"
+    var alsoLogToClinic by remember { mutableStateOf(true) }
+    var running by remember { mutableStateOf(false) }
+    var startNano by remember { mutableLongStateOf(0L) }
+    var liveElapsedMs by remember { mutableLongStateOf(0L) }
+    var lastSplitSec by remember { mutableDoubleStateOf(0.0) }
+    val sessionReps = remember { mutableStateListOf<Pair<String, Double>>() }
+
+    LaunchedEffect(running) {
+        while (running) {
+            liveElapsedMs = (System.nanoTime() - startNano) / 1_000_000L
+            delay(20L)
+        }
+    }
+
+    if (teams.isNotEmpty()) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            teams.forEach { tm ->
+                FilterChip(
+                    selected = tm.id == selectedTeamId,
+                    onClick = { selectedTeamId = tm.id },
+                    label = { Text(tm.shortName) },
+                )
+            }
+        }
+    }
+
+    if (activeTeam != null && activeTeam.players.isNotEmpty()) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            activeTeam.players.forEach { pl ->
+                FilterChip(
+                    selected = pl.id == selectedPlayerId,
+                    onClick = { selectedPlayerId = pl.id },
+                    label = { Text("#${pl.number} ${pl.name.substringAfterLast(' ')}") },
+                )
+            }
+        }
+    }
+
+    SegmentedPillRow(
+        options = listOf(
+            "H2F" to "Home→1B",
+            "1B_3B" to "1B→3B",
+            "H2H" to "Home→Home",
+            "60YD" to "60-Yd",
+        ),
+        selected = splitKind,
+        onSelect = {
+            splitKind = it
+            lastSplitSec = 0.0
+        },
+    )
+
+    val currentBestVal = when (splitKind) {
+        "1B_3B" -> activePlayer?.bestFirstToThirdSec ?: 0.0
+        "H2H" -> activePlayer?.bestHomeToHomeSec ?: 0.0
+        "60YD" -> activePlayer?.bestSixtyYdSec ?: 0.0
+        else -> activePlayer?.bestHomeToFirstSec ?: 0.0
+    }
+    val bestText = if (currentBestVal > 0.0) String.format(Locale.US, "%.2fs", currentBestVal) else "—"
+    val displaySec = if (running) liveElapsedMs / 1000.0 else lastSplitSec
+    val splitTitle = when (splitKind) {
+        "1B_3B" -> "1B → 3B"
+        "H2H" -> "HOME → HOME"
+        "60YD" -> "60-YD DASH"
+        else -> "HOME → 1B"
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(148.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(if (running) OutCrimson else Turf950)
+            .clickable {
+                if (!running) {
+                    startNano = System.nanoTime()
+                    liveElapsedMs = 0L
+                    running = true
+                } else {
+                    val sec = (System.nanoTime() - startNano) / 1_000_000_000.0
+                    running = false
+                    if (sec in 1.50..30.0) {
+                        lastSplitSec = sec
+                        sessionReps.add(0, splitTitle to sec)
+                    }
+                }
+            }
+            .padding(16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            StatusCapsule(
+                text = if (running) "TAP 2 ON $splitTitle BAG TOUCH!" else "TAP 1 ON CONTACT / FIRST MOVE ($splitTitle)",
+                containerColor = if (running) Color.White else Gold400,
+                contentColor = Turf950,
+            )
+            Text(
+                text = if (displaySec > 0.0 || running) String.format(Locale.US, "%.2fs", displaySec) else "0.00s",
+                fontSize = 42.sp,
+                color = Color.White,
+                fontWeight = FontWeight.Black,
+            )
+            Text(
+                text = "${activePlayer?.let { "#${it.number} ${it.name}" } ?: "Select Runner"}  •  Profile Personal Best: $bestText",
+                style = MaterialTheme.typography.labelSmall,
+                color = Turf100,
+            )
+        }
+    }
+
+    TonalListTile {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Sync Split to Merit Badge / Youth Clinic Skill Log", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Text("Automatically updates Baseline → Current sprint progress on open days.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = alsoLogToClinic, onCheckedChange = { alsoLogToClinic = it })
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ExpressivePrimaryButton(
+            text = if (lastSplitSec > 0.0 && activePlayer != null) {
+                "Save ${String.format(Locale.US, "%.2fs", lastSplitSec)} to #${activePlayer.number} ${activePlayer.name.substringAfterLast(' ')}"
+            } else {
+                "Time a Sprint Split Above to Save"
+            },
+            icon = Icons.Rounded.Check,
+            enabled = !running && lastSplitSec > 0.0 && activePlayer != null,
+            containerColor = BallEmerald,
+            contentColor = Turf950,
+            modifier = Modifier.weight(1f),
+            onClick = {
+                val p = activePlayer ?: return@ExpressivePrimaryButton
+                onRecordPlayerBaseRunningSplit(activeTeam?.id, p.id, splitKind, lastSplitSec, alsoLogToClinic)
+            },
+        )
+        if (lastSplitSec > 0.0 || sessionReps.isNotEmpty()) {
+            SmallActionPill(
+                text = "Reset",
+                icon = Icons.Rounded.Undo,
+                onClick = {
+                    running = false
+                    lastSplitSec = 0.0
+                    sessionReps.clear()
+                },
+            )
+        }
+    }
+
+    if (sessionReps.isNotEmpty()) {
+        TonalListTile {
+            Text(
+                text = "Session Sprints (${sessionReps.size} Reps • Best ${String.format(Locale.US, "%.2fs", sessionReps.minOf { it.second })})",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                sessionReps.take(10).forEachIndexed { idx, (lbl, sec) ->
+                    StatusCapsule(
+                        text = "#${sessionReps.size - idx} $lbl: ${String.format(Locale.US, "%.2fs", sec)}",
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                         contentColor = MaterialTheme.colorScheme.onSurface,
                     )
                 }
