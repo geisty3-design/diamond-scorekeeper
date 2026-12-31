@@ -1488,6 +1488,41 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * v27.1.0 Phase II Wave 1: Pitcher First-Move-to-Mitt Slide-Step Stopwatch Saver.
+     */
+    fun recordPlayerSlideStepTime(teamId: String?, playerId: String, slideStepSec: Double) {
+        if (playerId.isBlank() || slideStepSec <= 0.0) return
+        val tm = _state.value.teams.find { it.id == teamId }
+            ?: _state.value.teams.find { t -> t.players.any { it.id == playerId } }
+            ?: return
+        val target = tm.players.find { it.id == playerId } ?: return
+        val nextBest = if (target.bestSlideStepSec <= 0.0 || slideStepSec < target.bestSlideStepSec) {
+            slideStepSec
+        } else {
+            target.bestSlideStepSec
+        }
+        val nextPlayers = tm.players.map {
+            if (it.id == playerId) it.copy(bestSlideStepSec = nextBest) else it
+        }
+        saveTeam(tm.copy(players = nextPlayers))
+        showToast("Saved #${target.number} ${target.name} Slide-Step to Plate: %.2fs (Best %.2fs)".format(java.util.Locale.US, slideStepSec, nextBest))
+    }
+
+    /**
+     * v27.1.0 Phase II Wave 1: Launches a pre-built Doubleheader Game 2 model straight into Live Scoring.
+     */
+    fun launchDoubleheaderGame2(game2: GameModel) {
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.upsertGame(GameEntity.fromModel(game2))
+            dao.setSetting(SettingEntity("active_game_id", game2.id))
+        }
+        _state.update { it.copy(activeGameId = game2.id, currentTab = DiamondTab.LIVE) }
+        val derived = ScoreEngine.deriveGameState(game2)
+        LiveScoreNotifier.update(getApplication(), derived)
+        showToast("Doubleheader Game 2 ready: ${game2.away.shortName} at ${game2.home.shortName}!")
+    }
+
+    /**
      * v26.0.0 Wave 9: Multi-Split Base-Running Stopwatch Saver (`H2F`, `1B_3B`, `H2H`, `60YD`).
      * Logs personal bests directly onto the athlete's PlayerModel AND optionally appends a real
      * Protected-Day-safe entry to Youth Diamond & Merit Badge Clinic skill progress logs!

@@ -2952,4 +2952,161 @@ class ScoreEngineTest {
         assertEquals(stateBeforeFirst.currentPitcherStats?.pitches, stateAfterFirst.currentPitcherStats?.pitches)
         assertEquals(stateBeforeFirst.playLog.map { it.summary }, stateAfterFirst.playLog.map { it.summary })
     }
+
+    @Test
+    fun phase2Wave1_doubleheaderFlip_zeroPitchPickoffsAndBalk_re24Matrix_llRegIViMandatoryPlay_slideStep_andDefensiveAlignmentAudit() {
+        val llRules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules.copy(
+            lineupMode = "continuous",
+            trackPitchLimits = true,
+            seasonTag = "Summer Tourney 2026",
+        )
+        val frnSide = sampleSide("Frontier Hawks", "FRN")
+        val vlySide = sampleSide("Valley Eagles", "VLY")
+
+        // 1. Doubleheader Game 2 Instant Flip (Swaps Home/Visitor, Locks Out >20P Game 1 Starter, Rotates Fresh Arm & Continuous Lineup!)
+        val g1Events = mutableListOf<GameEvent>()
+        // Have VLY_sp throw 25 pitches to FRN batters (exceeding 20-pitch 0-day Pitch Smart cap!) and advance FRN batterIdx to slot 3 (FRN_p4)
+        repeat(22) { g1Events.add(GameEvent(type = "PITCH", call = "FOUL")) }
+        g1Events.add(GameEvent(type = "PLAY", code = "1B", notation = "1B", batterTo = 1, defensiveAlignment = "INFIELD_IN"))
+        g1Events.add(GameEvent(type = "PLAY", code = "GO", notation = "6-3", batterOut = true, defensiveAlignment = "INFIELD_IN"))
+        g1Events.add(GameEvent(type = "PLAY", code = "FO", notation = "F8", batterOut = true, defensiveAlignment = "INFIELD_IN"))
+        val game1 = GameModel(
+            id = "gm_p2w1_g1",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = llRules,
+            date = "2026-07-18",
+            location = "Frontier Field 2",
+            status = "final",
+            away = frnSide,
+            home = vlySide,
+            events = g1Events,
+        )
+        val (game2, dhSummary) = ScoreEngine.buildDoubleheaderGame2Model(
+            game1 = game1,
+            pitchRules = Presets.DEFAULT_PITCH_RULES,
+            swapHomeAway = true,
+            rotateContinuousOrder = true,
+        )
+        assertEquals("VLY", game2.away.shortName)
+        assertEquals("FRN", game2.home.shortName)
+        assertEquals("Frontier Field 2 (Game 2)", game2.location)
+        // VLY_sp threw 25 pitches -> locked out for Game 2 mound, automatically rotated off P to VLY_rp!
+        val vlySpCarry = dhSummary.armRows.first { it.playerId == "VLY_sp" }
+        assertFalse(vlySpCarry.eligibleForGame2Mound)
+        assertEquals(25, vlySpCarry.game1Pitches)
+        assertEquals("VLY_rp", game2.away.defense["P"])
+        // FRN continuous lineup had 3 PAs in Game 1 -> batterIdx was 3 (FRN_p4), so FRN_p4 leads off Game 2!
+        assertEquals("FRN_p4", game2.home.lineup.first().playerId)
+
+        // 2. Pickoff Safe (0 Pitches), MLB 3rd Disengagement Pickoff Balk, Pickoff Out (1-3) & Slide-Step Round-Trip
+        val mlbRules = Presets.RULE_PRESETS.first { it.id == "mlb-regular" }.rules
+        val pickoffGame = GameModel(
+            id = "gm_p2w1_pk",
+            sport = "baseball",
+            presetId = "mlb-regular",
+            rules = mlbRules,
+            date = "2026-07-18",
+            away = sampleSide("Phillies", "PHI"),
+            home = sampleSide("Pirates", "PIT"),
+            events = listOf(
+                GameEvent(type = "PLAY", code = "1B", notation = "1B", batterTo = 1, pitchesAdded = 1, strikesAdded = 1),
+                GameEvent(type = "RUNNER_EVENT", action = "PICKOFF_SAFE", base = 1),
+                GameEvent(type = "RUNNER_EVENT", action = "PICKOFF_SAFE", base = 1),
+                // 3rd unsuccessful pickoff throw in MLB PA -> automatic Balk advancing R1 -> 2B, still only 1 actual pitch thrown!
+                GameEvent(type = "RUNNER_EVENT", action = "PICKOFF_SAFE", base = 1),
+                // Next pickoff catches runner leaning off 2B (1-6 PO)!
+                GameEvent(
+                    type = "RUNNER_EVENT",
+                    action = "PO",
+                    notation = "1-6",
+                    runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(from = 2, to = 2, out = true)),
+                ),
+            ),
+        )
+        val pkState = ScoreEngine.deriveGameState(pickoffGame)
+        assertEquals(1, pkState.currentPitcherStats?.pitches) // Zero pitch inflation from 4 pickoff throws!
+        assertEquals(4, pkState.currentPitcherStats?.pickoffAttempts)
+        assertEquals(1, pkState.currentPitcherStats?.pickoffOuts)
+        assertEquals(1, pkState.currentPitcherStats?.bk)
+        assertEquals(1, pkState.outs)
+
+        val pitcherWithSlide = com.chadgeist.diamondscorekeeper.domain.PlayerModel(
+            id = "pl_slide",
+            number = "34",
+            name = "Quick Arm",
+            primaryPos = "P",
+            bestSlideStepSec = 1.27,
+        )
+        assertEquals(1.27, com.chadgeist.diamondscorekeeper.domain.PlayerModel.fromJson(pitcherWithSlide.toJson()).bestSlideStepSec, 0.001)
+
+        // 3. Live RE24 Run-Expectancy & Bunt-vs-Swing-vs-Steal Decision Matrix
+        val r1ZeroOutGame = GameModel(
+            id = "gm_p2w1_re24",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = llRules,
+            date = "2026-07-18",
+            away = frnSide,
+            home = vlySide,
+            events = listOf(
+                GameEvent(type = "PLAY", code = "1B", notation = "1B", batterTo = 1),
+            ),
+        )
+        val re24State = ScoreEngine.deriveGameState(r1ZeroOutGame)
+        val re24Report = ScoreEngine.computeRe24DecisionMatrix(re24State, emptyList())
+        assertEquals(0.88, re24Report.baseRe24, 0.01)
+        assertEquals(43, re24Report.baseScoreOnePlusPct)
+        assertTrue(re24Report.batterSummaryNote.contains("0 tracked PA"))
+        assertEquals(3, re24Report.tactics.size) // Swing Away, Sacrifice Bunt, Steal 2B
+
+        // 4. Little League Reg IV(i) Mandatory-Play Guardrail (6 Defensive Outs + 1 PA, Late-Inning Alert!)
+        val benchKid = LineupSlot("FRN_bench12", "12", "Bench Slugger", 11, startPos = "BN")
+        val frnWithBench = frnSide.copy(
+            lineup = frnSide.lineup + benchKid,
+            roster = frnSide.roster + benchKid,
+        )
+        val regIvEvents = mutableListOf<GameEvent>()
+        // Play 3 full innings (18 outs = 6 half-innings) without FRN_bench12 playing defense or batting
+        repeat(18) {
+            regIvEvents.add(GameEvent(type = "PLAY", code = "GO", notation = "4-3", batterOut = true, defensiveAlignment = "SHIFT_PULL"))
+        }
+        val regIvGame = GameModel(
+            id = "gm_p2w1_regiv",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = llRules,
+            date = "2026-07-18",
+            away = frnWithBench,
+            home = vlySide,
+            events = regIvEvents,
+        )
+        val regIvState = ScoreEngine.deriveGameState(regIvGame)
+        assertEquals(4, regIvState.inning)
+        val compliance = ScoreEngine.computeMandatoryPlayCompliance(regIvGame, regIvState)
+        assertTrue(compliance.isWarningWindowActive)
+        val benchPending = compliance.awayPending.firstOrNull { it.playerId == "FRN_bench12" }
+        assertNotNull(benchPending)
+        assertEquals(6, benchPending!!.defOutsNeeded)
+        assertEquals(1, benchPending.atBatsNeeded)
+
+        // 5. Per-Play Defensive Alignment Effectiveness Audit & Lossless Vault Compactor Round-Trip
+        val alignAudit = ScoreEngine.summarizeDefensiveAlignmentEffectiveness(listOf(game1, regIvGame))
+        val infieldInRow = alignAudit.first { it.alignmentCode == "INFIELD_IN" }
+        assertEquals(3, infieldInRow.ballsInPlay)
+        assertEquals(2, infieldInRow.outsRecorded)
+        assertEquals(1, infieldInRow.hitsAllowed)
+        assertEquals("67%", infieldInRow.outConversionPctText)
+        val noDoublesRow = alignAudit.first { it.alignmentCode == "NO_DOUBLES" }
+        assertEquals(0, noDoublesRow.ballsInPlay)
+        assertEquals("—", noDoublesRow.outConversionPctText)
+
+        val (compactedG1, _, _) = com.chadgeist.diamondscorekeeper.util.VaultCompactor.compactSingleGame(
+            com.chadgeist.diamondscorekeeper.data.GameEntity.fromModel(game1)
+        )
+        assertEquals(
+            "INFIELD_IN",
+            compactedG1.toModel().events.first { it.type == "PLAY" }.defensiveAlignment,
+        )
+    }
 }

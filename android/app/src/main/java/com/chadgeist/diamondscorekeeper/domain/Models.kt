@@ -25,6 +25,8 @@ data class PlayerModel(
     // v26.0.0 Wave 9: Multi-Split Base-Running Personal Bests (1B->3B & Home->Home)
     val bestFirstToThirdSec: Double = 0.0,
     val bestHomeToHomeSec: Double = 0.0,
+    // v27.1.0 Phase II Wave 1: Pitcher First-Move-to-Mitt Delivery / Slide-Step Personal Best
+    val bestSlideStepSec: Double = 0.0,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -46,6 +48,7 @@ data class PlayerModel(
         if (bestSixtyYdSec > 0.0) put("bestSixtyYdSec", bestSixtyYdSec)
         if (bestFirstToThirdSec > 0.0) put("bestFirstToThirdSec", bestFirstToThirdSec)
         if (bestHomeToHomeSec > 0.0) put("bestHomeToHomeSec", bestHomeToHomeSec)
+        if (bestSlideStepSec > 0.0) put("bestSlideStepSec", bestSlideStepSec)
     }
 
     companion object {
@@ -69,6 +72,7 @@ data class PlayerModel(
             bestSixtyYdSec = o.optDouble("bestSixtyYdSec", 0.0),
             bestFirstToThirdSec = o.optDouble("bestFirstToThirdSec", 0.0),
             bestHomeToHomeSec = o.optDouble("bestHomeToHomeSec", 0.0),
+            bestSlideStepSec = o.optDouble("bestSlideStepSec", 0.0),
         )
     }
 }
@@ -425,6 +429,8 @@ data class GameEvent(
     // v24.0.0 Wave 7: Fastpitch Short-Game / Slap-Hitting Tagging & Home-to-1B Beat-Time
     val shortGameStyle: String = "", // "", "BOUNCE_SLAP", "POWER_SLAP", "DRAG", "SLASH", "PUSH_BUNT"
     val homeToFirstSec: Double = 0.0,
+    // v27.1.0 Phase II Wave 1: Per-Play Defensive Alignment Stamp
+    val defensiveAlignment: String = "", // "", "STANDARD", "INFIELD_IN", "DP_DEPTH", "CORNERS_IN", "NO_DOUBLES", "SHIFT_PULL"
     val epochMs: Long = 0L, // v7.0.0: Official First Pitch Timestamp (FIRST_PITCH_STAMP)
     // v9.0.0: Auto-Clipped Highlight Video Reference & Timestamp Window
     val videoUri: String = "",
@@ -479,6 +485,7 @@ data class GameEvent(
         if (contactQuality.isNotEmpty()) put("contactQuality", contactQuality)
         if (shortGameStyle.isNotEmpty()) put("shortGameStyle", shortGameStyle)
         if (homeToFirstSec > 0.0) put("homeToFirstSec", homeToFirstSec)
+        if (defensiveAlignment.isNotEmpty()) put("defensiveAlignment", defensiveAlignment)
         if (epochMs > 0L) put("epochMs", epochMs)
         if (videoUri.isNotEmpty()) put("videoUri", videoUri)
         if (videoStartMs > 0L) put("videoStartMs", videoStartMs)
@@ -546,6 +553,7 @@ data class GameEvent(
                 contactQuality = o.optString("contactQuality"),
                 shortGameStyle = o.optString("shortGameStyle"),
                 homeToFirstSec = o.optDouble("homeToFirstSec", 0.0),
+                defensiveAlignment = o.optString("defensiveAlignment", ""),
                 epochMs = o.optLong("epochMs", 0L),
                 videoUri = o.optString("videoUri", ""),
                 videoStartMs = o.optLong("videoStartMs", 0L),
@@ -625,6 +633,8 @@ data class PitcherStats(
     var maxVelocityMph: Int = 0,
     var veloSamples: Int = 0,
     var veloSum: Int = 0,
+    var pickoffAttempts: Int = 0,
+    var pickoffOuts: Int = 0,
     val pitchTypeCounts: MutableMap<String, Int> = mutableMapOf(),
 )
 
@@ -2552,4 +2562,86 @@ data class ClassicMlbReplayGame(
     val homeName: String,
     val homeColorHex: String,
     val steps: List<ClassicMlbReplayStep>,
+)
+
+// =============================================================================
+// v27.1.0 PHASE II WAVE 1: DOUBLEHEADER GAME 2 INSTANT FLIP, RE24 RUN-EXPECTANCY,
+//                         LL REG IV(i) MANDATORY-PLAY ALERT & SHIFT AUDIT MODELS
+// =============================================================================
+
+data class DoubleheaderArmCarryoverRow(
+    val sideLabel: String,
+    val playerId: String,
+    val number: String,
+    val name: String,
+    val game1Pitches: Int,
+    val restDaysRequired: Int,
+    val eligibleForGame2Mound: Boolean,
+    val statusNote: String,
+)
+
+data class DoubleheaderCarryoverSummary(
+    val game1ScoreHeadline: String,
+    val swappedHomeAway: Boolean,
+    val rotatedContinuousOrder: Boolean,
+    val awayNextStarterName: String,
+    val homeNextStarterName: String,
+    val armRows: List<DoubleheaderArmCarryoverRow>,
+)
+
+data class Re24TacticRow(
+    val tacticCode: String,
+    val tacticTitle: String,
+    val expectedRunsText: String,
+    val scoreOnePlusPct: Int,
+    val deltaRe24Text: String,
+    val coachingNote: String,
+    val isRecommendedForOneRun: Boolean,
+    val isRecommendedForBigInning: Boolean,
+)
+
+data class Re24DecisionReport(
+    val baseOutLabel: String,
+    val baseRe24: Double,
+    val baseScoreOnePlusPct: Int,
+    val batterSummaryNote: String,
+    val oneRunRecommendation: String,
+    val bigInningRecommendation: String,
+    val tactics: List<Re24TacticRow>,
+)
+
+data class MandatoryPlayPlayerRow(
+    val sideKey: String,
+    val teamShort: String,
+    val playerId: String,
+    val number: String,
+    val name: String,
+    val defensiveOutsPlayed: Int,
+    val plateAppearances: Int,
+    val defOutsNeeded: Int,
+    val atBatsNeeded: Int,
+) {
+    val isCompliant: Boolean
+        get() = defOutsNeeded <= 0 && atBatsNeeded <= 0
+}
+
+data class MandatoryPlayComplianceReport(
+    val requiredDefOuts: Int,
+    val requiredPa: Int,
+    val isWarningWindowActive: Boolean,
+    val awayPending: List<MandatoryPlayPlayerRow>,
+    val homePending: List<MandatoryPlayPlayerRow>,
+    val headlineBanner: String,
+) {
+    val hasPendingPlayers: Boolean
+        get() = awayPending.isNotEmpty() || homePending.isNotEmpty()
+}
+
+data class DefensiveAlignmentEffectivenessRow(
+    val alignmentCode: String,
+    val alignmentLabel: String,
+    val ballsInPlay: Int,
+    val outsRecorded: Int,
+    val hitsAllowed: Int,
+    val outConversionPctText: String,
 )

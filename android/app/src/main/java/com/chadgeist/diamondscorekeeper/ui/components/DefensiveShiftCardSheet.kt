@@ -5,6 +5,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,9 +13,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,11 +51,16 @@ import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
 fun DefensiveShiftCardSheet(
     st: DerivedGameState,
     allGames: List<GameModel>,
+    activeAlignmentCode: String = "STANDARD",
+    onSelectActiveAlignment: (String) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val card = remember(st, allGames) {
         ScoreEngine.buildDefensivePositioningCard(st, allGames)
+    }
+    val alignmentAuditRows = remember(allGames) {
+        ScoreEngine.summarizeDefensiveAlignmentEffectiveness(allGames)
     }
 
     ProBottomSheet(
@@ -148,6 +156,53 @@ fun DefensiveShiftCardSheet(
                     drawCircle(if (isShifted) BallEmerald else Gold400, radius = 17.5f, center = pt)
                     drawContext.canvas.nativeCanvas.drawText(pos, pt.x, pt.y + 8f, labelPaint)
                 }
+            }
+        }
+
+        TonalListTile {
+            Text(
+                text = "Stamp Active Defensive Alignment on Plays in Play",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ScoreEngine.DEFENSIVE_ALIGNMENT_OPTIONS.forEach { (code, lbl) ->
+                    FilterChip(
+                        selected = activeAlignmentCode == code,
+                        onClick = { onSelectActiveAlignment(code) },
+                        label = { Text(lbl) },
+                    )
+                }
+            }
+            val trackedRows = alignmentAuditRows.filter { it.ballsInPlay > 0 }
+            if (trackedRows.isNotEmpty()) {
+                trackedRows.forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "${row.alignmentLabel} (${row.ballsInPlay} BIP)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "${row.outsRecorded} Outs • ${row.hitsAllowed} H • Out% ${row.outConversionPctText}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = "Alignment Audit: — (Select an alignment above to auto-stamp balls in play and track Out Conversion %).",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 

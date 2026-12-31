@@ -1195,6 +1195,7 @@ fun TeamsScreen(
             onSaveCage = { vm.saveCageSession(it) },
             onDeleteCage = { vm.deleteCageSession(it) },
             onRecordPlayerPopTime = { tmId, plId, sec -> vm.recordPlayerPopTime(tmId, plId, sec) },
+            onRecordPlayerSlideStep = { tmId, plId, sec -> vm.recordPlayerSlideStepTime(tmId, plId, sec) },
             onRecordPlayerBaseRunningSplit = { tmId, plId, kind, sec, logClinic ->
                 vm.recordPlayerBaseRunningSplit(tmId, plId, kind, sec, logClinic)
             },

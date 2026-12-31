@@ -194,7 +194,7 @@ export async function exportBackupJSON() {
     format: 'diamond-scorekeeper-full-vault',
     schemaVersion: 18,
     app: 'Diamond Scorekeeper',
-    appVersion: '27.0.0',
+    appVersion: '27.1.0',
     exportedAtIso: new Date().toISOString(),
     teamsCount: teams.length,
     gamesCount: games.length,

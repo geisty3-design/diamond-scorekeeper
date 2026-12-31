@@ -102,6 +102,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
 import com.chadgeist.diamondscorekeeper.ui.components.BoxScorePhotoImporterSheet
 import com.chadgeist.diamondscorekeeper.ui.components.BullpenAndPracticeLabSheet
 import com.chadgeist.diamondscorekeeper.ui.components.DatePickerPillField
+import com.chadgeist.diamondscorekeeper.ui.components.DoubleheaderGame2FlipSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.FieldOpsToolkitSheet
@@ -161,6 +162,7 @@ fun GamesHomeScreen(
     var showTournamentSheet by remember { mutableStateOf(false) }
     var showMultiTeamArmSheet by remember { mutableStateOf(false) }
     var showDivisionLedgerSheet by remember { mutableStateOf(false) }
+    var doubleheaderSourceGame by remember { mutableStateOf<GameModel?>(null) }
 
     LaunchedEffect(state.requestOpenRulebookSheet) {
         if (state.requestOpenRulebookSheet) {
@@ -1199,6 +1201,18 @@ fun GamesHomeScreen(
             TonalListTile(
                 onClick = {
                     actionSheetGame = null
+                    doubleheaderSourceGame = g
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.SwapHoriz, contentDescription = null, tint = BallEmerald)
+                    Text("Doubleheader Game 2 Instant Flip", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+
+            TonalListTile(
+                onClick = {
+                    actionSheetGame = null
                     val awayTm = state.teams.find { it.id == g.away.teamId }
                     val homeTm = state.teams.find { it.id == g.home.teamId }
                     GameHandoffManager.exportAndShareHandoffPacket(context, g, awayTm, homeTm)
@@ -1236,6 +1250,18 @@ fun GamesHomeScreen(
                 }
             }
         }
+    }
+
+    doubleheaderSourceGame?.let { g1 ->
+        DoubleheaderGame2FlipSheet(
+            game1 = g1,
+            pitchRules = state.pitchRules,
+            onLaunchGame2 = { g2 ->
+                doubleheaderSourceGame = null
+                vm.launchDoubleheaderGame2(g2)
+            },
+            onDismiss = { doubleheaderSourceGame = null },
+        )
     }
 
     recapSheetGame?.let { g ->

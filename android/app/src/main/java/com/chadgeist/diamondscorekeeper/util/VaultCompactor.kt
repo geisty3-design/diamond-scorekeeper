@@ -137,6 +137,7 @@ object VaultCompactor {
         if (ev.contactQuality.isNotEmpty()) put("contactQuality", ev.contactQuality)
         if (ev.shortGameStyle.isNotEmpty()) put("shortGameStyle", ev.shortGameStyle)
         if (ev.homeToFirstSec > 0.0) put("homeToFirstSec", ev.homeToFirstSec)
+        if (ev.defensiveAlignment.isNotEmpty()) put("defensiveAlignment", ev.defensiveAlignment)
         if (ev.epochMs > 0L) put("epochMs", ev.epochMs)
         if (ev.videoUri.isNotEmpty()) put("videoUri", ev.videoUri)
         if (ev.videoStartMs > 0L) put("videoStartMs", ev.videoStartMs)

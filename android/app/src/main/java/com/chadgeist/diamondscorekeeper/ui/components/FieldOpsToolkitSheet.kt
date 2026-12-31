@@ -128,6 +128,7 @@ fun FieldOpsToolkitSheet(
 
         when (tab) {
             "plate" -> PlateMeetingAndClockTab(
+                activeGame = activeGame,
                 currentNoNewInningMin = currentNoNewInningMin,
                 currentDropDeadMin = currentDropDeadMin,
                 firstPitchEpochMs = firstPitchEpochMs,
@@ -306,6 +307,7 @@ private fun LightningSafetyAndSuspendedGameTab(
 
 @Composable
 private fun PlateMeetingAndClockTab(
+    activeGame: GameModel? = null,
     currentNoNewInningMin: Int,
     currentDropDeadMin: Int,
     firstPitchEpochMs: Long,
@@ -327,6 +329,13 @@ private fun PlateMeetingAndClockTab(
     }
     var groundRulesNotes by remember {
         mutableStateOf(prefs.getString("plate_ground_notes", "").orEmpty())
+    }
+    val ballKeySuffix = activeGame?.id ?: "global"
+    var gameBallsIssued by remember(ballKeySuffix) {
+        mutableIntStateOf(prefs.getInt("balls_issued_$ballKeySuffix", 2))
+    }
+    var foulsOutPending by remember(ballKeySuffix) {
+        mutableIntStateOf(prefs.getInt("fouls_pending_$ballKeySuffix", 0))
     }
 
     // 1. Cryptographic Pool-Play Coin Flip Card
@@ -516,6 +525,93 @@ private fun PlateMeetingAndClockTab(
         label = "Field-Specific Ground Rules (e.g., Field 3 open dugout = 1 base, tree overhang = foul)",
         modifier = Modifier.fillMaxWidth(),
     )
+
+    // 4. Phase II Wave 1: Active Game Rule Flip Card & Home-Team Game-Ball / Foul-Ball Tracker
+    if (activeGame != null) {
+        val r = activeGame.rules
+        TonalListTile {
+            Text(
+                text = "Active Game Plate-Meeting Flip Card (${activeGame.away.shortName} @ ${activeGame.home.shortName})",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            val mercyTxt = if (r.mercyRules.isEmpty()) "None" else r.mercyRules.joinToString(", ") { "${it.diff} after ${it.inning}" }
+            val capTxt = if (r.runCapPerInning > 0) "${r.runCapPerInning} R/inn${if (r.uncappedFinalInning) " (Final open)" else ""}" else "Uncapped"
+            Text(
+                text = "• Format: ${r.innings} Innings • Lineup: ${r.lineupMode.uppercase()} • Re-Entry: ${if (r.allowReEntry) "Yes" else "No"}\n" +
+                    "• Run Cap: $capTxt • Mercy: $mercyTxt\n" +
+                    "• Courtesy Runner: ${if (r.courtesyRunner) "P/C Allowed" else "Off"} • Pitch Smart Limits: ${if (r.trackPitchLimits) "Active" else "Off"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+
+    TonalListTile {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Game-Ball & Out-of-Play Foul Counter", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    text = "Track leather pearls handed to the plate umpire and foul balls still out of play.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            StatusCapsule(
+                text = "$gameBallsIssued PEARLS • $foulsOutPending OUT",
+                containerColor = if (foulsOutPending > 0) StrikeAmber else BallEmerald,
+                contentColor = Turf950,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SmallActionPill(
+                text = "+1 New Pearl",
+                icon = Icons.Rounded.Add,
+                containerColor = Gold400,
+                contentColor = Turf950,
+                onClick = {
+                    gameBallsIssued += 1
+                    prefs.edit().putInt("balls_issued_$ballKeySuffix", gameBallsIssued).apply()
+                },
+            )
+            SmallActionPill(
+                text = "+1 Foul Out of Play",
+                containerColor = OutCrimson.copy(alpha = 0.2f),
+                contentColor = OutCrimson,
+                onClick = {
+                    foulsOutPending += 1
+                    prefs.edit().putInt("fouls_pending_$ballKeySuffix", foulsOutPending).apply()
+                },
+            )
+            SmallActionPill(
+                text = "✓ Foul Returned",
+                enabled = foulsOutPending > 0,
+                containerColor = BallEmerald.copy(alpha = 0.22f),
+                onClick = {
+                    foulsOutPending = (foulsOutPending - 1).coerceAtLeast(0)
+                    prefs.edit().putInt("fouls_pending_$ballKeySuffix", foulsOutPending).apply()
+                },
+            )
+            SmallActionPill(
+                text = "Reset",
+                onClick = {
+                    gameBallsIssued = 2
+                    foulsOutPending = 0
+                    prefs.edit()
+                        .putInt("balls_issued_$ballKeySuffix", 2)
+                        .putInt("fouls_pending_$ballKeySuffix", 0)
+                        .apply()
+                },
+            )
+        }
+    }
 }
 
 @Composable

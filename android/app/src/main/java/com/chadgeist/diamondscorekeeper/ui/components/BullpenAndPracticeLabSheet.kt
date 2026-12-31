@@ -104,6 +104,7 @@ fun BullpenAndPracticeLabSheet(
     onSaveCage: (CageHittingSessionLog) -> Unit = {},
     onDeleteCage: (String) -> Unit = {},
     onRecordPlayerPopTime: (teamId: String?, playerId: String, popTimeSec: Double) -> Unit = { _, _, _ -> },
+    onRecordPlayerSlideStep: (teamId: String?, playerId: String, slideStepSec: Double) -> Unit = { _, _, _ -> },
     onRecordPlayerBaseRunningSplit: (teamId: String?, playerId: String, splitKind: String, splitSec: Double, alsoLogToClinic: Boolean) -> Unit = { _, _, _, _, _ -> },
     onSavePracticePlan: (PracticePlanScript) -> Unit,
     onDeletePracticePlan: (String) -> Unit,
@@ -141,6 +142,7 @@ fun BullpenAndPracticeLabSheet(
                 teams = teams,
                 initialTeamId = initialTeamId,
                 onRecordPlayerPopTime = onRecordPlayerPopTime,
+                onRecordPlayerSlideStep = onRecordPlayerSlideStep,
             )
             "speed" -> BaseRunningStopwatchTabBody(
                 teams = teams,
@@ -1280,19 +1282,23 @@ fun CatcherPopTimeQuickSheet(
     teams: List<TeamModel>,
     initialTeamId: String = "",
     initialCatcherId: String = "",
+    initialPitcherId: String = "",
     onRecordPlayerPopTime: (teamId: String?, playerId: String, popTimeSec: Double) -> Unit,
+    onRecordPlayerSlideStep: (teamId: String?, playerId: String, slideStepSec: Double) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit,
 ) {
     ProBottomSheet(
-        title = "Catcher Pop-Time Stopwatch",
-        subtitle = "Dual-Tap Mitt-Pop → 2B/3B Tag Split Timer • Saves directly to Catcher Profile",
+        title = "Battery Pop-Time & Slide-Step Stopwatch",
+        subtitle = "Time Catcher Mitt→2B Tag & Pitcher 1st-Move→Mitt Delivery • Saves to Player Profiles",
         onDismiss = onDismiss,
     ) {
         CatcherPopTimeStopwatchTabBody(
             teams = teams,
             initialTeamId = initialTeamId,
             initialCatcherId = initialCatcherId,
+            initialPitcherId = initialPitcherId,
             onRecordPlayerPopTime = onRecordPlayerPopTime,
+            onRecordPlayerSlideStep = onRecordPlayerSlideStep,
         )
     }
 }
@@ -1302,8 +1308,11 @@ private fun CatcherPopTimeStopwatchTabBody(
     teams: List<TeamModel>,
     initialTeamId: String,
     initialCatcherId: String = "",
+    initialPitcherId: String = "",
     onRecordPlayerPopTime: (teamId: String?, playerId: String, popTimeSec: Double) -> Unit,
+    onRecordPlayerSlideStep: (teamId: String?, playerId: String, slideStepSec: Double) -> Unit = { _, _, _ -> },
 ) {
+    var timerRole by remember { mutableStateOf("POP") } // "POP" (Catcher Mitt->Bag) | "SLIDE" (Pitcher Move->Mitt)
     var selectedTeamId by remember(teams, initialTeamId) {
         mutableStateOf(
             teams.find { it.id == initialTeamId }?.id
@@ -1318,6 +1327,11 @@ private fun CatcherPopTimeStopwatchTabBody(
             if (it.primaryPos == "C" || it.secondaryPos.contains("C")) 0 else 1
         }.orEmpty()
     }
+    val pitchersFirst = remember(activeTeam) {
+        activeTeam?.players?.sortedBy {
+            if (it.primaryPos == "P" || it.secondaryPos.contains("P")) 0 else 1
+        }.orEmpty()
+    }
     var selectedCatcherId by remember(activeTeam, initialCatcherId) {
         mutableStateOf(
             catchersFirst.find { it.id == initialCatcherId }?.id
@@ -1325,14 +1339,23 @@ private fun CatcherPopTimeStopwatchTabBody(
                 ?: ""
         )
     }
+    var selectedPitcherId by remember(activeTeam, initialPitcherId) {
+        mutableStateOf(
+            pitchersFirst.find { it.id == initialPitcherId }?.id
+                ?: pitchersFirst.firstOrNull()?.id
+                ?: ""
+        )
+    }
     val activeCatcher = catchersFirst.find { it.id == selectedCatcherId }
+    val activePitcher = pitchersFirst.find { it.id == selectedPitcherId }
+    val activeAthlete = if (timerRole == "SLIDE") activePitcher else activeCatcher
 
     var targetBase by remember { mutableStateOf("2B") } // "2B" | "3B"
     var running by remember { mutableStateOf(false) }
     var mittPopNano by remember { mutableLongStateOf(0L) }
     var liveElapsedMs by remember { mutableLongStateOf(0L) }
     var lastSplitSec by remember { mutableDoubleStateOf(0.0) }
-    val sessionReps = remember { mutableStateListOf<Pair<String, Double>>() } // (targetBase, seconds)
+    val sessionReps = remember { mutableStateListOf<Pair<String, Double>>() } // (label, seconds)
 
     LaunchedEffect(running) {
         while (running) {
@@ -1340,6 +1363,19 @@ private fun CatcherPopTimeStopwatchTabBody(
             delay(20L)
         }
     }
+
+    SegmentedPillRow(
+        options = listOf(
+            "POP" to "Catcher Pop Time",
+            "SLIDE" to "Pitcher Slide-Step",
+        ),
+        selected = timerRole,
+        onSelect = {
+            running = false
+            lastSplitSec = 0.0
+            timerRole = it
+        },
+    )
 
     if (teams.isNotEmpty()) {
         Row(
@@ -1356,39 +1392,85 @@ private fun CatcherPopTimeStopwatchTabBody(
         }
     }
 
-    if (catchersFirst.isNotEmpty()) {
+    val roleRoster = if (timerRole == "SLIDE") pitchersFirst else catchersFirst
+    if (roleRoster.isNotEmpty()) {
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            catchersFirst.forEach { pl ->
-                val cTag = if (pl.primaryPos == "C" || pl.secondaryPos.contains("C")) " (C)" else ""
+            roleRoster.forEach { pl ->
+                val isSel = if (timerRole == "SLIDE") pl.id == selectedPitcherId else pl.id == selectedCatcherId
+                val badge = if (timerRole == "SLIDE") {
+                    if (pl.primaryPos == "P" || pl.secondaryPos.contains("P")) " (P)" else ""
+                } else {
+                    if (pl.primaryPos == "C" || pl.secondaryPos.contains("C")) " (C)" else ""
+                }
                 FilterChip(
-                    selected = pl.id == selectedCatcherId,
-                    onClick = { selectedCatcherId = pl.id },
-                    label = { Text("#${pl.number} ${pl.name.substringAfterLast(' ')}$cTag") },
+                    selected = isSel,
+                    onClick = {
+                        if (timerRole == "SLIDE") selectedPitcherId = pl.id else selectedCatcherId = pl.id
+                    },
+                    label = { Text("#${pl.number} ${pl.name.substringAfterLast(' ')}$badge") },
                 )
             }
         }
     }
 
-    SegmentedPillRow(
-        options = listOf(
-            "2B" to "Throw to 2B",
-            "3B" to "Throw to 3B",
-        ),
-        selected = targetBase,
-        onSelect = { targetBase = it },
-    )
+    if (timerRole == "POP") {
+        SegmentedPillRow(
+            options = listOf(
+                "2B" to "Throw to 2B",
+                "3B" to "Throw to 3B",
+            ),
+            selected = targetBase,
+            onSelect = { targetBase = it },
+        )
+    }
+
+    // Combined Battery Steal-Defense Window (100% real measured times; "—" until both are timed!)
+    val bestSlideVal = activePitcher?.bestSlideStepSec ?: 0.0
+    val bestPopVal = activeCatcher?.bestPopTimeSec ?: 0.0
+    TonalListTile {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Combined Battery Steal-Defense Window", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
+                val slideTxt = if (bestSlideVal > 0.0) String.format(Locale.US, "%.2fs", bestSlideVal) else "—"
+                val popTxt = if (bestPopVal > 0.0) String.format(Locale.US, "%.2fs", bestPopVal) else "—"
+                Text(
+                    text = "Slide-Step ($slideTxt) + Catcher Pop ($popTxt)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            val totalWindow = if (bestSlideVal > 0.0 && bestPopVal > 0.0) bestSlideVal + bestPopVal else 0.0
+            StatusCapsule(
+                text = if (totalWindow > 0.0) String.format(Locale.US, "%.2fs TOTAL", totalWindow) else "—",
+                containerColor = when {
+                    totalWindow <= 0.0 -> MaterialTheme.colorScheme.surfaceContainerHighest
+                    totalWindow <= 3.35 -> BallEmerald
+                    totalWindow <= 3.60 -> Gold400
+                    else -> OutCrimson
+                },
+                contentColor = if (totalWindow > 3.60) Color.White else if (totalWindow > 0.0) Turf950 else MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
 
     val displaySec = if (running) liveElapsedMs / 1000.0 else lastSplitSec
-    val bestProfileText = activeCatcher?.bestPopTimeSec?.takeIf { it > 0.0 }
-        ?.let { String.format(Locale.US, "%.2fs", it) } ?: "—"
+    val bestProfileText = if (timerRole == "SLIDE") {
+        bestSlideVal.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.2fs", it) } ?: "—"
+    } else {
+        bestPopVal.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.2fs", it) } ?: "—"
+    }
     val sessionAvgText = if (sessionReps.isNotEmpty()) {
         String.format(Locale.US, "%.2fs", sessionReps.map { it.second }.average())
     } else "—"
 
-    // Giant Blind-Thumb Dual-Tap Mitt-Pop -> 2B Tag Pad
+    // Giant Blind-Thumb Dual-Tap Pad
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1403,9 +1485,11 @@ private fun CatcherPopTimeStopwatchTabBody(
                 } else {
                     val sec = ((System.nanoTime() - mittPopNano) / 1_000_000_000.0)
                     running = false
-                    if (sec in 0.80..6.50) {
+                    val minValid = if (timerRole == "SLIDE") 0.55 else 0.80
+                    if (sec in minValid..6.50) {
                         lastSplitSec = sec
-                        sessionReps.add(0, targetBase to sec)
+                        val repTag = if (timerRole == "SLIDE") "Slide" else targetBase
+                        sessionReps.add(0, repTag to sec)
                     }
                 }
             }
@@ -1417,7 +1501,12 @@ private fun CatcherPopTimeStopwatchTabBody(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             StatusCapsule(
-                text = if (running) "TAP 2 WHEN TAG HITS $targetBase!" else "TAP 1 ON MITT POP",
+                text = when {
+                    running && timerRole == "SLIDE" -> "TAP 2 ON CATCHER MITT POP!"
+                    running -> "TAP 2 WHEN TAG HITS $targetBase!"
+                    timerRole == "SLIDE" -> "TAP 1 ON PITCHER 1ST MOVE"
+                    else -> "TAP 1 ON MITT POP"
+                },
                 containerColor = if (running) Color.White else Gold400,
                 contentColor = Turf950,
             )
@@ -1428,7 +1517,7 @@ private fun CatcherPopTimeStopwatchTabBody(
                 fontWeight = FontWeight.Black,
             )
             Text(
-                text = "${activeCatcher?.let { "#${it.number} ${it.name}" } ?: "Select Catcher"}  •  Profile Best: $bestProfileText  •  Session Avg: $sessionAvgText",
+                text = "${activeAthlete?.let { "#${it.number} ${it.name}" } ?: "Select Athlete"}  •  Profile Best: $bestProfileText  •  Session Avg: $sessionAvgText",
                 style = MaterialTheme.typography.labelSmall,
                 color = Turf100,
             )
@@ -1440,19 +1529,24 @@ private fun CatcherPopTimeStopwatchTabBody(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         ExpressivePrimaryButton(
-            text = if (lastSplitSec > 0.0 && activeCatcher != null) {
-                "Save ${String.format(Locale.US, "%.2fs", lastSplitSec)} to #${activeCatcher.number} ${activeCatcher.name.substringAfterLast(' ')}"
+            text = if (lastSplitSec > 0.0 && activeAthlete != null) {
+                val kindLbl = if (timerRole == "SLIDE") "Slide-Step" else "Pop"
+                "Save ${String.format(Locale.US, "%.2fs", lastSplitSec)} $kindLbl to #${activeAthlete.number} ${activeAthlete.name.substringAfterLast(' ')}"
             } else {
-                "Time a Throw Above to Save"
+                "Time a Rep Above to Save"
             },
             icon = Icons.Rounded.Check,
-            enabled = !running && lastSplitSec > 0.0 && activeCatcher != null,
+            enabled = !running && lastSplitSec > 0.0 && activeAthlete != null,
             containerColor = BallEmerald,
             contentColor = Turf950,
             modifier = Modifier.weight(1f),
             onClick = {
-                val c = activeCatcher ?: return@ExpressivePrimaryButton
-                onRecordPlayerPopTime(activeTeam?.id, c.id, lastSplitSec)
+                val pl = activeAthlete ?: return@ExpressivePrimaryButton
+                if (timerRole == "SLIDE") {
+                    onRecordPlayerSlideStep(activeTeam?.id, pl.id, lastSplitSec)
+                } else {
+                    onRecordPlayerPopTime(activeTeam?.id, pl.id, lastSplitSec)
+                }
             },
         )
         if (lastSplitSec > 0.0 || sessionReps.isNotEmpty()) {

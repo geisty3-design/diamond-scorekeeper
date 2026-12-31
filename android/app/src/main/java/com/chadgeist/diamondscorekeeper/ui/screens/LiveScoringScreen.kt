@@ -143,6 +143,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
 import com.chadgeist.diamondscorekeeper.ui.components.BullpenWarmupHorizonSheet
 import com.chadgeist.diamondscorekeeper.ui.components.CatcherPopTimeQuickSheet
 import com.chadgeist.diamondscorekeeper.ui.components.DefensiveShiftCardSheet
+import com.chadgeist.diamondscorekeeper.ui.components.DoubleheaderGame2FlipSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.FieldOpsToolkitSheet
 import com.chadgeist.diamondscorekeeper.ui.components.HistoricalPlayEditorSheet
@@ -153,6 +154,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.OpponentScoutingCardSheet
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
 import com.chadgeist.diamondscorekeeper.ui.components.RadialStatGauge
+import com.chadgeist.diamondscorekeeper.ui.components.Re24AndMandatoryPlaySheet
 import com.chadgeist.diamondscorekeeper.ui.components.ScorebookDiscrepancySheet
 import com.chadgeist.diamondscorekeeper.ui.components.ScorebugCameraSheet
 import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
@@ -279,6 +281,10 @@ fun LiveScoringScreen(
     var showNfcHandoffSheet by remember { mutableStateOf(false) }
     var showUmpireProtestSheet by remember { mutableStateOf(false) }
     var showBookDiscrepancySheet by remember { mutableStateOf(false) }
+    var showRe24AndMandatorySheet by remember { mutableStateOf(false) }
+    var re24InitialTab by remember { mutableStateOf("re24") }
+    var showDoubleheaderFlipSheet by remember { mutableStateOf(false) }
+    var activeDefensiveAlignment by remember(game.id) { mutableStateOf("STANDARD") }
     var forceSingleColInLandscape by remember { mutableStateOf(false) }
     var liveClockTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -298,6 +304,9 @@ fun LiveScoringScreen(
 
     val timeAndMercyStatus = remember(game, st, liveClockTickMs) {
         ScoreEngine.evaluateTimeLimitAndMercyStatus(game, st, liveClockTickMs)
+    }
+    val mandatoryCompliance = remember(game, st) {
+        ScoreEngine.computeMandatoryPlayCompliance(game, st)
     }
 
     val djPlaying by BallparkDjController.isPlaying.collectAsState()
@@ -353,7 +362,11 @@ fun LiveScoringScreen(
     fun triggerPlayCode(code: String, fromQuickMode: Boolean) {
         if (state.autopilot.oneTapRoutinePlays && ScoreEngine.isRoutineOneTapPlay(code, st)) {
             tap()
-            vm.pushEvent(ScoreEngine.buildAutoPlayEvent(code, st, fromQuickMode = fromQuickMode))
+            val autoEv = ScoreEngine.buildAutoPlayEvent(code, st, fromQuickMode = fromQuickMode)
+            vm.pushEvent(
+                if (activeDefensiveAlignment.isNotBlank()) autoEv.copy(defensiveAlignment = activeDefensiveAlignment)
+                else autoEv
+            )
         } else {
             pendingPlayCode = code
         }
@@ -479,6 +492,41 @@ fun LiveScoringScreen(
                             vm.undo()
                             lastVoiceConfirmBanner = ""
                         },
+                    )
+                }
+            }
+        }
+
+        // Phase II Wave 1: Little League Reg IV(i) Mandatory-Play Late-Inning Guardrail Pill
+        if (mandatoryCompliance.isWarningWindowActive) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Gold400.copy(alpha = 0.22f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.2.dp, Gold400, RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable {
+                        re24InitialTab = "mandatory"
+                        showRe24AndMandatorySheet = true
+                    },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = mandatoryCompliance.headlineBanner,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    StatusCapsule(
+                        text = "FIX →",
+                        containerColor = Gold400,
+                        contentColor = Turf950,
                     )
                 }
             }
@@ -1157,6 +1205,20 @@ fun LiveScoringScreen(
                 showToolsDrawer = false
                 showDefensiveShiftSheet = true
             },
+            onOpenRe24Matrix = {
+                showToolsDrawer = false
+                re24InitialTab = "re24"
+                showRe24AndMandatorySheet = true
+            },
+            onOpenMandatoryPlay = {
+                showToolsDrawer = false
+                re24InitialTab = "mandatory"
+                showRe24AndMandatorySheet = true
+            },
+            onOpenDoubleheaderFlip = {
+                showToolsDrawer = false
+                showDoubleheaderFlipSheet = true
+            },
             onOpenBullpen = {
                 showToolsDrawer = false
                 showBullpenHorizonSheet = true
@@ -1331,7 +1393,35 @@ fun LiveScoringScreen(
         DefensiveShiftCardSheet(
             st = st,
             allGames = state.games,
+            activeAlignmentCode = activeDefensiveAlignment,
+            onSelectActiveAlignment = { activeDefensiveAlignment = it },
             onDismiss = { showDefensiveShiftSheet = false },
+        )
+    }
+
+    if (showRe24AndMandatorySheet) {
+        Re24AndMandatoryPlaySheet(
+            game = game,
+            st = st,
+            allGames = state.games,
+            initialTab = re24InitialTab,
+            onAutoSubMandatoryPlayers = { sideKey, nextDef ->
+                showRe24AndMandatorySheet = false
+                vm.pushEvent(GameEvent(type = "DEF_SUB", side = sideKey, defenseMap = nextDef, note = "Reg IV(i) Mandatory-Play Rotation"))
+            },
+            onDismiss = { showRe24AndMandatorySheet = false },
+        )
+    }
+
+    if (showDoubleheaderFlipSheet) {
+        DoubleheaderGame2FlipSheet(
+            game1 = game,
+            pitchRules = state.pitchRules,
+            onLaunchGame2 = { game2 ->
+                showDoubleheaderFlipSheet = false
+                vm.launchDoubleheaderGame2(game2)
+            },
+            onDismiss = { showDoubleheaderFlipSheet = false },
         )
     }
 
@@ -1355,11 +1445,14 @@ fun LiveScoringScreen(
     if (showCatcherPopTimeSheet) {
         val defTeamId = (if (st.defenseKey == "away") game.away.teamId else game.home.teamId).orEmpty()
         val activeCatcherId = st.defense.defense["C"].orEmpty()
+        val activePitcherId = st.defense.defense["P"].orEmpty()
         CatcherPopTimeQuickSheet(
             teams = state.teams,
             initialTeamId = defTeamId,
             initialCatcherId = activeCatcherId,
+            initialPitcherId = activePitcherId,
             onRecordPlayerPopTime = { tmId, plId, sec -> vm.recordPlayerPopTime(tmId, plId, sec) },
+            onRecordPlayerSlideStep = { tmId, plId, sec -> vm.recordPlayerSlideStepTime(tmId, plId, sec) },
             onDismiss = { showCatcherPopTimeSheet = false },
         )
     }
@@ -1436,6 +1529,8 @@ fun LiveScoringScreen(
             code = code,
             st = st,
             fromQuickMode = state.scoringMode == "quick",
+            initialAlignment = activeDefensiveAlignment,
+            onAlignmentChanged = { activeDefensiveAlignment = it },
             onDismiss = { pendingPlayCode = null },
             onConfirm = { ev ->
                 pendingPlayCode = null
@@ -3942,6 +4037,9 @@ private fun LiveGameToolsSheet(
     isProMatchup: Boolean,
     onDismiss: () -> Unit,
     onOpenShift: () -> Unit,
+    onOpenRe24Matrix: () -> Unit = {},
+    onOpenMandatoryPlay: () -> Unit = {},
+    onOpenDoubleheaderFlip: () -> Unit = {},
     onOpenBullpen: () -> Unit,
     onOpenCatcherPopTime: () -> Unit,
     onOpenRematchCard: () -> Unit,
@@ -3990,9 +4088,30 @@ private fun LiveGameToolsSheet(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Rounded.SportsBaseball, contentDescription = null, tint = BallEmerald)
                     Column {
-                        Text("Defensive Shift & Depth Card", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text("9-fielder spray alignment & outfield depth vs. current batter.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Defensive Shift, Alignment Tag & Audit", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("9-fielder spray alignment, per-play alignment stamp & Out% audit.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                }
+            }
+            TonalListTile(onClick = onOpenRe24Matrix) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.Analytics, contentDescription = null, tint = Gold400)
+                        Column {
+                            Text("RE24 Run-Expectancy & Bunt-vs-Swing Matrix", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Live 24-base-out P(≥1 Run) & Big-Inning math + Reg IV(i) Play Check.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    SmallActionPill(
+                        text = "Reg IV(i)",
+                        containerColor = BallEmerald,
+                        contentColor = Turf950,
+                        onClick = onOpenMandatoryPlay,
+                    )
                 }
             }
             TonalListTile(onClick = onOpenBullpen) {
@@ -4254,6 +4373,15 @@ private fun LiveGameToolsSheet(
                     Text("Switch to Paper Scorebook, Box & Recap", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
                 }
             }
+            TonalListTile(onClick = onOpenDoubleheaderFlip) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.SwapHoriz, contentDescription = null, tint = Gold400)
+                    Column {
+                        Text("Doubleheader Game 2 Instant Flip", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                        Text("Swap Home/Visitor, carry Pitch Smart lockouts & rotate batting order.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             TonalListTile(onClick = onOpenBookDiscrepancy) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Rounded.Analytics, contentDescription = null, tint = BallEmerald)
@@ -4355,6 +4483,8 @@ private fun PlayConfirmationSheet(
     code: String,
     st: DerivedGameState,
     fromQuickMode: Boolean,
+    initialAlignment: String = "STANDARD",
+    onAlignmentChanged: (String) -> Unit = {},
     onDismiss: () -> Unit,
     onConfirm: (GameEvent) -> Unit,
 ) {
@@ -4372,6 +4502,7 @@ private fun PlayConfirmationSheet(
     var shortGameStyle by remember(code) {
         mutableStateOf(if (code == "SAC") "PUSH_BUNT" else "")
     }
+    var defAlignment by remember(initialAlignment) { mutableStateOf(initialAlignment) }
     var homeToFirstSec by remember { mutableDoubleStateOf(0.0) }
     var h2fStartNano by remember { mutableLongStateOf(0L) }
     var sprayX by remember { mutableStateOf<Float?>(null) }
@@ -4646,6 +4777,25 @@ private fun PlayConfirmationSheet(
             }
         }
 
+        if (code !in setOf("BB", "IBB", "HBP", "K", "KC", "D3K", "CI")) {
+            Text("Defensive Alignment Tag:", style = MaterialTheme.typography.labelMedium)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ScoreEngine.DEFENSIVE_ALIGNMENT_OPTIONS.forEach { (aCode, aLbl) ->
+                    FilterChip(
+                        selected = defAlignment == aCode,
+                        onClick = {
+                            defAlignment = aCode
+                            onAlignmentChanged(aCode)
+                        },
+                        label = { Text(aLbl) },
+                    )
+                }
+            }
+        }
+
         ExpressivePrimaryButton(
             text = "Record Play",
             modifier = Modifier.fillMaxWidth(),
@@ -4667,6 +4817,7 @@ private fun PlayConfirmationSheet(
                         contactQuality = contactQuality,
                         shortGameStyle = shortGameStyle,
                         homeToFirstSec = homeToFirstSec,
+                        defensiveAlignment = if (code !in setOf("BB", "IBB", "HBP", "K", "KC", "D3K", "CI")) defAlignment else "",
                     )
                 )
             },
@@ -4726,6 +4877,19 @@ private fun RunnerActionSheet(
                 )
             }
             SmallActionPill(
+                text = "Pickoff Safe (0 Pitches)",
+                containerColor = Gold400.copy(alpha = 0.24f),
+                onClick = {
+                    onDispatch(
+                        GameEvent(
+                            type = "RUNNER_EVENT",
+                            action = "PICKOFF_SAFE",
+                            base = baseNum,
+                        )
+                    )
+                },
+            )
+            SmallActionPill(
                 text = "Pickoff Out (PO)",
                 containerColor = OutCrimson.copy(alpha = 0.2f),
                 onClick = {
@@ -4733,6 +4897,7 @@ private fun RunnerActionSheet(
                         GameEvent(
                             type = "RUNNER_EVENT",
                             action = "PO",
+                            notation = if (baseNum == 2) "1-6" else if (baseNum == 3) "1-5" else "1-3",
                             runnerMoves = listOf(RunnerMove(baseNum, baseNum, out = true)),
                         )
                     )
