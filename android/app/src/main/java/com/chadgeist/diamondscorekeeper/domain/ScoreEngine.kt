@@ -7841,4 +7841,578 @@ object ScoreEngine {
             returnedCount = returned,
         )
     }
+
+    // =========================================================================
+    // v27.0.0 WAVE 10: MULTI-YEAR FAMILY & CLUB TROPHY ROOM / MILESTONE VAULT
+    //                  (100% REAL SCORED GAMES — ZERO ARTIFICIAL BADGES)
+    // =========================================================================
+
+    private val SCORER_GAME_THRESHOLDS = listOf(1, 10, 25, 50, 100, 250, 500)
+    private val CLUB_WIN_THRESHOLDS = listOf(1, 10, 25, 50, 100)
+    private val HIT_THRESHOLDS = listOf(1, 10, 25, 50, 100, 150, 200)
+    private val RBI_THRESHOLDS = listOf(1, 10, 25, 50, 100)
+    private val HR_THRESHOLDS = listOf(1, 5, 10, 25)
+    private val SB_THRESHOLDS = listOf(1, 10, 25, 50)
+    private val STRIKEOUT_THRESHOLDS = listOf(1, 10, 25, 50, 100, 150, 200)
+    private val CATCHER_CS_THRESHOLDS = listOf(1, 5, 10, 25)
+
+    private fun ordinalLabel(n: Int): String {
+        val mod100 = n % 100
+        if (mod100 in 11..13) return "${n}th"
+        return when (n % 10) {
+            1 -> "${n}st"
+            2 -> "${n}nd"
+            3 -> "${n}rd"
+            else -> "${n}th"
+        }
+    }
+
+    fun buildCareerTrophyVault(
+        games: List<GameModel>,
+        teams: List<TeamModel> = emptyList(),
+        crossTeamLinks: List<Set<String>> = emptyList(),
+    ): TrophyVaultSummary {
+        // Strictly ignore games with zero recorded events unless finalized with real runs/plays
+        val realGames = games
+            .filter { it.events.isNotEmpty() || it.status == "final" }
+            .sortedWith(compareBy<GameModel> { it.date }.thenBy { it.updatedAt }.thenBy { it.id })
+
+        if (realGames.isEmpty()) {
+            return TrophyVaultSummary(
+                totalScoredGames = 0,
+                seasonsCovered = emptyList(),
+                totalCareerHitsLogged = 0,
+                totalCareerStrikeoutsLogged = 0,
+                plaques = emptyList(),
+            )
+        }
+
+        val teamColorById = teams.associate { it.id to it.colorHex }
+        val linkGroupByPlayerId = mutableMapOf<String, String>()
+        crossTeamLinks.forEachIndexed { idx, grp ->
+            val key = "lnk_$idx"
+            grp.forEach { pid -> linkGroupByPlayerId[pid] = key }
+        }
+
+        fun resolveAthleteKey(playerId: String, rawName: String): String {
+            linkGroupByPlayerId[playerId]?.let { return it }
+            val normName = rawName.trim().lowercase(Locale.US).replace(Regex("\\s+"), " ")
+            return if (normName.isNotBlank() && normName != "player") "nm:$normName" else "id:$playerId"
+        }
+
+        class AthleteAcc(
+            val key: String,
+            var displayName: String,
+            var latestTeamName: String,
+            var latestColorHex: String,
+            val playerIds: MutableSet<String> = linkedSetOf(),
+            var hits: Int = 0,
+            var xbh: Int = 0,
+            var hr: Int = 0,
+            var rbi: Int = 0,
+            var sb: Int = 0,
+            var pitchingK: Int = 0,
+            var catcherCs: Int = 0,
+        )
+
+        class ClubAcc(
+            val key: String,
+            var displayName: String,
+            var colorHex: String,
+            var wins: Int = 0,
+            var shutouts: Int = 0,
+        )
+
+        val athletes = linkedMapOf<String, AthleteAcc>()
+        val clubs = linkedMapOf<String, ClubAcc>()
+        val plaques = mutableListOf<CareerMilestonePlaque>()
+        val seasons = linkedSetOf<String>()
+        var totalHitsAll = 0
+        var totalStrikeoutsAll = 0
+
+        fun emitCrossedThresholds(
+            before: Int,
+            after: Int,
+            thresholds: List<Int>,
+            onCross: (Int) -> Unit,
+        ) {
+            if (after <= before) return
+            for (t in thresholds) {
+                if (t in (before + 1)..after) {
+                    onCross(t)
+                }
+            }
+        }
+
+        realGames.forEachIndexed { idx, game ->
+            val gameNumber = idx + 1
+            val st = deriveGameState(game)
+            val seasonLabel = game.rules.seasonTag.trim().ifBlank {
+                game.date.take(4).ifBlank { "Career" }
+            }
+            seasons.add(seasonLabel)
+
+            val matchup = "${st.away.name} ${st.away.runs}, ${st.home.name} ${st.home.runs}"
+            val awayColor = game.away.teamId?.let { teamColorById[it] } ?: st.away.colorHex
+            val homeColor = game.home.teamId?.let { teamColorById[it] } ?: st.home.colorHex
+
+            // 1. Scorekeeper Game Count Milestones
+            if (gameNumber in SCORER_GAME_THRESHOLDS) {
+                plaques.add(
+                    CareerMilestonePlaque(
+                        id = "ms_game_$gameNumber",
+                        category = "SCORER",
+                        milestoneNumber = gameNumber,
+                        title = "${ordinalLabel(gameNumber)} Game Scored",
+                        holderName = "Scorebook Vault",
+                        teamName = if (game.location.isNotBlank()) game.location else seasonLabel,
+                        teamColorHex = "#183829",
+                        achievedDate = game.date,
+                        gameId = game.id,
+                        seasonTag = seasonLabel,
+                        matchupSummary = matchup,
+                        detailNote = "Official game #$gameNumber logged in Diamond Scorekeeper ($matchup).",
+                    )
+                )
+            }
+
+            // 2. Club Win & Shutout Milestones (only on finalized games with a winner)
+            if ((st.isOver || game.status == "final") && st.away.runs != st.home.runs) {
+                val winSide = if (st.away.runs > st.home.runs) st.away else st.home
+                val loseSide = if (winSide === st.away) st.home else st.away
+                val winColor = if (winSide === st.away) awayColor else homeColor
+                val clubKey = (winSide.teamId?.takeIf { it.isNotBlank() } ?: winSide.name.trim().lowercase(Locale.US))
+                val clubAcc = clubs.getOrPut(clubKey) {
+                    ClubAcc(clubKey, winSide.name, winColor)
+                }
+                clubAcc.displayName = winSide.name
+                clubAcc.colorHex = winColor
+                val prevWins = clubAcc.wins
+                clubAcc.wins += 1
+                emitCrossedThresholds(prevWins, clubAcc.wins, CLUB_WIN_THRESHOLDS) { m ->
+                    plaques.add(
+                        CareerMilestonePlaque(
+                            id = "ms_clubwin_${clubKey}_$m",
+                            category = "CLUB",
+                            milestoneNumber = m,
+                            title = "${ordinalLabel(m)} Club Win",
+                            holderName = winSide.name,
+                            teamName = winSide.name,
+                            teamColorHex = winColor,
+                            achievedDate = game.date,
+                            gameId = game.id,
+                            seasonTag = seasonLabel,
+                            matchupSummary = matchup,
+                            detailNote = "${winSide.name} defeated ${loseSide.name} (${winSide.runs}-${loseSide.runs}).",
+                        )
+                    )
+                }
+                if (loseSide.runs == 0) {
+                    val prevSo = clubAcc.shutouts
+                    clubAcc.shutouts += 1
+                    if (prevSo == 0 && clubAcc.shutouts == 1) {
+                        plaques.add(
+                            CareerMilestonePlaque(
+                                id = "ms_clubsho_$clubKey",
+                                category = "CLUB",
+                                milestoneNumber = 1,
+                                title = "1st Team Shutout",
+                                holderName = winSide.name,
+                                teamName = winSide.name,
+                                teamColorHex = winColor,
+                                achievedDate = game.date,
+                                gameId = game.id,
+                                seasonTag = seasonLabel,
+                                matchupSummary = matchup,
+                                detailNote = "Blanked ${loseSide.name} ${winSide.runs}-0.",
+                            )
+                        )
+                    }
+                }
+            }
+
+            // 3. Athlete Hitting, Baserunning & Pitching Milestones
+            listOf(Triple("away", st.away, awayColor), Triple("home", st.home, homeColor)).forEach { (_, side, sideColor) ->
+                side.batterStats.values.forEach { bs ->
+                    if (bs.pa > 0 || bs.r > 0 || bs.sb > 0) {
+                        val aKey = resolveAthleteKey(bs.playerId, bs.name)
+                        val acc = athletes.getOrPut(aKey) {
+                            AthleteAcc(aKey, bs.name, side.name, sideColor)
+                        }
+                        acc.displayName = bs.name
+                        acc.latestTeamName = side.name
+                        acc.latestColorHex = sideColor
+                        acc.playerIds.add(bs.playerId)
+
+                        val gameLine = "${bs.h}-${bs.ab}${if (bs.hr > 0) ", ${bs.hr} HR" else ""}${if (bs.rbi > 0) ", ${bs.rbi} RBI" else ""}"
+
+                        val prevHits = acc.hits
+                        acc.hits += bs.h
+                        totalHitsAll += bs.h
+                        emitCrossedThresholds(prevHits, acc.hits, HIT_THRESHOLDS) { m ->
+                            plaques.add(
+                                CareerMilestonePlaque(
+                                    id = "ms_hit_${aKey}_$m",
+                                    category = "HITTING",
+                                    milestoneNumber = m,
+                                    title = "${ordinalLabel(m)} Career Hit",
+                                    holderName = acc.displayName,
+                                    holderPlayerIds = acc.playerIds.toSet(),
+                                    teamName = side.name,
+                                    teamColorHex = sideColor,
+                                    achievedDate = game.date,
+                                    gameId = game.id,
+                                    seasonTag = seasonLabel,
+                                    matchupSummary = matchup,
+                                    detailNote = "${acc.displayName} went $gameLine ($matchup).",
+                                )
+                            )
+                        }
+
+                        val gameXbh = bs.doubles + bs.triples + bs.hr
+                        val prevXbh = acc.xbh
+                        acc.xbh += gameXbh
+                        if (prevXbh == 0 && acc.xbh >= 1) {
+                            plaques.add(
+                                CareerMilestonePlaque(
+                                    id = "ms_xbh1_$aKey",
+                                    category = "HITTING",
+                                    milestoneNumber = 1,
+                                    title = "1st Career Extra-Base Hit",
+                                    holderName = acc.displayName,
+                                    holderPlayerIds = acc.playerIds.toSet(),
+                                    teamName = side.name,
+                                    teamColorHex = sideColor,
+                                    achievedDate = game.date,
+                                    gameId = game.id,
+                                    seasonTag = seasonLabel,
+                                    matchupSummary = matchup,
+                                    detailNote = "${acc.displayName} logged an extra-base hit ($gameLine).",
+                                )
+                            )
+                        }
+
+                        val prevHr = acc.hr
+                        acc.hr += bs.hr
+                        emitCrossedThresholds(prevHr, acc.hr, HR_THRESHOLDS) { m ->
+                            plaques.add(
+                                CareerMilestonePlaque(
+                                    id = "ms_hr_${aKey}_$m",
+                                    category = "HITTING",
+                                    milestoneNumber = m,
+                                    title = "${ordinalLabel(m)} Career Home Run",
+                                    holderName = acc.displayName,
+                                    holderPlayerIds = acc.playerIds.toSet(),
+                                    teamName = side.name,
+                                    teamColorHex = sideColor,
+                                    achievedDate = game.date,
+                                    gameId = game.id,
+                                    seasonTag = seasonLabel,
+                                    matchupSummary = matchup,
+                                    detailNote = "${acc.displayName} homered ($gameLine).",
+                                )
+                            )
+                        }
+
+                        val prevRbi = acc.rbi
+                        acc.rbi += bs.rbi
+                        emitCrossedThresholds(prevRbi, acc.rbi, RBI_THRESHOLDS) { m ->
+                            plaques.add(
+                                CareerMilestonePlaque(
+                                    id = "ms_rbi_${aKey}_$m",
+                                    category = "HITTING",
+                                    milestoneNumber = m,
+                                    title = "${ordinalLabel(m)} Career RBI",
+                                    holderName = acc.displayName,
+                                    holderPlayerIds = acc.playerIds.toSet(),
+                                    teamName = side.name,
+                                    teamColorHex = sideColor,
+                                    achievedDate = game.date,
+                                    gameId = game.id,
+                                    seasonTag = seasonLabel,
+                                    matchupSummary = matchup,
+                                    detailNote = "${acc.displayName} drove in ${bs.rbi} RBI ($matchup).",
+                                )
+                            )
+                        }
+
+                        val prevSb = acc.sb
+                        acc.sb += bs.sb
+                        emitCrossedThresholds(prevSb, acc.sb, SB_THRESHOLDS) { m ->
+                            plaques.add(
+                                CareerMilestonePlaque(
+                                    id = "ms_sb_${aKey}_$m",
+                                    category = "SPEED_DEFENSE",
+                                    milestoneNumber = m,
+                                    title = "${ordinalLabel(m)} Stolen Base",
+                                    holderName = acc.displayName,
+                                    holderPlayerIds = acc.playerIds.toSet(),
+                                    teamName = side.name,
+                                    teamColorHex = sideColor,
+                                    achievedDate = game.date,
+                                    gameId = game.id,
+                                    seasonTag = seasonLabel,
+                                    matchupSummary = matchup,
+                                    detailNote = "${acc.displayName} swiped ${bs.sb} SB ($matchup).",
+                                )
+                            )
+                        }
+                    }
+                }
+
+                side.pitcherStats.values.forEach { ps ->
+                    if (ps.pitches > 0 || ps.outsRecorded > 0 || ps.k > 0) {
+                        val aKey = resolveAthleteKey(ps.playerId, ps.name)
+                        val acc = athletes.getOrPut(aKey) {
+                            AthleteAcc(aKey, ps.name, side.name, sideColor)
+                        }
+                        acc.displayName = ps.name
+                        acc.latestTeamName = side.name
+                        acc.latestColorHex = sideColor
+                        acc.playerIds.add(ps.playerId)
+
+                        val prevK = acc.pitchingK
+                        acc.pitchingK += ps.k
+                        totalStrikeoutsAll += ps.k
+                        emitCrossedThresholds(prevK, acc.pitchingK, STRIKEOUT_THRESHOLDS) { m ->
+                            plaques.add(
+                                CareerMilestonePlaque(
+                                    id = "ms_k_${aKey}_$m",
+                                    category = "PITCHING",
+                                    milestoneNumber = m,
+                                    title = "${ordinalLabel(m)} Pitching Strikeout",
+                                    holderName = acc.displayName,
+                                    holderPlayerIds = acc.playerIds.toSet(),
+                                    teamName = side.name,
+                                    teamColorHex = sideColor,
+                                    achievedDate = game.date,
+                                    gameId = game.id,
+                                    seasonTag = seasonLabel,
+                                    matchupSummary = matchup,
+                                    detailNote = "${acc.displayName} fanned ${ps.k} batters over ${formatIp(ps.outsRecorded)} IP ($matchup).",
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. Catcher Caught-Stealing Milestones
+            buildGameCatcherScorecard(game, teams).forEach { csRow ->
+                if (csRow.csRecorded > 0) {
+                    val cColor = csRow.teamId?.let { teamColorById[it] } ?: "#183829"
+                    val aKey = resolveAthleteKey(csRow.playerId, csRow.name)
+                    val acc = athletes.getOrPut(aKey) {
+                        AthleteAcc(aKey, csRow.name, csRow.teamShort, cColor)
+                    }
+                    acc.playerIds.add(csRow.playerId)
+                    val prevCs = acc.catcherCs
+                    acc.catcherCs += csRow.csRecorded
+                    emitCrossedThresholds(prevCs, acc.catcherCs, CATCHER_CS_THRESHOLDS) { m ->
+                        plaques.add(
+                            CareerMilestonePlaque(
+                                id = "ms_cs_${aKey}_$m",
+                                category = "SPEED_DEFENSE",
+                                milestoneNumber = m,
+                                title = "${ordinalLabel(m)} Runner Caught Stealing",
+                                holderName = acc.displayName,
+                                holderPlayerIds = acc.playerIds.toSet(),
+                                teamName = csRow.teamShort,
+                                teamColorHex = cColor,
+                                achievedDate = game.date,
+                                gameId = game.id,
+                                seasonTag = seasonLabel,
+                                matchupSummary = matchup,
+                                detailNote = "${acc.displayName} threw out ${csRow.csRecorded} base stealer(s) behind the plate.",
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // Order newest first for Trophy Room browsing while keeping higher milestones prominent on same date
+        val orderedPlaques = plaques.sortedWith(
+            compareByDescending<CareerMilestonePlaque> { it.achievedDate }
+                .thenByDescending { it.milestoneNumber }
+                .thenBy { it.holderName }
+        )
+
+        return TrophyVaultSummary(
+            totalScoredGames = realGames.size,
+            seasonsCovered = seasons.toList(),
+            totalCareerHitsLogged = totalHitsAll,
+            totalCareerStrikeoutsLogged = totalStrikeoutsAll,
+            plaques = orderedPlaques,
+        )
+    }
+
+    fun formatTrophyVaultKeepsakeText(
+        vault: TrophyVaultSummary,
+        holderFilter: String = "",
+    ): String {
+        val list = if (holderFilter.isBlank()) {
+            vault.plaques
+        } else {
+            vault.plaques.filter {
+                it.holderName.contains(holderFilter, ignoreCase = true) ||
+                    it.teamName.contains(holderFilter, ignoreCase = true)
+            }
+        }
+        return buildString {
+            appendLine("🏆 DIAMOND SCOREKEEPER — VERIFIED TROPHY & MILESTONE VAULT")
+            appendLine("Games Scored: ${vault.totalScoredGames} • Seasons: ${vault.seasonsCovered.joinToString(", ").ifBlank { "—" }}")
+            appendLine("Verified Hits Logged: ${vault.totalCareerHitsLogged} • Strikeouts Logged: ${vault.totalCareerStrikeoutsLogged}")
+            appendLine()
+            if (list.isEmpty()) {
+                appendLine("No milestones recorded yet for this filter.")
+            } else {
+                list.forEach { p ->
+                    appendLine("• [${p.achievedDate}] ${p.holderName} — ${p.title}: ${p.detailNote}")
+                }
+            }
+        }.trim()
+    }
+
+    // =========================================================================
+    // v27.0.0 WAVE 10: HISTORICAL MLB CLASSIC GAME INTERACTIVE REPLAYER CATALOG
+    // =========================================================================
+
+    val CLASSIC_MLB_REPLAY_CATALOG: List<ClassicMlbReplayGame> = listOf(
+        ClassicMlbReplayGame(
+            id = "classic_2008_ws_g5_phi",
+            dateIso = "2008-10-29",
+            badge = "2008 WS CLINCHER",
+            title = "Phillies Win 2008 World Series (Game 5 vs. Rays)",
+            venue = "Citizens Bank Park • Philadelphia, PA",
+            awayAbbr = "TB",
+            awayName = "Tampa Bay Rays",
+            awayColorHex = "#092C5C",
+            homeAbbr = "PHI",
+            homeName = "Philadelphia Phillies",
+            homeColorHex = "#E81828",
+            steps = listOf(
+                ClassicMlbReplayStep(1, 1, "bottom", 0, 0, 0, 2, 2, 0, 2, true, true, false, "Shane Victorino", "Scott Kazmir", "1B", 0.30f, 0.44f, "Victorino 2-Run Single!", "With the bases loaded in a drenched 1st inning, Shane Victorino lines a 2-run single to left for a 2-0 Phillies lead."),
+                ClassicMlbReplayStep(2, 4, "top", 1, 4, 0, 2, 3, 0, 1, false, false, false, "Carlos Pena", "Cole Hamels", "HR", 0.84f, 0.12f, "Carlos Pena Solo HR", "Carlos Pena drives a solo home run to right off World Series MVP Cole Hamels to trim the lead to 2-1."),
+                ClassicMlbReplayStep(3, 6, "top", 2, 6, 0, 2, 4, 0, 1, false, false, false, "Evan Longoria", "Cole Hamels", "1B", 0.50f, 0.45f, "Rays Tie Game 5 in the Rain", "B.J. Upton scores on a soaked infield just before MLB suspends Game 5 in the 6th inning tied 2-2."),
+                ClassicMlbReplayStep(4, 6, "bottom", 2, 6, 0, 3, 6, 0, 2, true, false, false, "Jayson Werth", "Grant Balfour", "1B", 0.48f, 0.40f, "Resume Night: Werth Go-Ahead Single!", "Moments after Game 5 resumes two nights later, pinch-hitter Geoff Jenkins doubles and Jayson Werth singles him home for a 3-2 lead!"),
+                ClassicMlbReplayStep(5, 7, "top", 3, 7, 0, 3, 6, 0, 0, false, false, false, "Rocco Baldelli", "Ryan Madson", "HR", 0.22f, 0.14f, "Baldelli Ties It 3-3", "Rocco Baldelli homers to left-center in the top of the 7th to knot the championship clincher at 3-3."),
+                ClassicMlbReplayStep(6, 7, "bottom", 3, 7, 0, 4, 8, 0, 2, true, false, false, "Pedro Feliz", "Chad Bradford", "1B", 0.52f, 0.43f, "Burrell Double & Feliz Go-Ahead RBI!", "Pat Burrell drills a leadoff double off the CF wall, Eric Bruntlett pinch-runs, and Pedro Feliz plates the winning run up the middle — 4-3 Phillies!"),
+                ClassicMlbReplayStep(7, 9, "top", 3, 8, 0, 4, 8, 0, 2, false, true, false, " Dioner Navarro", "Brad Lidge", "K", 0.50f, 0.84f, "Carlos Ruiz Nabs Bartlett / 2 Outs!", "After Chase Utley's fake-to-1B spin throw helps nail pinch-runner Fernando Perez at 2nd, Brad Lidge brings South Philly one strike away."),
+                ClassicMlbReplayStep(8, 9, "top", 3, 8, 0, 4, 8, 0, 3, false, true, false, "Eric Hinske", "Brad Lidge", "K", 0.50f, 0.86f, "0-2 Slider! THE PHILLIES ARE WORLD CHAMPIONS!", "Brad Lidge buries his 48-for-48 signature slider as Eric Hinske swings through strike three and Carlos Ruiz sprints to the mound!"),
+            ),
+        ),
+        ClassicMlbReplayGame(
+            id = "classic_2010_nlds_halladay",
+            dateIso = "2010-10-06",
+            badge = "HALLADAY NO-NO",
+            title = "Roy Halladay Postseason No-Hitter (2010 NLDS Game 1)",
+            venue = "Citizens Bank Park • Philadelphia, PA",
+            awayAbbr = "CIN",
+            awayName = "Cincinnati Reds",
+            awayColorHex = "#C6011F",
+            homeAbbr = "PHI",
+            homeName = "Philadelphia Phillies",
+            homeColorHex = "#E81828",
+            steps = listOf(
+                ClassicMlbReplayStep(1, 1, "top", 0, 0, 0, 0, 0, 0, 3, false, false, false, "Joey Votto", "Roy Halladay", "K", 0.50f, 0.85f, "Doc Sets the Tone — 1-2-3 First", "In his first career postseason start after 12 MLB seasons, Roy Halladay carves through Phillips, Cabrera, and NL MVP Joey Votto."),
+                ClassicMlbReplayStep(2, 1, "bottom", 0, 0, 0, 1, 2, 0, 1, false, true, false, "Chase Utley", "Edinson Volquez", "2B", 0.72f, 0.34f, "Phillies Jump Ahead 1-0", "Shane Victorino doubles and scores in the bottom of the 1st to give Halladay all the support he will ever need."),
+                ClassicMlbReplayStep(3, 2, "bottom", 0, 0, 0, 4, 5, 0, 2, true, false, false, "Roy Halladay", "Edinson Volquez", "1B", 0.74f, 0.44f, "Halladay Helps Himself with RBI Single!", "Doc laces a clean RBI single into right field during a 3-run 2nd inning, pushing the Phillies ahead 4-0!"),
+                ClassicMlbReplayStep(4, 5, "top", 0, 0, 0, 4, 5, 0, 2, true, false, false, "Jay Bruce", "Roy Halladay", "BB", 0.50f, 0.82f, "Lone Baserunner on Full-Count Walk", "On a razor-close 3-2 cutter to Jay Bruce with two outs in the 5th, Cincinnati gets its only baserunner of the afternoon."),
+                ClassicMlbReplayStep(5, 8, "top", 0, 0, 0, 4, 5, 0, 3, false, false, false, "Ramon Hernandez", "Roy Halladay", "FO", 0.55f, 0.38f, "24 Down, 3 to Go!", "Halladay retires his 10th straight batter after the 5th-inning walk — 79 strikes in 104 pitches entering the 9th."),
+                ClassicMlbReplayStep(6, 9, "top", 0, 0, 0, 4, 5, 0, 3, false, false, false, "Brandon Phillips", "Roy Halladay", "GO", 0.51f, 0.77f, "Ruiz Barehands the Tapper — POSTSEASON NO-HITTER!", "Brandon Phillips dribbles a slow roller in front of the plate; Carlos Ruiz barehands it off his mask and fires to Ryan Howard for just the 2nd postseason no-hitter in MLB history!"),
+            ),
+        ),
+        ClassicMlbReplayGame(
+            id = "classic_2022_nlcs_harper",
+            dateIso = "2022-10-23",
+            badge = "BEDLAM AT BANK",
+            title = "Bryce Harper 'Swing of His Life' (2022 NLCS Game 5)",
+            venue = "Citizens Bank Park • Philadelphia, PA",
+            awayAbbr = "SD",
+            awayName = "San Diego Padres",
+            awayColorHex = "#2F241D",
+            homeAbbr = "PHI",
+            homeName = "Philadelphia Phillies",
+            homeColorHex = "#E81828",
+            steps = listOf(
+                ClassicMlbReplayStep(1, 3, "bottom", 0, 1, 0, 2, 3, 0, 1, false, false, false, "Rhys Hoskins", "Yu Darvish", "HR", 0.18f, 0.11f, "Rhys Hoskins 2-Run Blast!", "Rhys Hoskins launches a towering 2-run home run into the left-field seats off Yu Darvish for a 2-0 Phillies lead."),
+                ClassicMlbReplayStep(2, 4, "top", 1, 2, 0, 2, 3, 0, 1, false, false, false, "Juan Soto", "Zack Wheeler", "HR", 0.62f, 0.10f, "Juan Soto Solo Homer", "Juan Soto answers with a solo shot to right-center off a dominant Zack Wheeler (6 IP, 8 K) to make it 2-1."),
+                ClassicMlbReplayStep(3, 7, "top", 3, 5, 0, 2, 4, 0, 2, false, true, false, "Josh Bell", "Seranthony Dominguez", "2B", 0.78f, 0.35f, "Padres Rally Ahead 3-2 in Rain", "Josh Bell's RBI double and a wild pitch push San Diego in front 3-2 in the top of the 7th."),
+                ClassicMlbReplayStep(4, 8, "bottom", 3, 5, 0, 2, 5, 0, 0, true, false, false, "J.T. Realmuto", "Robert Suarez", "1B", 0.28f, 0.46f, "J.T. Realmuto Leadoff Single!", "Leading off the bottom of the 8th against 99-mph flamethrower Robert Suarez, Realmuto pulls a single into left."),
+                ClassicMlbReplayStep(5, 8, "bottom", 3, 5, 0, 4, 6, 0, 0, false, false, false, "Bryce Harper", "Robert Suarez", "HR", 0.19f, 0.11f, "BEDLAM AT THE BANK! HARPER 2-RUN HR!", "On a 2-2 98.9-mph fastball, Bryce Harper drives an opposite-field 2-run laser into the left-field bleachers to put Philadelphia up 4-3!"),
+                ClassicMlbReplayStep(6, 9, "top", 3, 5, 0, 4, 6, 0, 3, false, true, true, "Austin Nola", "Ranger Suarez", "FO", 0.80f, 0.38f, "Castellanos Makes the Catch — NL CHAMPIONS!", "Ranger Suarez enters on short rest and gets Austin Nola to fly out to Nick Castellanos in right to clinch the 2022 NL Pennant!"),
+            ),
+        ),
+        ClassicMlbReplayGame(
+            id = "classic_1960_ws_mazeroski",
+            dateIso = "1960-10-13",
+            badge = "MAZEROSKI HR",
+            title = "Bill Mazeroski Game 7 Walk-Off HR (1960 World Series)",
+            venue = "Forbes Field • Pittsburgh, PA",
+            awayAbbr = "NYY",
+            awayName = "New York Yankees",
+            awayColorHex = "#0C2340",
+            homeAbbr = "PIT",
+            homeName = "Pittsburgh Pirates",
+            homeColorHex = "#FDB827",
+            steps = listOf(
+                ClassicMlbReplayStep(1, 1, "bottom", 0, 0, 0, 2, 1, 0, 2, false, false, false, "Rocky Nelson", "Bob Turley", "HR", 0.84f, 0.12f, "Rocky Nelson 2-Run HR!", "Pirates first baseman Rocky Nelson stakes Pittsburgh to an early 2-0 lead at Forbes Field."),
+                ClassicMlbReplayStep(2, 6, "top", 5, 8, 0, 4, 6, 0, 1, false, false, false, "Yogi Berra", "Vern Law", "HR", 0.86f, 0.11f, "Yogi Berra 3-Run Blast — 5-4 Yankees", "Yogi Berra pulls a 3-run homer down the right-field line to swing the lead to New York, 5-4."),
+                ClassicMlbReplayStep(3, 8, "bottom", 7, 11, 0, 9, 10, 0, 2, false, false, false, "Hal Smith", "Jim Coates", "HR", 0.17f, 0.11f, "Hal Smith Dramatic 3-Run HR — 9-7 Pirates!", "After Bill Virdon's bad-hop grounder andRoberto Clemente's infield RBI single, catcher Hal Smith crushes a 3-run homer over the left-field wall for a 9-7 Pirates lead!"),
+                ClassicMlbReplayStep(4, 9, "top", 9, 13, 0, 9, 10, 0, 3, true, false, false, "Gil McDougald", "Harvey Haddix", "GO", 0.45f, 0.65f, "Mantle Daring Slide Ties Game 7 at 9-9", "Mickey Mantle singles in one run and famously dives back into 1st under Rocky Nelson's tag so Gil McDougald can score the tying run — 9-9 heading to the bottom of the 9th!"),
+                ClassicMlbReplayStep(5, 9, "bottom", 9, 13, 0, 10, 11, 0, 0, false, false, false, "Bill Mazeroski", "Ralph Terry", "HR", 0.18f, 0.09f, "OVER THE 406-FT IVY WALL! PIRATES WIN GAME 7!", "At 3:36 PM on a 1-0 slider from Ralph Terry, Bill Mazeroski launches the only Game 7 walk-off home run in World Series history over Yogi Berra and the Forbes Field brick wall!"),
+            ),
+        ),
+        ClassicMlbReplayGame(
+            id = "classic_1979_ws_stargell",
+            dateIso = "1979-10-17",
+            badge = "WE ARE FAMILY",
+            title = "Willie Stargell & Pirates Win 1979 World Series Game 7",
+            venue = "Memorial Stadium • Baltimore, MD",
+            awayAbbr = "PIT",
+            awayName = "Pittsburgh Pirates",
+            awayColorHex = "#FDB827",
+            homeAbbr = "BAL",
+            homeName = "Baltimore Orioles",
+            homeColorHex = "#DF4601",
+            steps = listOf(
+                ClassicMlbReplayStep(1, 3, "bottom", 0, 2, 0, 1, 2, 0, 1, false, false, false, "Rich Dauer", "Jim Bibby", "HR", 0.21f, 0.13f, "Rich Dauer Solo HR — 1-0 Orioles", "Baltimore strikes first in Game 7 as Rich Dauer homers to left off Pirates starter Jim Bibby."),
+                ClassicMlbReplayStep(2, 6, "top", 2, 5, 0, 1, 3, 0, 1, false, false, false, "Willie Stargell", "Scott McGregor", "HR", 0.83f, 0.10f, "'POPS' STARGELL 2-RUN GO-AHEAD BLAST!", "With Bill Robinson aboard in the 6th, 39-year-old captain Willie Stargell muscles a 2-run home run over the right-field fence to put the 'We Are Family' Pirates on top 2-1!"),
+                ClassicMlbReplayStep(3, 8, "bottom", 2, 6, 0, 1, 4, 0, 3, true, true, true, "Terry Crowley", "Kent Tekulve", "GO", 0.56f, 0.63f, "Tekulve Escapes Bases-Loaded Jam!", "Submariner Kent Tekulve induces an inning-ending groundout with the bases loaded in the bottom of the 8th to preserve the 1-run lead."),
+                ClassicMlbReplayStep(4, 9, "top", 4, 10, 0, 1, 4, 0, 2, true, true, false, "Omar Moreno", "Tippy Martinez", "1B", 0.50f, 0.42f, "Pirates Tack On 2 Insurance Runs — 4-1!", "Phil Garner doubles, Bill Robinson is hit by a pitch, and Omar Moreno's RBI knock pushes Pittsburgh's Game 7 cushion to 4-1."),
+                ClassicMlbReplayStep(5, 9, "bottom", 4, 10, 0, 1, 4, 0, 3, false, false, false, "Pat Kelly", "Kent Tekulve", "FO", 0.50f, 0.34f, "Omar Moreno Squeezes Final Out — 3-1 Comeback Complete!", "Kent Tekulve gets Pat Kelly to fly to Omar Moreno in center field as Pittsburgh completes its comeback from a 3-games-to-1 deficit!"),
+            ),
+        ),
+        ClassicMlbReplayGame(
+            id = "classic_1971_ws_clemente",
+            dateIso = "1971-10-17",
+            badge = "CLEMENTE '71",
+            title = "Roberto Clemente & Steve Blass Win 1971 World Series Game 7",
+            venue = "Memorial Stadium • Baltimore, MD",
+            awayAbbr = "PIT",
+            awayName = "Pittsburgh Pirates",
+            awayColorHex = "#FDB827",
+            homeAbbr = "BAL",
+            homeName = "Baltimore Orioles",
+            homeColorHex = "#DF4601",
+            steps = listOf(
+                ClassicMlbReplayStep(1, 3, "top", 0, 0, 0, 0, 1, 0, 3, false, false, false, "Richie Hebner", "Mike Cuellar", "K", 0.50f, 0.85f, "Cuellar & Blass Lock Into Pitchers' Duel", "Orioles lefty Mike Cuellar retires the first 11 Pirates in order while Steve Blass matches zeroes."),
+                ClassicMlbReplayStep(2, 4, "top", 1, 1, 0, 0, 1, 0, 2, false, false, false, "Roberto Clemente", "Mike Cuellar", "HR", 0.48f, 0.09f, "ROBERTO CLEMENTE SOLO HR — 14th Straight WS Game w/ Hit!", "Roberto Clemente breaks up Cuellar's perfect stretch with a majestic solo home run over center field — hitting safely in all 14 career World Series games (.414 in 1971)!"),
+                ClassicMlbReplayStep(3, 8, "top", 2, 5, 0, 0, 2, 0, 1, false, true, false, "Jose Pagan", "Mike Cuellar", "2B", 0.24f, 0.33f, "Stargell Hustle & Jose Pagan RBI Double!", "Willie Stargell singles and rumbles all the way around from first on Jose Pagan's double into the left-field corner for a 2-0 Pirates lead!"),
+                ClassicMlbReplayStep(4, 8, "bottom", 2, 5, 0, 1, 4, 0, 3, false, true, false, "Don Buford", "Steve Blass", "GO", 0.62f, 0.64f, "Blass Limits Orioles Rally to One Run", "Baltimore scratches across a run to cut it to 2-1, but Steve Blass strands the tying run at second base."),
+                ClassicMlbReplayStep(5, 9, "bottom", 2, 6, 0, 1, 4, 0, 3, false, false, false, "Merv Rettenmund", "Steve Blass", "GO", 0.42f, 0.64f, "Jackie Hernandez to Bob Robertson — PIRATES ARE CHAMPIONS!", "Merv Rettenmund bounces out to shortstop Jackie Hernandez as Steve Blass completes his 4-hit Game 7 masterpiece and Roberto Clemente is named World Series MVP!"),
+            ),
+        ),
+    )
+
+    fun findClassicMlbReplay(queryOrDateIso: String): ClassicMlbReplayGame? {
+        val clean = queryOrDateIso.trim()
+        if (clean.isEmpty()) return null
+        return CLASSIC_MLB_REPLAY_CATALOG.firstOrNull {
+            it.id.equals(clean, ignoreCase = true) ||
+                it.dateIso == clean ||
+                it.badge.equals(clean, ignoreCase = true)
+        }
+    }
 }

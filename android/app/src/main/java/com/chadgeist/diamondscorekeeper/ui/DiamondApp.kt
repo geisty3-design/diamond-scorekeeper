@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
@@ -646,50 +647,107 @@ fun DiamondApp(
                     }
 
                     TonalListTile {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f),
                             ) {
-                                Icon(Icons.Rounded.Explore, contentDescription = null, tint = Gold400)
+                                Icon(Icons.Rounded.Bolt, contentDescription = null, tint = if (state.batterySaverMode) BallEmerald else Gold400)
                                 Column {
-                                    Text("Geist Command Center", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                                    Text("Triple-Header Battery Saver", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
                                     Text(
-                                        text = "Cross-launch your hub or push season records & Pitch Smart status.",
+                                        text = "True-Black OLED zero-draw canvas & throttled background pro ticker for 4-game tournament Saturdays.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
+                            Switch(
+                                checked = state.batterySaverMode,
+                                onCheckedChange = { vm.toggleBatterySaverMode() },
+                            )
+                        }
+                    }
+
+                    TonalListTile {
+                        val bridgePreview = remember(
+                            state.games,
+                            state.activeGameId,
+                            state.scheduledTeamEvents,
+                            state.scheduledProGames,
+                            state.favoriteMlbIds,
+                        ) {
+                            CommandCenterBridge.buildLiveStatusBridge(
+                                games = state.games,
+                                pitchRules = state.pitchRules,
+                                activeGame = state.activeGame,
+                                scheduledTeamEvents = state.scheduledTeamEvents,
+                                scheduledProGames = state.scheduledProGames,
+                                favoriteMlbIds = state.favoriteMlbIds,
+                                mlbDirectory = state.mlbDirectory,
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Rounded.Explore, contentDescription = null, tint = Gold400)
+                                    Column {
+                                        Text("Geist Command Center Live Bridge", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                                        Text(
+                                            text = "${bridgePreview.activeGameHeadline} • ${bridgePreview.nextPracticeOrEventLine}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = state.commandCenterAutoBridge,
+                                    onCheckedChange = { vm.toggleCommandCenterAutoBridge() },
+                                )
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 ExpressivePrimaryButton(
-                                    text = "Open Command Center",
+                                    text = "Beam & Open HQ",
                                     icon = Icons.Rounded.Explore,
                                     containerColor = Gold400,
                                     contentColor = Turf950,
                                     modifier = Modifier.weight(1f),
                                     onClick = {
                                         showSettingsSheet = false
-                                        val launchIntent = context.packageManager.getLaunchIntentForPackage("com.geist.commandcenter")
-                                        if (launchIntent != null) {
-                                            context.startActivity(launchIntent)
-                                        } else {
-                                            context.startActivity(
-                                                Intent(Intent.ACTION_VIEW, Uri.parse("https://geisty3-design.github.io/geist-command-center/"))
-                                            )
-                                        }
-                                    },
-                                )
-                                SmallActionPill(
-                                    text = "Sync Stats",
-                                    onClick = {
                                         CommandCenterBridge.syncToGeistCommandCenter(
                                             context = context,
                                             games = state.games,
                                             pitchRules = state.pitchRules,
+                                            activeGame = state.activeGame,
+                                            scheduledTeamEvents = state.scheduledTeamEvents,
+                                            scheduledProGames = state.scheduledProGames,
+                                            favoriteMlbIds = state.favoriteMlbIds,
+                                            mlbDirectory = state.mlbDirectory,
                                             seasonFilter = "",
                                             onToast = { vm.showToast(it) },
                                         )
+                                    },
+                                )
+                                SmallActionPill(
+                                    text = "Copy Digest",
+                                    icon = Icons.Rounded.ContentCopy,
+                                    onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("Diamond Command Center Bridge", bridgePreview.plainTextSummary))
+                                        vm.showToast("Copied live Command Center status bridge!")
                                     },
                                 )
                             }
@@ -998,6 +1056,32 @@ fun DiamondApp(
                             }
                         }
                     }
+                    TonalListTile {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("500-Game Lossless Compactor & Sub-5ms Indexer", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                            Text(
+                                text = "Compacts finalized game logs losslessly and checkpoints SQLite B-Tree indexes. Drop any .dskbackup file onto the Desktop Web Companion (github.io) to browse multi-year archives & print wide-format scorebooks.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (state.lastVaultCompactionNote.isNotBlank()) {
+                                StatusCapsule(
+                                    text = state.lastVaultCompactionNote,
+                                    containerColor = Gold400,
+                                    contentColor = Turf950,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { vm.compactVaultArchive() },
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Compact & Optimize SQLite Vault Now")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1007,6 +1091,7 @@ fun DiamondApp(
         VaultBackupSheet(
             teamsCount = state.teams.size,
             gamesCount = state.games.size,
+            lastCompactionNote = state.lastVaultCompactionNote,
             onExportToUri = { uri ->
                 vm.exportFullVaultToUri(uri)
                 showVaultBackupSheet = false
@@ -1019,6 +1104,7 @@ fun DiamondApp(
                 vm.restoreFullVault(bundle, replaceAll)
                 showVaultBackupSheet = false
             },
+            onCompactArchive = { vm.compactVaultArchive() },
             onToast = { vm.showToast(it) },
             onDismiss = { showVaultBackupSheet = false },
         )

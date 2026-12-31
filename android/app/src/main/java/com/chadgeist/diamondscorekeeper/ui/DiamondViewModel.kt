@@ -15,6 +15,7 @@ import com.chadgeist.diamondscorekeeper.domain.BallparkPassportVisit
 import com.chadgeist.diamondscorekeeper.domain.BracketMatchupNode
 import com.chadgeist.diamondscorekeeper.domain.BullpenSessionLog
 import com.chadgeist.diamondscorekeeper.domain.CageHittingSessionLog
+import com.chadgeist.diamondscorekeeper.domain.ClassicMlbReplayGame
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
 import com.chadgeist.diamondscorekeeper.domain.DraftedTeamBucket
 import com.chadgeist.diamondscorekeeper.domain.EquipmentCheckoutItem
@@ -64,15 +65,18 @@ import com.chadgeist.diamondscorekeeper.util.BallparkAudioController
 import com.chadgeist.diamondscorekeeper.util.BallparkDjController
 import com.chadgeist.diamondscorekeeper.util.BlindThumbCue
 import com.chadgeist.diamondscorekeeper.util.BlindThumbFeedbackController
+import com.chadgeist.diamondscorekeeper.util.CommandCenterBridge
 import com.chadgeist.diamondscorekeeper.util.DecodedVaultBundle
 import com.chadgeist.diamondscorekeeper.util.DecodedTapPacket
 import com.chadgeist.diamondscorekeeper.util.DugoutCoPilotSync
 import com.chadgeist.diamondscorekeeper.util.GameHandoffManager
 import com.chadgeist.diamondscorekeeper.util.GamedayCastPublisher
 import com.chadgeist.diamondscorekeeper.util.LiveScoreNotifier
+import com.chadgeist.diamondscorekeeper.util.LocalStadiumTvServer
 import com.chadgeist.diamondscorekeeper.util.NfcLineupTapManager
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
 import com.chadgeist.diamondscorekeeper.util.VaultBackupManager
+import com.chadgeist.diamondscorekeeper.util.VaultCompactor
 import com.chadgeist.diamondscorekeeper.wearsync.WearSyncBridge
 import com.chadgeist.diamondscorekeeper.widget.DiamondScoreWidgetProvider
 import com.chadgeist.diamondscorekeeper.widget.PitchSmartArmWidgetProvider
@@ -211,6 +215,14 @@ data class DiamondUiState(
     val coPilotHostCode: String = "",
     val coPilotJoinedCode: String = "",
     val coPilotLastSyncNote: String = "",
+    // v27.0.0 Wave 10: Triple-Header Battery Saver, Command Center Bridge, Local Wi-Fi TV & Classic Replayer
+    val batterySaverMode: Boolean = false,
+    val commandCenterAutoBridge: Boolean = true,
+    val localTvServerPort: Int = 0,
+    val localTvServerUrls: List<String> = emptyList(),
+    val lastVaultCompactionNote: String = "",
+    val activeClassicReplay: ClassicMlbReplayGame? = null,
+    val isLoadingClassicReplay: Boolean = false,
     val requestOpenRulebookSheet: Boolean = false,
     val connectedWatches: List<String> = emptyList(),
     val pairedWatchVersion: String = "",
@@ -358,6 +370,9 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         proAlertPrefs = decodedProAlerts,
                         lastStarredAlertWorkerNote = settingsMap["pro_alerts_last_worker_check"]?.substringAfter("|", "").orEmpty(),
                         coPilotHostCode = settingsMap["copilot_host_code"].orEmpty(),
+                        batterySaverMode = (settingsMap["battery_saver_mode"] ?: "false") == "true",
+                        commandCenterAutoBridge = (settingsMap["command_center_auto_bridge"] ?: "true") != "false",
+                        lastVaultCompactionNote = settingsMap["last_vault_compaction_note"].orEmpty(),
                         pairedWatchVersion = settingsMap["paired_watch_version"].orEmpty().ifBlank { prev.pairedWatchVersion },
                         pitchRules = PitchRulesJson.decode(settingsMap["pitch_rules_json"]),
                     )
@@ -402,7 +417,10 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun handleLauncherShortcut(cmd: String) {
-        when (cmd.lowercase()) {
+        val raw = cmd.trim()
+        val verb = raw.substringBefore(":").lowercase()
+        val argId = raw.substringAfter(":", "").trim()
+        when (verb) {
             "clicker" -> {
                 setScoringMode("clicker")
                 val hasLive = _state.value.activeGame != null
@@ -411,13 +429,27 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (hasLive) showToast("Sunlight Backstop Clicker Ready")
             }
-            "new_game" -> _state.update { it.copy(currentTab = DiamondTab.NEW_GAME) }
-            "pro_hub" -> {
+            "new_game", "new-game" -> _state.update { it.copy(currentTab = DiamondTab.NEW_GAME) }
+            "pro_hub", "pro" -> {
                 loadProSchedule()
                 _state.update { it.copy(currentTab = DiamondTab.PRO_HUB) }
             }
-            "scorebook" -> _state.update { it.copy(currentTab = DiamondTab.SCOREBOOK) }
-            "live" -> _state.update { it.copy(currentTab = DiamondTab.LIVE) }
+            "scorebook" -> {
+                if (argId.isNotBlank() && _state.value.games.any { it.id == argId }) {
+                    selectGame(argId, DiamondTab.SCOREBOOK)
+                } else {
+                    _state.update { it.copy(currentTab = DiamondTab.SCOREBOOK) }
+                }
+            }
+            "live" -> {
+                if (argId.isNotBlank() && _state.value.games.any { it.id == argId }) {
+                    selectGame(argId, DiamondTab.LIVE)
+                } else {
+                    _state.update { it.copy(currentTab = DiamondTab.LIVE) }
+                }
+            }
+            "clubhouse", "teams" -> _state.update { it.copy(currentTab = DiamondTab.TEAMS) }
+            "games", "home" -> _state.update { it.copy(currentTab = DiamondTab.GAMES) }
             "rules" -> _state.update {
                 it.copy(
                     currentTab = DiamondTab.GAMES,
@@ -2124,6 +2156,21 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.liveCastEnabled) {
             GamedayCastPublisher.publishSnapshotAsync(updated, derived)
         }
+        if (LocalStadiumTvServer.isRunning) {
+            LocalStadiumTvServer.updateLiveSnapshot(updated, derived)
+        }
+        if (_state.value.commandCenterAutoBridge) {
+            val pkt = CommandCenterBridge.buildLiveStatusBridge(
+                games = mergedGames,
+                pitchRules = _state.value.pitchRules,
+                activeGame = updated,
+                scheduledTeamEvents = _state.value.scheduledTeamEvents,
+                scheduledProGames = _state.value.scheduledProGames,
+                favoriteMlbIds = _state.value.favoriteMlbIds,
+                mlbDirectory = _state.value.mlbDirectory,
+            )
+            CommandCenterBridge.broadcastSilentStatusToCommandCenter(getApplication(), pkt)
+        }
         val hostCode = _state.value.coPilotHostCode
         if (hostCode.length == 6) {
             val awayTm = _state.value.teams.find { it.id == updated.away.teamId }
@@ -3366,5 +3413,115 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    // ---- v27.0.0 Wave 10: Battery Saver, Command Center Auto-Bridge, Local Wi-Fi TV, Compactor & Classic Replayer ----
+
+    fun toggleBatterySaverMode() {
+        val next = !_state.value.batterySaverMode
+        _state.update { it.copy(batterySaverMode = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("battery_saver_mode", next.toString()))
+        }
+        showToast(
+            if (next) "🔋 Triple-Header Battery Saver ON (True-Black OLED & Low-Draw Ticker)"
+            else "Triple-Header Battery Saver OFF"
+        )
+    }
+
+    fun toggleCommandCenterAutoBridge() {
+        val next = !_state.value.commandCenterAutoBridge
+        _state.update { it.copy(commandCenterAutoBridge = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("command_center_auto_bridge", next.toString()))
+        }
+        if (next) {
+            val pkt = CommandCenterBridge.buildLiveStatusBridge(
+                games = _state.value.games,
+                pitchRules = _state.value.pitchRules,
+                activeGame = _state.value.activeGame,
+                scheduledTeamEvents = _state.value.scheduledTeamEvents,
+                scheduledProGames = _state.value.scheduledProGames,
+                favoriteMlbIds = _state.value.favoriteMlbIds,
+                mlbDirectory = _state.value.mlbDirectory,
+            )
+            CommandCenterBridge.broadcastSilentStatusToCommandCenter(getApplication(), pkt)
+        }
+        showToast(if (next) "Geist Command Center Live Bridge ON" else "Geist Command Center Auto-Bridge Paused")
+    }
+
+    fun toggleLocalStadiumTvServer() {
+        if (LocalStadiumTvServer.isRunning) {
+            LocalStadiumTvServer.stop()
+            _state.update { it.copy(localTvServerPort = 0, localTvServerUrls = emptyList()) }
+            showToast("Local Wi-Fi Stadium TV Server stopped")
+        } else {
+            val curGame = _state.value.activeGame
+            val curDerived = _state.value.activeDerived
+            LocalStadiumTvServer.start(curGame, curDerived, LocalStadiumTvServer.DEFAULT_PORT)
+                .onSuccess { port ->
+                    val urls = LocalStadiumTvServer.detectLocalLanUrls(port)
+                    _state.update { it.copy(localTvServerPort = port, localTvServerUrls = urls) }
+                    showToast("📺 Local Wi-Fi Stadium TV Live at ${urls.firstOrNull() ?: ":$port"}!")
+                }
+                .onFailure { err ->
+                    showToast("Local TV Server failed: ${err.message}")
+                }
+        }
+    }
+
+    fun compactVaultArchive() {
+        viewModelScope.launch {
+            val report = withContext(Dispatchers.IO) {
+                val allGames = dao.getAllGames()
+                val (compactedList, rep) = VaultCompactor.compactArchive(allGames)
+                if (rep.gamesCompacted > 0) {
+                    dao.upsertGames(compactedList)
+                }
+                DiamondDatabase.optimizeAndVacuum(getApplication())
+                val note = rep.summaryText()
+                dao.setSetting(SettingEntity("last_vault_compaction_note", note))
+                rep
+            }
+            val note = report.summaryText()
+            _state.update { it.copy(lastVaultCompactionNote = note) }
+            showToast(note)
+        }
+    }
+
+    fun openClassicMlbReplay(classic: ClassicMlbReplayGame) {
+        _state.update { it.copy(activeClassicReplay = classic, isLoadingClassicReplay = false) }
+    }
+
+    fun closeClassicMlbReplay() {
+        _state.update { it.copy(activeClassicReplay = null, isLoadingClassicReplay = false) }
+    }
+
+    fun openHistoricalMlbReplayByGamePk(gamePk: Long) {
+        if (gamePk <= 0L || _state.value.isLoadingClassicReplay) return
+        _state.update { it.copy(isLoadingClassicReplay = true) }
+        showToast("Loading official MLB play-by-play diamond replay...")
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                MlbStatsClient.fetchHistoricalGameReplay(gamePk)
+            }
+            res.onSuccess { replay ->
+                _state.update {
+                    it.copy(
+                        activeClassicReplay = replay,
+                        isLoadingClassicReplay = false,
+                        activeProGameCenter = null,
+                    )
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(isLoadingClassicReplay = false) }
+                showToast("Replay unavailable: ${err.message}")
+            }
+        }
+    }
+
+    override fun onCleared() {
+        LocalStadiumTvServer.stop()
+        super.onCleared()
     }
 }

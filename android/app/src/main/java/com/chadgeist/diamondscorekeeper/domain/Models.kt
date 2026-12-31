@@ -2486,3 +2486,70 @@ data class EquipmentInventorySummary(
     val checkedOutActiveCount: Int,
     val returnedCount: Int,
 )
+
+// =============================================================================
+// v27.0.0 WAVE 10: MULTI-YEAR FAMILY & CLUB TROPHY ROOM / MILESTONE VAULT
+//                  & HISTORICAL MLB CLASSIC GAME INTERACTIVE REPLAYER MODELS
+// =============================================================================
+
+data class CareerMilestonePlaque(
+    val id: String,
+    val category: String, // "SCORER" | "CLUB" | "HITTING" | "PITCHING" | "SPEED_DEFENSE"
+    val milestoneNumber: Int,
+    val title: String,
+    val holderName: String,
+    val holderPlayerIds: Set<String> = emptySet(),
+    val teamName: String = "",
+    val teamColorHex: String = "#183829",
+    val achievedDate: String,
+    val gameId: String,
+    val seasonTag: String = "",
+    val matchupSummary: String,
+    val detailNote: String,
+)
+
+data class TrophyVaultSummary(
+    val totalScoredGames: Int,
+    val seasonsCovered: List<String>,
+    val totalCareerHitsLogged: Int,
+    val totalCareerStrikeoutsLogged: Int,
+    val plaques: List<CareerMilestonePlaque>,
+)
+
+data class ClassicMlbReplayStep(
+    val stepNum: Int,
+    val inning: Int,
+    val half: String, // "top" | "bottom"
+    val awayRuns: Int,
+    val awayHits: Int,
+    val awayErrors: Int,
+    val homeRuns: Int,
+    val homeHits: Int,
+    val homeErrors: Int,
+    val outsAfter: Int,
+    val b1: Boolean,
+    val b2: Boolean,
+    val b3: Boolean,
+    val batterName: String,
+    val pitcherName: String,
+    val playCode: String,
+    val sprayX: Float,
+    val sprayY: Float,
+    val headlineCall: String,
+    val playDescription: String,
+)
+
+data class ClassicMlbReplayGame(
+    val id: String,
+    val dateIso: String,
+    val badge: String,
+    val title: String,
+    val venue: String,
+    val awayAbbr: String,
+    val awayName: String,
+    val awayColorHex: String,
+    val homeAbbr: String,
+    val homeName: String,
+    val homeColorHex: String,
+    val steps: List<ClassicMlbReplayStep>,
+)

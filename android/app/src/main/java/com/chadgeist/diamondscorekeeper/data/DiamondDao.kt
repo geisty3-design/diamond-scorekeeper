@@ -33,6 +33,15 @@ interface DiamondDao {
     @Query("SELECT * FROM games ORDER BY updatedAt DESC")
     suspend fun getAllGames(): List<GameEntity>
 
+    @Query("SELECT * FROM games WHERE date = :date ORDER BY updatedAt DESC")
+    suspend fun getGamesByDate(date: String): List<GameEntity>
+
+    @Query("SELECT * FROM games WHERE status = :status ORDER BY updatedAt DESC")
+    suspend fun getGamesByStatus(status: String): List<GameEntity>
+
+    @Query("SELECT COUNT(*) FROM games")
+    suspend fun getGameCount(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertGame(game: GameEntity)
 

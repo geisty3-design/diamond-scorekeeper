@@ -2753,4 +2753,203 @@ class ScoreEngineTest {
         assertEquals(5.72, speedRoundTrip.bestFirstToThirdSec, 0.001)
         assertEquals(11.95, speedRoundTrip.bestHomeToHomeSec, 0.001)
     }
+
+    @Test
+    fun wave10_commandCenterBridge_localWifiStadiumTvServer_trophyVault_classicMlbReplayer_and500GameVaultCompactor() {
+        val llRules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules.copy(seasonTag = "Spring 2026")
+        val awaySide = sampleSide("Frontier Hawks", "FRN")
+        val homeSide = sampleSide("Valley Eagles", "VLY")
+
+        // 1. Geist Command Center Live Status Bridge (Protected-Day-Safe Practice + Starred Phillies/Pirates Slate + Deep Links)
+        val liveGame = GameModel(
+            id = "gm_w10_live",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = llRules,
+            date = "2026-07-15",
+            location = "Frontier Field 1",
+            status = "live",
+            away = awaySide,
+            home = homeSide,
+            events = listOf(
+                GameEvent(type = "PITCH", call = "BALL", pitchZone = 11),
+                GameEvent(type = "PITCH", call = "CALLED_STRIKE", pitchZone = 5),
+                GameEvent(type = "PLAY", code = "HR", notation = "HR", batterTo = 4, sprayX = 0.22f, sprayY = 0.11f),
+            ),
+        )
+        val philliesSched = com.chadgeist.diamondscorekeeper.network.ScheduledProGame(
+            gamePk = 745501L,
+            dateIso = "2026-07-15",
+            sportId = 1,
+            levelCode = "MLB",
+            gameType = "R",
+            scheduledInnings = 9,
+            statusText = "Final",
+            venueName = "Citizens Bank Park",
+            awayMlbId = 121,
+            awayName = "New York Mets",
+            awayAbbr = "NYM",
+            awayProbablePitcherMlbId = 0,
+            awayProbablePitcherName = "",
+            awayPostedLineup = emptyList(),
+            homeMlbId = 143, // Starred Phillies!
+            homeName = "Philadelphia Phillies",
+            homeAbbr = "PHI",
+            homeProbablePitcherMlbId = 0,
+            homeProbablePitcherName = "",
+            homePostedLineup = emptyList(),
+            abstractState = "Final",
+            awayScore = 2,
+            homeScore = 6,
+        )
+        val nonStarredSched = philliesSched.copy(
+            gamePk = 745502L,
+            awayMlbId = 110,
+            awayAbbr = "BAL",
+            homeMlbId = 147,
+            homeAbbr = "NYY",
+        )
+        // Protected Wednesday 2026-07-15 must shift nextOpenPracticeDateIso to Saturday 2026-07-18!
+        val bridge = com.chadgeist.diamondscorekeeper.util.CommandCenterBridge.buildLiveStatusBridge(
+            games = listOf(liveGame),
+            pitchRules = Presets.DEFAULT_PITCH_RULES,
+            activeGame = liveGame,
+            scheduledProGames = listOf(philliesSched, nonStarredSched),
+            favoriteMlbIds = setOf(143, 134, 1410, 452),
+            referenceDateIso = "2026-07-15", // Wednesday (Protected!)
+        )
+        assertTrue(bridge.activeGameHeadline.contains("LIVE: FRN 1 — VLY 0"))
+        assertEquals("2026-07-18", bridge.nextOpenPracticeDateIso) // Skips Wed/Thu/Fri -> Sat!
+        assertEquals("diamond://live?gameId=gm_w10_live", bridge.deepLinkBackToDiamond)
+        assertTrue(bridge.commandCenterDeepLinkUri.startsWith("geistcc://diamond-sync?payload="))
+        assertEquals(1, bridge.starredProSlateLines.size)
+        assertTrue(bridge.starredProSlateLines.first().contains("PHI 6"))
+
+        // 2. Offline Local Hotspot / Wi-Fi Stadium Scoreboard TV Server (Real Socket HTTP Round-Trip!)
+        val liveDerived = ScoreEngine.deriveGameState(liveGame)
+        val startRes = com.chadgeist.diamondscorekeeper.util.LocalStadiumTvServer.start(
+            initialGame = liveGame,
+            initialDerived = liveDerived,
+            preferredPort = 0, // Ephemeral port for deterministic JUnit isolation
+        )
+        assertTrue(startRes.isSuccess)
+        val boundPort = startRes.getOrThrow()
+        assertTrue(boundPort > 0)
+        try {
+            val htmlBody = java.net.URL("http://127.0.0.1:$boundPort/").readText(Charsets.UTF_8)
+            assertTrue(htmlBody.contains("Diamond Scorekeeper • Stadium Scoreboard TV"))
+            assertTrue(htmlBody.contains("/api/live"))
+
+            val apiJson = org.json.JSONObject(java.net.URL("http://127.0.0.1:$boundPort/api/live").readText(Charsets.UTF_8))
+            assertTrue(apiJson.optBoolean("ok"))
+            assertEquals("FRN", apiJson.optString("aS"))
+            assertEquals(1, apiJson.optInt("aR"))
+            assertEquals("VLY", apiJson.optString("hS"))
+            assertTrue((apiJson.optJSONArray("innings")?.length() ?: 0) >= 6)
+        } finally {
+            com.chadgeist.diamondscorekeeper.util.LocalStadiumTvServer.stop()
+        }
+        assertFalse(com.chadgeist.diamondscorekeeper.util.LocalStadiumTvServer.isRunning)
+
+        // 3. Multi-Year Family & Club Trophy Room / Milestone Vault (100% Real Data, Zero Artificial Badges!)
+        val emptyVault = ScoreEngine.buildCareerTrophyVault(emptyList())
+        assertEquals(0, emptyVault.totalScoredGames)
+        assertTrue(emptyVault.plaques.isEmpty())
+
+        val tenGames = (1..10).map { gNum ->
+            GameModel(
+                id = "gm_ms_$gNum",
+                sport = "baseball",
+                presetId = "bb-ll-majors",
+                rules = llRules.copy(seasonTag = if (gNum <= 5) "2025 11U" else "2026 12U"),
+                date = String.format(java.util.Locale.US, "2026-06-%02d", gNum),
+                status = "final",
+                away = awaySide,
+                home = homeSide,
+                events = listOf(
+                    // FRN_p1 hits a solo HR every game -> crosses 1st Hit, 1st XBH, 1st HR, 1st RBI, 5th HR, 10th Hit, 10th RBI, 10th HR!
+                    GameEvent(type = "PLAY", code = "HR", notation = "HR", batterTo = 4),
+                    // VLY_sp strikes out FRN_p2 every game -> crosses 1st K and 10th Pitching Strikeout!
+                    GameEvent(type = "PLAY", code = "K", notation = "K", batterOut = true, strikesAdded = 3, pitchesAdded = 3),
+                ),
+            )
+        }
+        val trophyVault = ScoreEngine.buildCareerTrophyVault(tenGames)
+        assertEquals(10, trophyVault.totalScoredGames)
+        assertEquals(listOf("2025 11U", "2026 12U"), trophyVault.seasonsCovered)
+        val titles = trophyVault.plaques.map { it.title }.toSet()
+        assertTrue(titles.contains("1st Game Scored"))
+        assertTrue(titles.contains("10th Game Scored"))
+        assertTrue(titles.contains("1st Club Win"))
+        assertTrue(titles.contains("10th Club Win"))
+        assertTrue(titles.contains("1st Team Shutout"))
+        assertTrue(titles.contains("1st Career Hit"))
+        assertTrue(titles.contains("10th Career Hit"))
+        assertTrue(titles.contains("1st Career Home Run"))
+        assertTrue(titles.contains("10th Career RBI"))
+        assertTrue(titles.contains("10th Pitching Strikeout"))
+
+        // 4. Historical MLB Classic Game Interactive Play-by-Play Replayer Catalog (Phillies & Pirates Classics!)
+        assertTrue(ScoreEngine.CLASSIC_MLB_REPLAY_CATALOG.size >= 6)
+        val phi2008 = ScoreEngine.findClassicMlbReplay("2008-10-29")
+        val doc2010 = ScoreEngine.findClassicMlbReplay("2010-10-06")
+        val maz1960 = ScoreEngine.findClassicMlbReplay("1960-10-13")
+        val pops1979 = ScoreEngine.findClassicMlbReplay("1979-10-17")
+        assertNotNull(phi2008)
+        assertNotNull(doc2010)
+        assertNotNull(maz1960)
+        assertNotNull(pops1979)
+        assertEquals(4, phi2008!!.steps.last().homeRuns)
+        assertEquals(3, phi2008.steps.last().awayRuns)
+        assertEquals(0, doc2010!!.steps.last().awayHits) // Postseason No-Hitter!
+        assertEquals(10, maz1960!!.steps.last().homeRuns)
+        assertEquals(9, maz1960.steps.last().awayRuns)
+
+        // 5. 500-Game Lossless Archive Compactor (Prunes Redo Branches & Shrinks JSON with 100% Identical State!)
+        val uncompacted500 = (1..500).map { idx ->
+            val model = GameModel(
+                id = "gm_arch_$idx",
+                sport = "baseball",
+                presetId = "bb-ll-majors",
+                rules = llRules,
+                date = "2026-05-16",
+                status = "final",
+                away = awaySide.copy(roster = awaySide.lineup),
+                home = homeSide.copy(roster = homeSide.lineup),
+                events = listOf(
+                    GameEvent(type = "PITCH", call = "BALL", pitchZone = 11),
+                    GameEvent(type = "PITCH", call = "CALLED_STRIKE", pitchZone = 5),
+                    GameEvent(type = "PITCH", call = "FOUL", pitchZone = 2),
+                    GameEvent(type = "PLAY", code = "2B", notation = "2B", batterTo = 2, sprayX = 0.72f, sprayY = 0.31f),
+                    GameEvent(
+                        type = "PLAY",
+                        code = "1B",
+                        notation = "1B",
+                        batterTo = 1,
+                        runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(from = 2, to = 4, scored = true, rbi = true)),
+                    ),
+                ),
+                redoStack = listOf(
+                    GameEvent(type = "PITCH", call = "SWINGING_STRIKE", pitchZone = 8),
+                ),
+            )
+            com.chadgeist.diamondscorekeeper.data.GameEntity.fromModel(model)
+        }
+
+        val stateBeforeFirst = ScoreEngine.deriveGameState(uncompacted500.first().toModel())
+        val (compacted500, compactReport) = com.chadgeist.diamondscorekeeper.util.VaultCompactor.compactArchive(uncompacted500)
+        assertEquals(500, compactReport.totalGamesScanned)
+        assertEquals(500, compactReport.gamesCompacted)
+        assertEquals(500, compactReport.redoStacksPruned)
+        assertTrue("Expected >= 25% byte savings across 500 games, got ${compactReport.reductionPct}%", compactReport.reductionPct >= 25)
+
+        val restoredFirstModel = compacted500.first().toModel()
+        assertTrue(restoredFirstModel.redoStack.isEmpty())
+        val stateAfterFirst = ScoreEngine.deriveGameState(restoredFirstModel)
+        assertEquals(stateBeforeFirst.away.runs, stateAfterFirst.away.runs)
+        assertEquals(stateBeforeFirst.away.hits, stateAfterFirst.away.hits)
+        assertEquals(stateBeforeFirst.home.runs, stateAfterFirst.home.runs)
+        assertEquals(stateBeforeFirst.currentPitcherStats?.pitches, stateAfterFirst.currentPitcherStats?.pitches)
+        assertEquals(stateBeforeFirst.playLog.map { it.summary }, stateAfterFirst.playLog.map { it.summary })
+    }
 }

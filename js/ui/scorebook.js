@@ -1,5 +1,5 @@
 // Printable Traditional Paper Scorebook, Modern Box Score & BAND/Chat Recap View
-import { getGame } from '../db.js';
+import { getAllGames, getGame } from '../db.js';
 import { deriveGameState, formatIP } from '../engine.js';
 import { formatChatGameRecap, fmtRate } from '../stats.js';
 import { icon } from '../icons.js';
@@ -13,7 +13,10 @@ function esc(val) {
 }
 
 export async function renderScorebook(container, ctx, params = {}) {
-  const game = await getGame(params.gameId);
+  const [game, allGames] = await Promise.all([
+    getGame(params.gameId),
+    getAllGames()
+  ]);
   if (!game) {
     container.innerHTML = `<div class="card"><p>Game not found.</p><button class="btn" id="sb-back">Back</button></div>`;
     container.querySelector('#sb-back')?.addEventListener('click', () => ctx.navigate('home'));
@@ -21,37 +24,45 @@ export async function renderScorebook(container, ctx, params = {}) {
   }
 
   const st = deriveGameState(game);
-  let activeView = params.view || 'paper'; // 'paper' | 'box' | 'recap'
-  let paperSide = params.paperSide || 'both'; // 'away' | 'home' | 'both'
+  let activeView = params.view || 'paper'; // 'paper' | 'box' | 'recap' | 'binder'
+  let paperSide = params.paperSide || 'both'; // 'away' | 'home' | 'both' | 'spread'
 
   function draw() {
     container.innerHTML = `
-      <div class="live-topbar no-print">
-        <div class="flex-row">
-          <button class="btn btn-sm" id="back-to-live-btn">${icon('back', 16)} Live Game</button>
+      <div class="live-topbar no-print" style="flex-wrap: wrap; gap: 10px;">
+        <div class="flex-row" style="flex-wrap: wrap;">
+          <button class="btn btn-sm" id="back-to-home-btn">${icon('back', 16)} Archive</button>
+          <button class="btn btn-sm" id="back-to-live-btn">Live Booth</button>
           <div class="mode-switcher">
             <button class="mode-tab ${activeView === 'paper' ? 'active' : ''}" data-sb-view="paper">Paper Book</button>
             <button class="mode-tab ${activeView === 'box' ? 'active' : ''}" data-sb-view="box">Box Score</button>
             <button class="mode-tab ${activeView === 'recap' ? 'active' : ''}" data-sb-view="recap">Recap</button>
+            ${allGames.length > 1 ? `<button class="mode-tab ${activeView === 'binder' ? 'active' : ''}" data-sb-view="binder">Season Binder (${allGames.length})</button>` : ''}
           </div>
         </div>
 
-        <div class="flex-row">
+        <div class="flex-row" style="flex-wrap: wrap;">
           ${activeView === 'paper' ? `
             <div class="mode-switcher">
               <button class="mode-tab ${paperSide === 'away' ? 'active' : ''}" data-paper-side="away">${esc(st.away.shortName)}</button>
               <button class="mode-tab ${paperSide === 'home' ? 'active' : ''}" data-paper-side="home">${esc(st.home.shortName)}</button>
-              <button class="mode-tab ${paperSide === 'both' ? 'active' : ''}" data-paper-side="both">Both</button>
+              <button class="mode-tab ${paperSide === 'both' ? 'active' : ''}" data-paper-side="both">2-Page</button>
+              <button class="mode-tab ${paperSide === 'spread' ? 'active' : ''}" data-paper-side="spread" title="Wide-Screen Desktop & Tabloid 17x11 Side-by-Side Spread">Wide 2-Up Spread</button>
             </div>
           ` : ''}
-          <button class="btn btn-primary" id="print-sheet-btn">${icon('print', 16)} Print / PDF</button>
+          <button class="btn btn-primary" id="print-sheet-btn">${icon('print', 16)} Print / Wide PDF</button>
         </div>
       </div>
 
       ${activeView === 'paper' ? renderPaperView(game, st, paperSide) : ''}
       ${activeView === 'box' ? renderModernBoxScore(game, st) : ''}
       ${activeView === 'recap' ? renderRecapCard(game, st) : ''}
+      ${activeView === 'binder' ? renderSeasonBinderView(allGames) : ''}
     `;
+
+    container.querySelector('#back-to-home-btn')?.addEventListener('click', () => {
+      ctx.navigate('home');
+    });
 
     container.querySelector('#back-to-live-btn')?.addEventListener('click', () => {
       ctx.navigate('live-game', { gameId: game.id, mode: 'pitch' });
@@ -95,6 +106,14 @@ export async function renderScorebook(container, ctx, params = {}) {
 }
 
 function renderPaperView(game, st, paperSide) {
+  if (paperSide === 'spread') {
+    return `
+      <div class="wide-studio-two-up">
+        ${renderSinglePaperSheet(game, st, 'away', false)}
+        ${renderSinglePaperSheet(game, st, 'home', false)}
+      </div>
+    `;
+  }
   const sheets = [];
   if (paperSide === 'away' || paperSide === 'both') {
     sheets.push(renderSinglePaperSheet(game, st, 'away', false));
@@ -103,6 +122,21 @@ function renderPaperView(game, st, paperSide) {
     sheets.push(renderSinglePaperSheet(game, st, 'home', paperSide === 'both'));
   }
   return sheets.join('<div style="height: 18px;" class="no-print"></div>');
+}
+
+function renderSeasonBinderView(allGames) {
+  return allGames.map((g, idx) => {
+    const gst = deriveGameState(g);
+    return `
+      <div class="${idx > 0 ? 'print-page-break' : ''}">
+        <div class="wide-studio-two-up">
+          ${renderSinglePaperSheet(g, gst, 'away', false)}
+          ${renderSinglePaperSheet(g, gst, 'home', false)}
+        </div>
+      </div>
+      <div style="height: 22px;" class="no-print"></div>
+    `;
+  }).join('');
 }
 
 function renderSinglePaperSheet(game, st, sideKey, addPrintBreak) {

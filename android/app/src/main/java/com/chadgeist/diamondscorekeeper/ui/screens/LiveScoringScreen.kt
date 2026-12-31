@@ -1243,6 +1243,7 @@ fun LiveScoringScreen(
                 vm.syncLiveMlbPlayByPlay()
             },
             onTogglePa = { vm.togglePaAnnouncer() },
+            onToggleBatterySaver = { vm.toggleBatterySaverMode() },
             onFairPlayRotate = {
                 showToolsDrawer = false
                 vm.autoRotateCurrentDefense()
@@ -1301,9 +1302,12 @@ fun LiveScoringScreen(
             liveCastEnabled = state.liveCastEnabled,
             coPilotHostCode = state.coPilotHostCode,
             coPilotStatusNote = state.coPilotLastSyncNote,
+            localTvServerPort = state.localTvServerPort,
+            localTvServerUrls = state.localTvServerUrls,
             onToggleLiveCast = { vm.toggleLiveCast() },
             onStartCoPilotHost = { vm.startHostingCoPilot() },
             onStopCoPilotHost = { vm.stopHostingCoPilot() },
+            onToggleLocalTvServer = { vm.toggleLocalStadiumTvServer() },
             onDismiss = { showCastQrSheet = false },
             onToast = { vm.showToast(it) },
         )
@@ -3958,6 +3962,7 @@ private fun LiveGameToolsSheet(
     onLinkGameVideo: () -> Unit,
     onSyncMlbFeed: () -> Unit,
     onTogglePa: () -> Unit,
+    onToggleBatterySaver: () -> Unit = {},
     onFairPlayRotate: () -> Unit,
     onOpenScorebook: () -> Unit,
     onExportUmpireCard: () -> Unit,
@@ -4081,14 +4086,18 @@ private fun LiveGameToolsSheet(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Column {
-                            Text("Spectator QR Cast & 6-Digit Co-Pilot", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text("Backstop QR poster, dugout second-screen & fence cam.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Local Wi-Fi TV Server, QR Cast & Co-Pilot", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Offline hotspot TV scoreboard, backstop QR & 6-digit sync.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     StatusCapsule(
-                        text = if (state.liveCastEnabled) "LIVE" else "QR",
-                        containerColor = if (state.liveCastEnabled) BallEmerald else MaterialTheme.colorScheme.surfaceContainerHighest,
-                        contentColor = if (state.liveCastEnabled) Turf950 else MaterialTheme.colorScheme.onSurface,
+                        text = when {
+                            state.localTvServerPort > 0 -> "TV :${state.localTvServerPort}"
+                            state.liveCastEnabled -> "LIVE"
+                            else -> "QR / TV"
+                        },
+                        containerColor = if (state.localTvServerPort > 0 || state.liveCastEnabled) BallEmerald else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = if (state.localTvServerPort > 0 || state.liveCastEnabled) Turf950 else MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
@@ -4115,6 +4124,26 @@ private fun LiveGameToolsSheet(
                         text = if (state.paAnnouncerEnabled) "ON" else "OFF",
                         containerColor = if (state.paAnnouncerEnabled) Gold400 else MaterialTheme.colorScheme.surfaceContainerHighest,
                         contentColor = if (state.paAnnouncerEnabled) Turf950 else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+            TonalListTile(onClick = onToggleBatterySaver) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.Bolt, contentDescription = null, tint = if (state.batterySaverMode) BallEmerald else Gold400)
+                        Column {
+                            Text("Triple-Header Battery Saver", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("True-Black OLED zero-draw mode for 3–4 game tournament days.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    StatusCapsule(
+                        text = if (state.batterySaverMode) "ON" else "OFF",
+                        containerColor = if (state.batterySaverMode) BallEmerald else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = if (state.batterySaverMode) Turf950 else MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
@@ -5692,16 +5721,21 @@ private fun LiveGamedayCastSheet(
     liveCastEnabled: Boolean,
     coPilotHostCode: String = "",
     coPilotStatusNote: String = "",
+    localTvServerPort: Int = 0,
+    localTvServerUrls: List<String> = emptyList(),
     onToggleLiveCast: () -> Unit,
     onStartCoPilotHost: () -> Unit = {},
     onStopCoPilotHost: () -> Unit = {},
+    onToggleLocalTvServer: () -> Unit = {},
     onDismiss: () -> Unit,
     onToast: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    var qrMode by remember { mutableStateOf("cast") } // "cast" | "dugout" | "fencecam" | "copilot"
-    val activeUrl = remember(game.events.size, st.liveCastId, qrMode) {
+    var qrMode by remember { mutableStateOf(if (localTvServerPort > 0) "tv" else "cast") } // "cast" | "tv" | "dugout" | "fencecam" | "copilot"
+    val primaryTvUrl = localTvServerUrls.firstOrNull() ?: "http://192.168.43.1:${if (localTvServerPort > 0) localTvServerPort else 8088}"
+    val activeUrl = remember(game.events.size, st.liveCastId, qrMode, primaryTvUrl) {
         when (qrMode) {
+            "tv" -> primaryTvUrl
             "dugout" -> GamedayCastPublisher.buildDugoutCoachUrl(game, st)
             "fencecam" -> GamedayCastPublisher.buildFenceCamUrl(game, st)
             else -> GamedayCastPublisher.buildShareableCastUrl(game, st)
@@ -5716,12 +5750,14 @@ private fun LiveGamedayCastSheet(
     }
 
     val sheetTitle = when (qrMode) {
+        "tv" -> "Offline Local Wi-Fi / Hotspot Stadium TV"
         "copilot" -> "Live Dugout Co-Pilot (6-Digit Sync)"
         "dugout" -> "Dugout Coach Second-Screen QR"
         "fencecam" -> "Two-Phone Backstop Fence Cam QR"
         else -> "Spectator Animated FieldCast QR"
     }
     val sheetSub = when (qrMode) {
+        "tv" -> "Serve a 1080p/4K LED Stadium Scoreboard directly from this Pixel over Hotspot/Wi-Fi — zero internet needed!"
         "copilot" -> "Real-time native Android-to-Android scorebook, spray-chart & Pitch Smart sync."
         "dugout" -> "Channel ${st.liveCastId.uppercase()} • Due Up 1-2-3, Next-Inning Gloves & Bullpen."
         "fencecam" -> "Channel ${st.liveCastId.uppercase()} • Mount spare phone on fence for live Scorebug video."
@@ -5735,14 +5771,97 @@ private fun LiveGamedayCastSheet(
     ) {
         SegmentedPillRow(
             options = listOf(
-                "cast" to "Spectator",
+                "cast" to "Cast",
+                "tv" to "Wi-Fi TV",
                 "dugout" to "Dugout",
                 "copilot" to "Co-Pilot",
-                "fencecam" to "Fence Cam",
+                "fencecam" to "Fence",
             ),
             selected = qrMode,
             onSelect = { qrMode = it },
         )
+
+        if (qrMode == "tv") {
+            val tvRunning = localTvServerPort > 0
+            TonalListTile {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Pixel Local Stadium TV Server",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        StatusCapsule(
+                            text = if (tvRunning) "LIVE ON :$localTvServerPort" else "STOPPED",
+                            containerColor = if (tvRunning) BallEmerald else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = if (tvRunning) Turf950 else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = "Connect any Smart TV, iPad, Chromebook, or press-box laptop to the same Wi-Fi or your Pixel 10 Pro XL Mobile Hotspot and scan or open the address below — updates every 1.2s offline.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (tvRunning) {
+                        localTvServerUrls.forEach { url ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Turf950,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("Stadium TV URL", url))
+                                        onToast("Copied $url")
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(url, color = Gold400, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                                    Text("Tap to Copy", color = Turf100, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = Color.White,
+                                shadowElevation = 4.dp,
+                            ) {
+                                Image(
+                                    bitmap = qrBitmap.asImageBitmap(),
+                                    contentDescription = "Local Wi-Fi Stadium TV QR",
+                                    modifier = Modifier
+                                        .size(210.dp)
+                                        .padding(12.dp),
+                                )
+                            }
+                        }
+                    }
+                    ExpressivePrimaryButton(
+                        text = if (tvRunning) "Stop Local Wi-Fi Stadium TV Server" else "Start Offline Wi-Fi Stadium TV Server (:8088)",
+                        containerColor = if (tvRunning) OutCrimson else BallEmerald,
+                        contentColor = if (tvRunning) Color.White else Turf950,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = onToggleLocalTvServer,
+                    )
+                }
+            }
+            return@ProBottomSheet
+        }
 
         if (qrMode == "copilot") {
             TonalListTile {

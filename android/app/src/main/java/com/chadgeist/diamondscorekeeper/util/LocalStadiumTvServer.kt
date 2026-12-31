@@ -1,0 +1,427 @@
+package com.chadgeist.diamondscorekeeper.util
+
+import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
+import com.chadgeist.diamondscorekeeper.domain.GameModel
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.Inet4Address
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.max
+
+/**
+ * v27.0.0 Wave 10: Offline Local Hotspot / Wi-Fi Stadium Scoreboard TV Server.
+ * Serves a 1080p/4K LED Stadium Scoreboard webpage directly from the Pixel 10 Pro XL over
+ * local Wi-Fi or Pixel Mobile Hotspot (`http://<pixel-ip>:8088`) to any Smart TV, iPad,
+ * Chromebook, or press-box laptop at the field — 100% offline with zero internet required!
+ */
+object LocalStadiumTvServer {
+
+    const val DEFAULT_PORT = 8088
+
+    @Volatile
+    private var serverSocket: ServerSocket? = null
+
+    @Volatile
+    var boundPort: Int = 0
+        private set
+
+    val isRunning: Boolean
+        get() = serverSocket != null && serverSocket?.isClosed == false && boundPort > 0
+
+    private val latestJsonRef = AtomicReference(buildIdleJson())
+    private var acceptThread: Thread? = null
+    private var workerPool = Executors.newCachedThreadPool()
+
+    private fun buildIdleJson(): String = JSONObject().apply {
+        put("ok", true)
+        put("aS", "VIS")
+        put("aN", "Visitors")
+        put("aC", "#1E3A8A")
+        put("aR", 0)
+        put("aH", 0)
+        put("aE", 0)
+        put("hS", "HOME")
+        put("hN", "Home")
+        put("hC", "#183829")
+        put("hR", 0)
+        put("hH", 0)
+        put("hE", 0)
+        put("inn", 1)
+        put("hlf", "top")
+        put("b", 0)
+        put("s", 0)
+        put("o", 0)
+        put("over", false)
+        put("bat", "Waiting on First Pitch")
+        put("pit", "—")
+        put("innings", JSONArray())
+        put("log", JSONArray())
+        put("fplays", JSONArray())
+    }.toString()
+
+    fun buildTvLiveJson(game: GameModel, st: DerivedGameState): String {
+        val base = GamedayCastPublisher.buildFullCastJson(game, st)
+        val totalCols = max(st.maxInning, st.regInnings)
+        val innArr = JSONArray()
+        for (inn in 1..totalCols) {
+            val awayTxt = when {
+                st.away.inningRuns.containsKey(inn) -> st.away.inningRuns[inn].toString()
+                inn < st.inning -> "0"
+                else -> "·"
+            }
+            val homeTxt = when {
+                st.home.inningRuns.containsKey(inn) -> st.home.inningRuns[inn].toString()
+                inn < st.inning || (inn == st.inning && st.half == "bottom" && st.home.inningRuns.containsKey(inn)) -> "0"
+                else -> "·"
+            }
+            innArr.put(
+                JSONObject().apply {
+                    put("num", inn)
+                    put("a", awayTxt)
+                    put("h", homeTxt)
+                }
+            )
+        }
+        base.put("innings", innArr)
+        base.put("ok", true)
+        return base.toString()
+    }
+
+    fun updateLiveSnapshot(game: GameModel, st: DerivedGameState) {
+        latestJsonRef.set(buildTvLiveJson(game, st))
+    }
+
+    @Synchronized
+    fun start(
+        initialGame: GameModel? = null,
+        initialDerived: DerivedGameState? = null,
+        preferredPort: Int = DEFAULT_PORT,
+    ): Result<Int> = runCatching {
+        if (initialGame != null && initialDerived != null) {
+            updateLiveSnapshot(initialGame, initialDerived)
+        }
+        if (isRunning) return@runCatching boundPort
+
+        if (workerPool.isShutdown) {
+            workerPool = Executors.newCachedThreadPool()
+        }
+
+        val candidates = if (preferredPort == 0) {
+            listOf(0)
+        } else {
+            (preferredPort..(preferredPort + 7)).toList() + listOf(0)
+        }
+
+        var opened: ServerSocket? = null
+        var lastErr: Throwable? = null
+        for (portCandidate in candidates) {
+            try {
+                val ss = ServerSocket()
+                ss.reuseAddress = true
+                ss.bind(InetSocketAddress(portCandidate))
+                opened = ss
+                break
+            } catch (t: Throwable) {
+                lastErr = t
+            }
+        }
+        val activeSocket = opened ?: throw (lastErr ?: IllegalStateException("Unable to bind local TV port"))
+        serverSocket = activeSocket
+        boundPort = activeSocket.localPort
+
+        acceptThread = Thread(
+            {
+                while (!Thread.currentThread().isInterrupted && !activeSocket.isClosed) {
+                    try {
+                        val client = activeSocket.accept()
+                        workerPool.execute { handleClient(client) }
+                    } catch (_: Throwable) {
+                        if (activeSocket.isClosed) break
+                    }
+                }
+            },
+            "Diamond-StadiumTvServer",
+        ).apply {
+            isDaemon = true
+            start()
+        }
+
+        boundPort
+    }
+
+    @Synchronized
+    fun stop() {
+        runCatching { serverSocket?.close() }
+        serverSocket = null
+        boundPort = 0
+        acceptThread?.interrupt()
+        acceptThread = null
+    }
+
+    fun detectLocalLanUrls(port: Int = boundPort): List<String> {
+        if (port <= 0) return emptyList()
+        val urls = linkedSetOf<String>()
+        runCatching {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
+            while (interfaces.hasMoreElements()) {
+                val nif = interfaces.nextElement()
+                if (!nif.isUp || nif.isLoopback) continue
+                val addrs = nif.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val addr = addrs.nextElement()
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        val ip = addr.hostAddress.orEmpty()
+                        if (ip.isNotBlank() && !ip.startsWith("169.254.")) {
+                            // Prioritize Wi-Fi / Hotspot LAN ranges (192.168.x.x, 10.x.x.x, 172.16-31.x.x)
+                            if (ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172.")) {
+                                urls.add("http://$ip:$port")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (urls.isEmpty()) {
+            urls.add("http://192.168.43.1:$port")
+        }
+        return urls.toList()
+    }
+
+    private fun handleClient(socket: Socket) {
+        socket.use { client ->
+            client.soTimeout = 4000
+            val reader = BufferedReader(InputStreamReader(client.getInputStream(), Charsets.UTF_8))
+            val requestLine = reader.readLine().orEmpty()
+            val path = requestLine.split(" ").getOrNull(1)?.substringBefore("?").orEmpty()
+
+            val (status, contentType, bodyBytes) = when (path) {
+                "/api/live" -> Triple(
+                    "200 OK",
+                    "application/json; charset=utf-8",
+                    latestJsonRef.get().toByteArray(Charsets.UTF_8),
+                )
+                "/health" -> Triple(
+                    "200 OK",
+                    "application/json; charset=utf-8",
+                    """{"ok":true,"app":"Diamond Scorekeeper","mode":"local-stadium-tv"}""".toByteArray(Charsets.UTF_8),
+                )
+                else -> Triple(
+                    "200 OK",
+                    "text/html; charset=utf-8",
+                    STADIUM_TV_HTML.toByteArray(Charsets.UTF_8),
+                )
+            }
+
+            val headers = buildString {
+                append("HTTP/1.1 $status\r\n")
+                append("Content-Type: $contentType\r\n")
+                append("Content-Length: ${bodyBytes.size}\r\n")
+                append("Cache-Control: no-store, no-cache, must-revalidate\r\n")
+                append("Access-Control-Allow-Origin: *\r\n")
+                append("Connection: close\r\n\r\n")
+            }.toByteArray(Charsets.UTF_8)
+
+            val out = client.getOutputStream()
+            out.write(headers)
+            out.write(bodyBytes)
+            out.flush()
+        }
+    }
+
+    private val STADIUM_TV_HTML = """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Diamond Scorekeeper • Stadium Scoreboard TV</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: radial-gradient(circle at 50% 0%, #123828 0%, #06150E 62%, #020806 100%);
+    color: #fff;
+    min-height: 100vh;
+    padding: 20px 26px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .topbar {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+  }
+  .pill {
+    background: #F3BE58; color: #071912; font-weight: 900; padding: 6px 16px;
+    border-radius: 999px; font-size: 1.05rem; letter-spacing: 0.5px;
+  }
+  .meta { color: #AED4C1; font-size: 1rem; font-weight: 700; }
+  .fs-btn {
+    background: rgba(255,255,255,0.14); color: #fff; border: 1px solid rgba(243,190,88,0.5);
+    padding: 8px 16px; border-radius: 999px; font-weight: 800; cursor: pointer;
+  }
+  .board {
+    background: rgba(5, 17, 12, 0.88);
+    border: 2.5px solid rgba(243, 190, 88, 0.65);
+    border-radius: 28px;
+    padding: 22px 26px;
+    box-shadow: 0 18px 46px rgba(0,0,0,0.55);
+  }
+  .teams-grid {
+    display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center; margin-bottom: 18px;
+  }
+  .team-row { display: flex; align-items: center; gap: 16px; }
+  .crest {
+    min-width: 82px; text-align: center; padding: 12px 16px; border-radius: 16px;
+    font-weight: 900; font-size: 1.5rem; letter-spacing: 1px; border: 2px solid rgba(255,255,255,0.3);
+  }
+  .team-name { font-size: 2.2rem; font-weight: 900; }
+  .team-sub { font-size: 1rem; color: #AED4C1; font-weight: 700; }
+  .big-runs { font-size: 4.4rem; font-weight: 900; color: #F3BE58; line-height: 1; }
+  table.linescore {
+    width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 1.2rem; text-align: center;
+  }
+  table.linescore th {
+    color: #AED4C1; padding: 8px 10px; border-bottom: 2px solid rgba(255,255,255,0.18);
+  }
+  table.linescore td {
+    padding: 10px; font-weight: 800; border-bottom: 1px solid rgba(255,255,255,0.1);
+  }
+  table.linescore .rhe { color: #F3BE58; font-weight: 900; font-size: 1.4rem; }
+  .lower {
+    display: grid; grid-template-columns: 320px 1fr 1fr; gap: 18px; align-items: stretch;
+  }
+  @media (max-width: 960px) { .lower { grid-template-columns: 1fr; } }
+  .panel {
+    background: rgba(5, 17, 12, 0.84); border: 1.5px solid rgba(255,255,255,0.16);
+    border-radius: 24px; padding: 18px;
+  }
+  .panel-title { color: #F3BE58; font-size: 0.9rem; font-weight: 900; letter-spacing: 1px; margin-bottom: 10px; }
+  .led-row { display: flex; gap: 22px; align-items: center; margin-bottom: 12px; font-size: 1.25rem; font-weight: 900; }
+  .bulb { display: inline-block; width: 16px; height: 16px; border-radius: 50%; margin-left: 5px; background: rgba(255,255,255,0.18); }
+  .match-big { font-size: 1.45rem; font-weight: 800; margin-bottom: 8px; }
+  .play-item { padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.1); font-size: 1.02rem; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <span class="pill" id="tv-status">▲ TOP 1</span>
+      <span class="meta" id="tv-meta">Diamond Local Wi-Fi Stadium TV • Offline Ready</span>
+    </div>
+    <button class="fs-btn" onclick="document.documentElement.requestFullscreen?.()">⛶ Fullscreen TV</button>
+  </div>
+
+  <div class="board">
+    <div class="teams-grid">
+      <div class="team-row">
+        <div class="crest" id="away-crest" style="background:#1E3A8A;">VIS</div>
+        <div>
+          <div class="team-name" id="away-name">Visitors</div>
+          <div class="team-sub" id="away-he">0 H • 0 E</div>
+        </div>
+      </div>
+      <div class="big-runs" id="away-runs">0</div>
+
+      <div class="team-row">
+        <div class="crest" id="home-crest" style="background:#183829;">HOME</div>
+        <div>
+          <div class="team-name" id="home-name">Home</div>
+          <div class="team-sub" id="home-he">0 H • 0 E</div>
+        </div>
+      </div>
+      <div class="big-runs" id="home-runs">0</div>
+    </div>
+
+    <table class="linescore" id="linescore-tbl"></table>
+  </div>
+
+  <div class="lower">
+    <div class="panel" style="display:flex;flex-direction:column;align-items:center;justify-content:center;">
+      <div class="led-row" id="bso-leds"></div>
+      <svg id="diamond-svg" width="260" height="175" viewBox="0 0 240 162" style="background:#071911;border-radius:18px;"></svg>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">LIVE MATCHUP &amp; FIELDCAST</div>
+      <div class="match-big" id="tv-batter">AT BAT: —</div>
+      <div class="match-big" style="color:#AED4C1;font-size:1.25rem;" id="tv-pitcher">PITCHING: —</div>
+      <div id="tv-lastplay" style="margin-top:14px;padding:12px;border-radius:14px;background:rgba(243,190,88,0.12);font-size:1.1rem;font-weight:700;">Waiting on pitch...</div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">RECENT PLAY-BY-PLAY</div>
+      <div id="tv-log"></div>
+    </div>
+  </div>
+
+<script>
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function bulbs(n,tot,col){let h='';for(let i=0;i<tot;i++)h+='<span class="bulb" style="background:'+(i<n?col:'rgba(255,255,255,0.18)')+'"></span>';return h;}
+async function poll(){
+  try{
+    const res=await fetch('/api/live',{cache:'no-store'});
+    if(!res.ok)return;
+    const s=await res.json();
+    document.getElementById('tv-status').textContent=s.over?(s.rsn||'FINAL').toUpperCase():((s.hlf==='top'?'▲ TOP ':'▼ BOT ')+(s.inn||1));
+    const meta=[s.loc,s.tag,s.wx].filter(Boolean).join(' • ');
+    document.getElementById('tv-meta').textContent=meta||'Diamond Local Wi-Fi Stadium TV • Live';
+    document.getElementById('away-crest').textContent=s.aS||'VIS';
+    document.getElementById('away-crest').style.background=s.aC||'#1E3A8A';
+    document.getElementById('away-name').textContent=s.aN||s.aS||'Visitors';
+    document.getElementById('away-he').textContent=(s.aH||0)+' H • '+(s.aE||0)+' E';
+    document.getElementById('away-runs').textContent=s.aR??0;
+    document.getElementById('home-crest').textContent=s.hS||'HOME';
+    document.getElementById('home-crest').style.background=s.hC||'#183829';
+    document.getElementById('home-name').textContent=s.hN||s.hS||'Home';
+    document.getElementById('home-he').textContent=(s.hH||0)+' H • '+(s.hE||0)+' E';
+    document.getElementById('home-runs').textContent=s.hR??0;
+
+    const inns=Array.isArray(s.innings)?s.innings:[];
+    document.getElementById('linescore-tbl').innerHTML=
+      '<thead><tr><th style="text-align:left;">CLUB</th>'+inns.map(i=>'<th>'+i.num+'</th>').join('')+'<th class="rhe">R</th><th class="rhe">H</th><th class="rhe">E</th></tr></thead>'+
+      '<tbody><tr><td style="text-align:left;">'+esc(s.aS)+'</td>'+inns.map(i=>'<td>'+esc(i.a)+'</td>').join('')+'<td class="rhe">'+(s.aR??0)+'</td><td>'+(s.aH??0)+'</td><td>'+(s.aE??0)+'</td></tr>'+
+      '<tr><td style="text-align:left;">'+esc(s.hS)+'</td>'+inns.map(i=>'<td>'+esc(i.h)+'</td>').join('')+'<td class="rhe">'+(s.hR??0)+'</td><td>'+(s.hH??0)+'</td><td>'+(s.hE??0)+'</td></tr></tbody>';
+
+    document.getElementById('bso-leds').innerHTML=
+      '<span>B'+bulbs(s.b||0,3,'#22C55E')+'</span><span>S'+bulbs(s.s||0,2,'#F59E0B')+'</span><span>O'+bulbs(s.o||0,2,'#EF4444')+'</span>';
+
+    const fp=(Array.isArray(s.fplays)&&s.fplays[0])||null;
+    const dx=fp?Math.round(24+Number(fp.sx||0.5)*192):120;
+    const dy=fp?Math.round(14+Number(fp.sy||0.4)*130):88;
+    const isHr=fp&&fp.code==='HR';
+    const isHit=fp&&['1B','BUNT1B','2B','3B','HR'].includes(fp.code);
+    const col=isHr?'#F3BE58':(isHit?'#22C55E':'#EF4444');
+    const cy=isHr?Math.min(8,dy-46):Math.min(dy,96)-24;
+    const path='M 120 142 Q '+((120+dx)/2)+' '+cy+' '+dx+' '+dy;
+    document.getElementById('diamond-svg').innerHTML=
+      '<path d="M 120 142 L 22 54 A 132 132 0 0 1 218 54 Z" fill="#15422E" stroke="rgba(255,255,255,0.4)" stroke-width="1.5"/>'+
+      '<polygon points="120,142 164,98 120,54 76,98" fill="#8C5832" stroke="rgba(255,255,255,0.5)" stroke-width="1.2"/>'+
+      '<circle cx="120" cy="99" r="6" fill="#A66B3F"/>'+
+      '<rect x="113" y="47" width="14" height="14" transform="rotate(45 120 54)" fill="'+(s.b2?'#F3BE58':'#fff')+'"/>'+
+      '<rect x="157" y="91" width="14" height="14" transform="rotate(45 164 98)" fill="'+(s.b1?'#F3BE58':'#fff')+'"/>'+
+      '<rect x="69" y="91" width="14" height="14" transform="rotate(45 76 98)" fill="'+(s.b3?'#F3BE58':'#fff')+'"/>'+
+      '<polygon points="115,138 125,138 125,142 120,147 115,142" fill="#fff"/>'+
+      (fp?'<path d="'+path+'" fill="none" stroke="'+col+'" stroke-width="3"/><circle cx="'+dx+'" cy="'+dy+'" r="5" fill="#fff" stroke="'+col+'" stroke-width="2"/>':'');
+
+    document.getElementById('tv-batter').textContent='AT BAT: '+(s.bat||'—');
+    document.getElementById('tv-pitcher').textContent='PITCHING: '+(s.pit||'—');
+    const logs=Array.isArray(s.log)?s.log:[];
+    document.getElementById('tv-lastplay').textContent=logs[0]||'Live ballpark feed connected';
+    document.getElementById('tv-log').innerHTML=logs.slice(0,6).map(l=>'<div class="play-item">'+esc(l)+'</div>').join('')||'<div class="play-item">Waiting for plays...</div>';
+  }catch(e){}
+}
+poll();
+setInterval(poll,1200);
+</script>
+</body>
+</html>
+""".trimIndent()
+}

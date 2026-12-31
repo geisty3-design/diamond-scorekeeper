@@ -114,10 +114,36 @@
   padding: 5px 4px !important;
 }
 
+/* Wave 10: Wide-Screen Desktop & Tabloid 17x11 Two-Up Press-Box Print Studio */
+.wide-studio-two-up {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(640px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
 @media print {
   @page {
     size: landscape;
-    margin: 0.35in;
+    margin: 0.28in;
+  }
+
+  .wide-studio-two-up {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    gap: 10px !important;
+    page-break-inside: avoid;
+  }
+
+  .wide-studio-two-up .paper-player-cell {
+    min-width: 112px !important;
+  }
+
+  .wide-studio-two-up .paper-box-cell,
+  .wide-studio-two-up .paper-box-svg {
+    width: 48px !important;
+    min-width: 48px !important;
+    height: 46px !important;
   }
 
   html, body {

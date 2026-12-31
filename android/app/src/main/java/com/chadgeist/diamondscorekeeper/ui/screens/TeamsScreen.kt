@@ -91,6 +91,7 @@ import com.chadgeist.diamondscorekeeper.domain.Presets
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.domain.TeamModel
 import com.chadgeist.diamondscorekeeper.network.MlbDirectoryClub
+import com.chadgeist.diamondscorekeeper.ui.DiamondTab
 import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
 import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
@@ -118,6 +119,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
 import com.chadgeist.diamondscorekeeper.ui.components.TeamColorSwatchPicker
 import com.chadgeist.diamondscorekeeper.ui.components.TeamCrestBadge
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
+import com.chadgeist.diamondscorekeeper.ui.components.TrophyMilestoneVaultSheet
 import com.chadgeist.diamondscorekeeper.ui.components.TryoutAndDraftSheet
 import com.chadgeist.diamondscorekeeper.ui.components.VolunteerAndGearInventorySheet
 import com.chadgeist.diamondscorekeeper.ui.components.YouthDiamondClinicSheet
@@ -192,6 +194,8 @@ fun TeamsScreen(
     var volunteerAndGearInitialTab by remember { mutableStateOf("volunteers") }
     var tradingCardInitialPlayerId by remember { mutableStateOf("") }
     var showTradingCardStudio by remember { mutableStateOf(false) }
+    var showTrophyVaultSheet by remember { mutableStateOf(false) }
+    var trophyVaultInitialSearch by remember { mutableStateOf("") }
 
     val orgSections = remember(filteredTeams, state.favoriteMlbIds) {
         ScoreEngine.groupTeamsByOrganization(filteredTeams, state.favoriteMlbIds)
@@ -674,6 +678,12 @@ fun TeamsScreen(
                 tradingCardInitialPlayerId = pid
                 showTradingCardStudio = true
             },
+            onOpenTrophyMilestones = {
+                val nameFilter = profilePlayer.name
+                profilePlayerId = null
+                trophyVaultInitialSearch = nameFilter
+                showTrophyVaultSheet = true
+            },
         )
     }
 
@@ -954,6 +964,21 @@ fun TeamsScreen(
                     TonalListTile(
                         onClick = {
                             showClubToolsDrawer = false
+                            trophyVaultInitialSearch = ""
+                            showTrophyVaultSheet = true
+                        },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = Gold400)
+                            Column {
+                                Text("Multi-Year Family & Club Trophy Milestone Vault", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("100% real career plaques (1st Hit, 25th RBI, 50th K, 100th Game) — zero fake badges.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    TonalListTile(
+                        onClick = {
+                            showClubToolsDrawer = false
                             SeasonYearbookExporter.generateAndShareYearbookPdf(
                                 context = context,
                                 team = selectedTeam,
@@ -1203,6 +1228,21 @@ fun TeamsScreen(
         )
     }
 
+    if (showTrophyVaultSheet) {
+        TrophyMilestoneVaultSheet(
+            games = state.games,
+            teams = state.teams,
+            crossTeamLinks = state.crossTeamAthleteLinks,
+            initialSearchFilter = trophyVaultInitialSearch,
+            onOpenGameScorebook = { gid ->
+                showTrophyVaultSheet = false
+                vm.selectGame(gid, DiamondTab.SCOREBOOK)
+            },
+            onToast = { vm.showToast(it) },
+            onDismiss = { showTrophyVaultSheet = false },
+        )
+    }
+
     if (showLineupOptimizer && selectedTeam != null) {
         LineupOptimizerSheet(
             team = selectedTeam,
@@ -1325,6 +1365,7 @@ private fun PlayerCareerCardSheet(
     onEditPlayer: () -> Unit,
     onOpenMechanicsLab: (String) -> Unit,
     onOpenTradingCard: () -> Unit = {},
+    onOpenTrophyMilestones: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val card = remember(player, team, games) {
@@ -1404,6 +1445,12 @@ private fun PlayerCareerCardSheet(
                                 containerColor = Color.White.copy(alpha = 0.16f),
                                 contentColor = Color.White,
                                 onClick = { pickPhotoLauncher.launch("image/*") },
+                            )
+                            SmallActionPill(
+                                text = "🏆 Milestones",
+                                containerColor = Gold400,
+                                contentColor = Turf950,
+                                onClick = onOpenTrophyMilestones,
                             )
                         }
                     }

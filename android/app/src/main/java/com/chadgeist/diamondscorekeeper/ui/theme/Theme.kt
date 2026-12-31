@@ -253,13 +253,55 @@ private val NoonBleacherColors = lightColorScheme(
     onErrorContainer = Color(0xFF450A0A),
 )
 
+private val TripleHeaderBatterySaverColors = darkColorScheme(
+    primary = Gold400,
+    onPrimary = Color.Black,
+    primaryContainer = Color(0xFF0E261C),
+    onPrimaryContainer = Turf100,
+    secondary = BallEmerald,
+    onSecondary = Color.Black,
+    secondaryContainer = Color(0xFF0A1F16),
+    onSecondaryContainer = Turf100,
+    tertiary = Color(0xFF93C5FD),
+    onTertiary = Color.Black,
+    tertiaryContainer = Color(0xFF0C1D3D),
+    onTertiaryContainer = Color(0xFFDBEAFE),
+    background = Color.Black,
+    onBackground = InkDark,
+    surface = Color.Black,
+    onSurface = InkDark,
+    surfaceVariant = Color(0xFF0A1210),
+    onSurfaceVariant = InkMutedDark,
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color(0xFF050A08),
+    surfaceContainer = Color(0xFF09110E),
+    surfaceContainerHigh = Color(0xFF0F1A16),
+    surfaceContainerHighest = Color(0xFF15241F),
+    outline = Color(0xFF1F302B),
+    outlineVariant = Color(0xFF14211D),
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6),
+)
+
 @Composable
 fun DiamondScorekeeperTheme(
     themeMode: String = "system",
     dynamicColor: Boolean = false,
+    batterySaverMode: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
+    if (batterySaverMode && themeMode != "bleacher") {
+        MaterialTheme(
+            colorScheme = TripleHeaderBatterySaverColors,
+            typography = DiamondTypography,
+            shapes = DiamondShapes,
+            content = content,
+        )
+        return
+    }
     if (themeMode == "bleacher") {
         MaterialTheme(
             colorScheme = NoonBleacherColors,

@@ -1,6 +1,7 @@
 package com.chadgeist.diamondscorekeeper.data
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.chadgeist.diamondscorekeeper.domain.AgePitchMax
 import com.chadgeist.diamondscorekeeper.domain.GameEvent
@@ -15,7 +16,14 @@ import com.chadgeist.diamondscorekeeper.domain.TeamModel
 import org.json.JSONArray
 import org.json.JSONObject
 
-@Entity(tableName = "teams")
+@Entity(
+    tableName = "teams",
+    indices = [
+        Index(value = ["name"]),
+        Index(value = ["mlbId"]),
+        Index(value = ["sport"]),
+    ],
+)
 data class TeamEntity(
     @PrimaryKey val id: String,
     val mlbId: Int = 0,
@@ -98,7 +106,15 @@ data class TeamEntity(
     }
 }
 
-@Entity(tableName = "games")
+@Entity(
+    tableName = "games",
+    indices = [
+        Index(value = ["updatedAt"]),
+        Index(value = ["date"]),
+        Index(value = ["status"]),
+        Index(value = ["mlbGamePk"]),
+    ],
+)
 data class GameEntity(
     @PrimaryKey val id: String,
     val sport: String,

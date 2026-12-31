@@ -5,6 +5,7 @@ import {
   deleteGame,
   getPitchRules,
   savePitchRules,
+  getSetting,
   exportBackupJSON,
   importBackupJSON
 } from '../db.js';
@@ -22,23 +23,35 @@ function esc(val) {
 }
 
 export async function renderHome(container, ctx) {
-  const [games, teams, pitchRules] = await Promise.all([
+  const [games, teams, pitchRules, vaultSummary] = await Promise.all([
     getAllGames(),
     getAllTeams(),
-    getPitchRules()
+    getPitchRules(),
+    getSetting('lastVaultSummary', null)
   ]);
 
-  const restRows = buildPitcherRestBoard(games, pitchRules);
+  let selectedSeason = '';
+  let importReplaceMode = false;
 
-  container.innerHTML = `
+  const seasonTags = Array.from(new Set(
+    games.map(g => (g.rules?.seasonTag || (g.date || '').slice(0, 4) || '').trim()).filter(Boolean)
+  ));
+
+  function drawHome() {
+    const filteredGames = selectedSeason
+      ? games.filter(g => (g.rules?.seasonTag || (g.date || '').slice(0, 4) || '').trim() === selectedSeason)
+      : games;
+    const restRows = buildPitcherRestBoard(filteredGames, pitchRules);
+
+    container.innerHTML = `
     <!-- Material 3 Expressive Hero Card -->
-    <div class="card" style="margin-bottom: 18px; background: linear-gradient(135deg, var(--primary-soft) 0%, var(--surface) 68%); border: none;">
+    <div class="card no-print" style="margin-bottom: 18px; background: linear-gradient(135deg, var(--primary-soft) 0%, var(--surface) 68%); border: none;">
       <div class="flex-row" style="justify-content: space-between; gap: 16px;">
-        <div style="max-width: 620px;">
-          <div class="badge badge-baseball" style="margin-bottom: 8px;">${icon('baseball', 14)} Baseball • Softball • MLB &amp; MiLB</div>
-          <h1 class="page-title" style="margin-bottom: 6px;">Game Day Scorebook</h1>
+        <div style="max-width: 640px;">
+          <div class="badge badge-baseball" style="margin-bottom: 8px;">${icon('baseball', 14)} Baseball • Softball • MLB &amp; MiLB • .dskbackup Studio</div>
+          <h1 class="page-title" style="margin-bottom: 6px;">Game Day Scorebook &amp; Archive Studio</h1>
           <div class="muted" style="font-size: 0.9rem; font-weight: 600; line-height: 1.4;">
-            Switch seamlessly between Pitch-by-Pitch, Quick At-Bat, and Stadium Scoreboard—100% offline ready.
+            Drop any Pixel 10 Pro XL <strong>.dskbackup</strong> vault below to browse multi-year archives and print wide-format press-box scorebooks.
           </div>
         </div>
         <div class="flex-row">
@@ -48,21 +61,62 @@ export async function renderHome(container, ctx) {
       </div>
     </div>
 
+    <!-- Wave 10: Desktop .dskbackup Drag-and-Drop Vault Reader & Wide-Screen Binder Print Studio -->
+    <section class="card no-print" id="vault-dropzone-card" style="margin-bottom: 18px; border: 2px dashed var(--primary); transition: background 0.15s ease;">
+      <div class="flex-row" style="justify-content: space-between; gap: 14px; flex-wrap: wrap;">
+        <div style="max-width: 640px;">
+          <div class="flex-row" style="gap: 8px; margin-bottom: 4px;">
+            <strong style="font-size: 1.02rem;">📦 Full-Vault .dskbackup Reader &amp; Wide-Screen Print Studio</strong>
+            ${vaultSummary ? `<span class="badge badge-ok">Vault v${esc(vaultSummary.appVersion)} Loaded</span>` : ''}
+          </div>
+          <div class="muted" style="font-size: 0.83rem; line-height: 1.45;">
+            Drag &amp; drop any <code>.dskbackup</code> or <code>.json</code> export from your Pixel right onto this card to load all clubs, multi-season scorebooks, and Pitch Smart logs.
+            ${vaultSummary && (vaultSummary.passportCount || vaultSummary.meritCount || vaultSummary.practiceCount || vaultSummary.expenseCount) ? `
+              <div style="margin-top: 6px; font-weight: 700; color: var(--text);">
+                Preserved Android Vault Records: ${vaultSummary.passportCount} Passport Stamps • ${vaultSummary.practiceCount} Practice/Bullpen Logs • ${vaultSummary.meritCount} Merit/Clinic Logs • ${vaultSummary.expenseCount} Ledger Items
+              </div>
+            ` : ''}
+          </div>
+        </div>
+        <div class="flex-row" style="flex-wrap: wrap;">
+          <label class="flex-row" style="font-size: 0.78rem; font-weight: 700; cursor: pointer; margin-right: 4px;">
+            <input type="checkbox" id="vault-replace-chk" ${importReplaceMode ? 'checked' : ''} />
+            <span>Replace local archive</span>
+          </label>
+          <label class="btn btn-sm btn-primary" style="cursor: pointer;">
+            ${icon('upload', 15)} Open .dskbackup / JSON
+            <input type="file" id="import-backup-input" accept=".dskbackup,.json,application/json,application/octet-stream,*/*" style="display: none;" />
+          </label>
+          <button class="btn btn-sm" id="export-dskbackup-btn">${icon('download', 15)} Export .dskbackup</button>
+          ${filteredGames.length > 0 ? `<button class="btn btn-sm" id="open-print-binder-btn">${icon('print', 15)} Wide Print (${filteredGames.length})</button>` : ''}
+        </div>
+      </div>
+      ${seasonTags.length > 1 ? `
+        <div class="flex-row" style="margin-top: 12px; gap: 6px; flex-wrap: wrap;">
+          <span class="muted" style="font-size: 0.78rem; font-weight: 800;">Archive Season Filter:</span>
+          <button class="btn btn-sm ${selectedSeason === '' ? 'btn-primary' : ''}" data-season-filter="">All Seasons (${games.length})</button>
+          ${seasonTags.map(tag => `
+            <button class="btn btn-sm ${selectedSeason === tag ? 'btn-primary' : ''}" data-season-filter="${esc(tag)}">${esc(tag)}</button>
+          `).join('')}
+        </div>
+      ` : ''}
+    </section>
+
     <div class="grid-2" style="margin-bottom: 18px;">
       <!-- Google Sports-Style Live & Recent Games Feed -->
       <section class="card">
         <div class="card-header">
-          <h2 class="card-title">Games (${games.length})</h2>
+          <h2 class="card-title">Games (${filteredGames.length})</h2>
           <button class="btn btn-sm btn-primary" id="card-new-game-btn">${icon('plus', 16)} New Game</button>
         </div>
-        ${games.length === 0 ? `
+        ${filteredGames.length === 0 ? `
           <div style="padding: 28px 16px; text-align: center; background: var(--surface-alt); border-radius: 20px;" class="muted">
             <p style="margin: 0 0 8px; font-weight: 800; color: var(--text);">No games scored yet</p>
-            <p style="margin: 0; font-size: 0.85rem; line-height: 1.45;">MLB, MiLB, 11U Baseball, and 12U Fastpitch rosters are preloaded so you can jump straight into a game or build your own club.</p>
+            <p style="margin: 0; font-size: 0.85rem; line-height: 1.45;">Drop a <code>.dskbackup</code> archive onto the card above, or tap <strong>+ New Game</strong> to start scoring.</p>
           </div>
         ` : `
           <div style="display: flex; flex-direction: column; gap: 12px;">
-            ${games.map(g => {
+            ${filteredGames.map(g => {
               const st = deriveGameState(g);
               const isFinal = st.isOver || g.status === 'final';
               const sportBadge = g.sport === 'softball'
@@ -159,21 +213,84 @@ export async function renderHome(container, ctx) {
         <div style="margin-top: 18px; padding: 14px 16px; border-radius: 20px; background: var(--surface-alt);">
           <div class="flex-row" style="justify-content: space-between;">
             <div>
-              <strong style="font-size: 0.9rem;">Offline Season Backup</strong>
-              <div class="muted" style="font-size: 0.78rem; margin-top: 2px;">Save or restore all teams, rosters, games, and stats.</div>
+              <strong style="font-size: 0.9rem;">Offline Full-Vault Backup (.dskbackup)</strong>
+              <div class="muted" style="font-size: 0.78rem; margin-top: 2px;">100% cross-compatible with Pixel 10 Pro XL &amp; Desktop Web Studio.</div>
             </div>
             <div class="flex-row">
-              <button class="btn btn-sm" style="background: var(--surface);" id="export-backup-btn">${icon('download', 15)} Export</button>
-              <label class="btn btn-sm" style="background: var(--surface); cursor: pointer;">
-                ${icon('upload', 15)} Import
-                <input type="file" id="import-backup-input" accept=".json,application/json" style="display: none;" />
-              </label>
+              <button class="btn btn-sm" style="background: var(--surface);" id="export-backup-btn">${icon('download', 15)} Save .dskbackup</button>
             </div>
           </div>
         </div>
       </section>
     </div>
   `;
+
+  async function handleVaultFileImport(file) {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const replaceAll = Boolean(container.querySelector('#vault-replace-chk')?.checked);
+      const res = await importBackupJSON(text, { replaceAll });
+      ctx.haptic?.('confirm');
+      const seasonPart = res.seasons?.length ? ` (${res.seasons.join(', ')})` : '';
+      ctx.toast(`Loaded ${res.teams} clubs & ${res.games} games${seasonPart}!`);
+      renderHome(container, ctx);
+    } catch (err) {
+      ctx.toast(err.message || 'Vault import failed', 'danger');
+    }
+  }
+
+  async function downloadDskVault() {
+    const json = await exportBackupJSON();
+    const filename = `DiamondScorekeeper_Vault_${new Date().toISOString().slice(0, 10)}.dskbackup`;
+    if (window.AndroidNative?.saveJsonBackup) {
+      window.AndroidNative.saveJsonBackup(filename, json);
+      return;
+    }
+    const blob = new Blob([json], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    ctx.toast('Full-Vault .dskbackup downloaded!');
+  }
+
+  const dropCard = container.querySelector('#vault-dropzone-card');
+  if (dropCard) {
+    dropCard.addEventListener('dragover', (ev) => {
+      ev.preventDefault();
+      dropCard.style.background = 'var(--primary-soft)';
+    });
+    dropCard.addEventListener('dragleave', () => {
+      dropCard.style.background = '';
+    });
+    dropCard.addEventListener('drop', (ev) => {
+      ev.preventDefault();
+      dropCard.style.background = '';
+      const f = ev.dataTransfer?.files?.[0];
+      if (f) handleVaultFileImport(f);
+    });
+  }
+
+  container.querySelector('#vault-replace-chk')?.addEventListener('change', (e) => {
+    importReplaceMode = Boolean(e.target.checked);
+  });
+
+  container.querySelectorAll('[data-season-filter]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      selectedSeason = btn.dataset.seasonFilter || '';
+      drawHome();
+    });
+  });
+
+  container.querySelector('#open-print-binder-btn')?.addEventListener('click', () => {
+    const target = filteredGames[0];
+    if (target) {
+      ctx.navigate('scorebook', { gameId: target.id, paperSide: 'spread' });
+    }
+  });
 
   container.querySelector('#hero-new-game-btn')?.addEventListener('click', () => ctx.navigate('new-game'));
   container.querySelector('#card-new-game-btn')?.addEventListener('click', () => ctx.navigate('new-game'));
@@ -235,40 +352,19 @@ export async function renderHome(container, ctx) {
     });
   });
 
-  container.querySelector('#export-backup-btn')?.addEventListener('click', async () => {
-    const json = await exportBackupJSON();
-    const filename = `diamond-scorekeeper-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    if (window.AndroidNative?.saveJsonBackup) {
-      window.AndroidNative.saveJsonBackup(filename, json);
-      return;
-    }
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
-    ctx.toast('Backup downloaded.');
-  });
+  container.querySelector('#export-backup-btn')?.addEventListener('click', downloadDskVault);
+  container.querySelector('#export-dskbackup-btn')?.addEventListener('click', downloadDskVault);
 
   container.querySelector('#import-backup-input')?.addEventListener('change', async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const res = await importBackupJSON(text);
-      ctx.haptic?.('confirm');
-      ctx.toast(`Imported ${res.teams} teams and ${res.games} games!`);
-      renderHome(container, ctx);
-    } catch (err) {
-      ctx.toast(err.message || 'Import failed', 'danger');
-    }
+    await handleVaultFileImport(e.target.files?.[0]);
   });
 
   container.querySelector('#edit-pitch-rules-btn')?.addEventListener('click', () => {
     openPitchRulesModal(pitchRules, ctx, () => renderHome(container, ctx));
   });
+  }
+
+  drawHome();
 }
 
 function openPitchRulesModal(pitchRules, ctx, onSaved) {

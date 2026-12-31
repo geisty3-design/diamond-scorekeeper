@@ -104,6 +104,7 @@ import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
 import com.chadgeist.diamondscorekeeper.ui.components.AnimatedScoreNumber
 import com.chadgeist.diamondscorekeeper.ui.components.BallparkPassportSheet
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
+import com.chadgeist.diamondscorekeeper.ui.components.ClassicMlbGameReplayerSheet
 import com.chadgeist.diamondscorekeeper.ui.components.DatePickerPillField
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
@@ -163,12 +164,12 @@ fun ProBaseballHubScreen(
         vm.loadProHubStandingsLeadersAndWire(force = false)
     }
 
-    // Automatic 18-second live ticker refresh whenever any game on the slate is actively in progress!
+    // Automatic live ticker refresh (18s standard; 75s in Wave 10 Triple-Header Battery Saver mode!)
     val hasLiveGame = remember(state.scheduledProGames) { state.scheduledProGames.any { it.isLive } }
-    LaunchedEffect(hasLiveGame, state.scheduleDate, hubTab) {
+    LaunchedEffect(hasLiveGame, state.scheduleDate, hubTab, state.batterySaverMode) {
         if (hasLiveGame && hubTab == "scores") {
             while (true) {
-                delay(18_000L)
+                delay(if (state.batterySaverMode) 75_000L else 18_000L)
                 vm.loadProSchedule(state.scheduleDate)
             }
         }
@@ -391,6 +392,7 @@ fun ProBaseballHubScreen(
                     vm.autoSetupAndLaunchProGame(sched)
                 }
             },
+            onOpenPlayByPlayReplayer = { vm.openHistoricalMlbReplayByGamePk(detail.gamePk) },
             onTapPlayer = { pid -> vm.openProPlayerProfile(pid) },
             onDismiss = { vm.closeProGameCenter() },
         )
@@ -456,8 +458,25 @@ fun ProBaseballHubScreen(
                 levelFilter = "ALL"
                 vm.loadProSchedule(targetIso)
             },
+            onOpenClassicReplayer = { classic ->
+                showTimeMachineSheet = false
+                vm.openClassicMlbReplay(classic)
+            },
             onToast = { vm.showToast(it) },
             onDismiss = { showTimeMachineSheet = false },
+        )
+    }
+
+    state.activeClassicReplay?.let { replayGame ->
+        ClassicMlbGameReplayerSheet(
+            initialGame = replayGame,
+            onJumpToHistoricalBoxDate = { dateIso ->
+                vm.closeClassicMlbReplay()
+                hubTab = "scores"
+                levelFilter = "ALL"
+                vm.loadProSchedule(dateIso)
+            },
+            onDismiss = { vm.closeClassicMlbReplay() },
         )
     }
 }
@@ -2182,6 +2201,7 @@ private fun ProGameCenterSheet(
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     onScoreAlong: () -> Unit,
+    onOpenPlayByPlayReplayer: () -> Unit = {},
     onTapPlayer: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -2616,6 +2636,15 @@ private fun ProGameCenterSheet(
         }
 
         ExpressivePrimaryButton(
+            text = "Interactive Play-by-Play Diamond Replayer",
+            icon = Icons.Rounded.SmartDisplay,
+            containerColor = BallEmerald,
+            contentColor = Turf950,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onOpenPlayByPlayReplayer,
+        )
+
+        ExpressivePrimaryButton(
             text = "Take Over & Score Along in My Scorebook",
             icon = Icons.Rounded.PlayArrow,
             containerColor = Gold400,
@@ -2895,16 +2924,25 @@ private fun ProHistoricalTimeMachineSheet(
     currentDate: String,
     passportVisits: List<BallparkPassportVisit>,
     onJumpToDate: (String) -> Unit,
+    onOpenClassicReplayer: (com.chadgeist.diamondscorekeeper.domain.ClassicMlbReplayGame) -> Unit = {},
     onToast: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var dateInput by remember(currentDate) { mutableStateOf(currentDate) }
 
     ProBottomSheet(
-        title = "MLB Historical Box-Score Time Machine",
-        subtitle = "Pull real official MLB box scores & line scores from any date (1901 – Present).",
+        title = "MLB Historical Box-Score & Play-by-Play Time Machine",
+        subtitle = "Pull real official MLB box scores (1901 – Present) or replay Phillies & Pirates classics on the diamond.",
         onDismiss = onDismiss,
     ) {
+        ExpressivePrimaryButton(
+            text = "Launch Phillies & Pirates Classic Diamond Replayer",
+            icon = Icons.Rounded.SmartDisplay,
+            containerColor = Gold400,
+            contentColor = Turf950,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = { onOpenClassicReplayer(ScoreEngine.CLASSIC_MLB_REPLAY_CATALOG.first()) },
+        )
         TonalListTile {
             Text(
                 text = "Jump to Any Historical Date (YYYY-MM-DD)",
@@ -2994,6 +3032,7 @@ private fun ProHistoricalTimeMachineSheet(
             fontWeight = FontWeight.ExtraBold,
         )
         HISTORIC_MLB_MOMENTS.forEach { m ->
+            val matchedReplay = ScoreEngine.findClassicMlbReplay(m.dateIso)
             TonalListTile(onClick = { onJumpToDate(m.dateIso) }) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -3014,7 +3053,16 @@ private fun ProHistoricalTimeMachineSheet(
                         Text(m.headline, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
                         Text(m.subline, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = "Open", tint = Gold400)
+                    if (matchedReplay != null) {
+                        SmallActionPill(
+                            text = "▶ Replay",
+                            containerColor = Gold400,
+                            contentColor = Turf950,
+                            onClick = { onOpenClassicReplayer(matchedReplay) },
+                        )
+                    } else {
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = "Open", tint = Gold400)
+                    }
                 }
             }
         }

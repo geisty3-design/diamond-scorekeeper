@@ -3085,4 +3085,146 @@ object MlbStatsClient {
             homePitcher = homeCard,
         )
     }
+
+    /**
+     * v27.0.0 Wave 10: Fetches official MLB Stats API play-by-play for ANY historical or live `gamePk`
+     * (1901 – Present) and converts every completed plate appearance into an interactive diamond-canvas
+     * `ClassicMlbReplayGame` sequence!
+     */
+    fun fetchHistoricalGameReplay(gamePk: Long): Result<ClassicMlbReplayGame> = runCatching {
+        require(gamePk > 0L) { "Invalid MLB gamePk." }
+        val feed = getJson("https://statsapi.mlb.com/api/v1.1/game/$gamePk/feed/live")
+        val gameData = feed.optJSONObject("gameData") ?: JSONObject()
+        val teamsObj = gameData.optJSONObject("teams") ?: JSONObject()
+        val awayTm = teamsObj.optJSONObject("away") ?: JSONObject()
+        val homeTm = teamsObj.optJSONObject("home") ?: JSONObject()
+        val awayId = awayTm.optInt("id", 0)
+        val homeId = homeTm.optInt("id", 0)
+        val awayAbbr = awayTm.optString("abbreviation", "AWY")
+        val homeAbbr = homeTm.optString("abbreviation", "HOM")
+        val awayName = awayTm.optString("name", awayAbbr)
+        val homeName = homeTm.optString("name", homeAbbr)
+        val awayColor = COLOR_BY_MLB_ID[awayId] ?: "#1E3A8A"
+        val homeColor = COLOR_BY_MLB_ID[homeId] ?: "#183829"
+        val dateIso = gameData.optJSONObject("datetime")?.optString("officialDate", "")
+            ?.ifBlank { LocalDate.now().toString() } ?: LocalDate.now().toString()
+        val venueName = gameData.optJSONObject("venue")?.optString("name", "MLB Ballpark").orEmpty()
+
+        val allPlays = feed.optJSONObject("liveData")
+            ?.optJSONObject("plays")
+            ?.optJSONArray("allPlays")
+            ?: JSONArray()
+
+        var runAwayHits = 0
+        var runHomeHits = 0
+        val awayErrBase = feed.optJSONObject("liveData")?.optJSONObject("linescore")?.optJSONObject("teams")?.optJSONObject("away")?.optInt("errors", 0) ?: 0
+        val homeErrBase = feed.optJSONObject("liveData")?.optJSONObject("linescore")?.optJSONObject("teams")?.optJSONObject("home")?.optInt("errors", 0) ?: 0
+
+        val steps = mutableListOf<ClassicMlbReplayStep>()
+        for (i in 0 until allPlays.length()) {
+            val play = allPlays.optJSONObject(i) ?: continue
+            val about = play.optJSONObject("about") ?: continue
+            if (!about.optBoolean("isComplete", true)) continue
+            val result = play.optJSONObject("result") ?: continue
+            val desc = result.optString("description", "").trim()
+            if (desc.isBlank()) continue
+            val eventType = result.optString("eventType", "").lowercase()
+            val eventLabel = result.optString("event", "Play")
+            val isTop = about.optBoolean("isTopInning", true)
+            val inning = about.optInt("inning", 1)
+
+            val code = when {
+                eventType == "home_run" -> "HR"
+                eventType == "triple" -> "3B"
+                eventType == "double" -> "2B"
+                eventType == "single" -> "1B"
+                eventType.startsWith("strikeout") -> "K"
+                eventType in setOf("walk", "intent_walk", "hit_by_pitch") -> "BB"
+                eventType.contains("double_play") -> "DP"
+                eventType.contains("fly") || eventType.contains("lineout") || eventType.contains("pop") -> "FO"
+                else -> "GO"
+            }
+            if (code in setOf("1B", "2B", "3B", "HR")) {
+                if (isTop) runAwayHits += 1 else runHomeHits += 1
+            }
+
+            // Map MLB Statcast hitData coordinates (coordX 0..250, coordY 0..250) to normalized 0..1 diamond canvas
+            val hitCoords = play.optJSONArray("playEvents")?.let { evArr ->
+                var found: JSONObject? = null
+                for (k in evArr.length() - 1 downTo 0) {
+                    val hd = evArr.optJSONObject(k)?.optJSONObject("hitData")?.optJSONObject("coordinates")
+                    if (hd != null && hd.has("coordX") && hd.has("coordY")) {
+                        found = hd
+                        break
+                    }
+                }
+                found
+            }
+            val sx = hitCoords?.optDouble("coordX", 125.0)?.let { (it / 250.0).coerceIn(0.10, 0.90).toFloat() }
+                ?: when (code) {
+                    "HR" -> 0.50f
+                    "K", "BB" -> 0.50f
+                    else -> 0.48f
+                }
+            val sy = hitCoords?.optDouble("coordY", 110.0)?.let { (it / 250.0).coerceIn(0.08, 0.88).toFloat() }
+                ?: when (code) {
+                    "HR" -> 0.11f
+                    "2B", "3B" -> 0.30f
+                    "1B" -> 0.44f
+                    "FO" -> 0.36f
+                    "K", "BB" -> 0.85f
+                    else -> 0.63f
+                }
+
+            val matchup = play.optJSONObject("matchup")
+            val batterName = matchup?.optJSONObject("batter")?.optString("fullName", "Batter").orEmpty()
+            val pitcherName = matchup?.optJSONObject("pitcher")?.optString("fullName", "Pitcher").orEmpty()
+            val countObj = play.optJSONObject("count")
+            val outsAfter = countObj?.optInt("outs", 0) ?: 0
+            val postOn1B = matchup?.has("postOnFirst") == true
+            val postOn2B = matchup?.has("postOnSecond") == true
+            val postOn3B = matchup?.has("postOnThird") == true
+
+            steps.add(
+                ClassicMlbReplayStep(
+                    stepNum = steps.size + 1,
+                    inning = inning,
+                    half = if (isTop) "top" else "bottom",
+                    awayRuns = result.optInt("awayScore", 0),
+                    awayHits = runAwayHits,
+                    awayErrors = awayErrBase,
+                    homeRuns = result.optInt("homeScore", 0),
+                    homeHits = runHomeHits,
+                    homeErrors = homeErrBase,
+                    outsAfter = outsAfter,
+                    b1 = postOn1B,
+                    b2 = postOn2B,
+                    b3 = postOn3B,
+                    batterName = batterName,
+                    pitcherName = pitcherName,
+                    playCode = code,
+                    sprayX = sx,
+                    sprayY = sy,
+                    headlineCall = "${if (isTop) "▲" else "▼"}$inning • $eventLabel",
+                    playDescription = desc,
+                )
+            )
+        }
+        require(steps.isNotEmpty()) { "No play-by-play steps available for MLB gamePk $gamePk." }
+
+        ClassicMlbReplayGame(
+            id = "mlb_pk_$gamePk",
+            dateIso = dateIso,
+            badge = "MLB TIME MACHINE",
+            title = "$awayName at $homeName ($dateIso)",
+            venue = venueName,
+            awayAbbr = awayAbbr,
+            awayName = awayName,
+            awayColorHex = awayColor,
+            homeAbbr = homeAbbr,
+            homeName = homeName,
+            homeColorHex = homeColor,
+            steps = steps,
+        )
+    }
 }

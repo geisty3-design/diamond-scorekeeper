@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Network access for GitHub Release OTA updates and live MLB/MiLB roster & play-by-play sync -->
+    <!-- Network access for GitHub Release OTA updates, Local Wi-Fi TV Scoreboard & MLB/MiLB sync -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -58,6 +60,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="dsktap" />
+            </intent-filter>
+            <!-- v27.0.0 Wave 10: Geist Command Center <-> Diamond Scorekeeper Return Deep-Link Bridge -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="diamond" />
             </intent-filter>
             <meta-data
                 android:name="android.app.shortcuts"

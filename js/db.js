@@ -103,41 +103,191 @@ export async function savePitchRules(rules) {
   return setSetting('pitchRules', rules);
 }
 
+export async function clearAllVaultStores() {
+  await Promise.all([
+    txOp('teams', 'readwrite', s => s.clear()),
+    txOp('games', 'readwrite', s => s.clear())
+  ]);
+}
+
+function normalizeAndroidPlayerForWeb(p, idx = 0) {
+  const id = p.id || p.playerId || `pl_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+  return {
+    ...p,
+    id,
+    playerId: p.playerId || id,
+    number: String(p.number ?? idx + 1),
+    name: p.name || `Player ${idx + 1}`,
+    age: Number(p.age) || 11,
+    bats: p.bats || 'R',
+    throws: p.throws || p.throwsHand || 'R',
+    throwsHand: p.throwsHand || p.throws || 'R',
+    primaryPos: p.primaryPos || p.startPos || '',
+    secondaryPos: p.secondaryPos || '',
+    startPos: p.startPos || p.primaryPos || ''
+  };
+}
+
+function normalizeImportedTeam(t, idx = 0) {
+  const players = Array.isArray(t.players)
+    ? t.players.map((p, i) => normalizeAndroidPlayerForWeb(p, i))
+    : [];
+  const hex = t.color || t.colorHex || '#183829';
+  return {
+    ...t,
+    id: t.id || uid('team'),
+    name: t.name || 'Club',
+    shortName: (t.shortName || t.name || 'CLUB').slice(0, 8).toUpperCase(),
+    sport: t.sport || 'baseball',
+    division: t.division || '',
+    color: hex,
+    colorHex: hex,
+    players
+  };
+}
+
+function normalizeImportedSide(side, fallbackName) {
+  if (!side) return { name: fallbackName, shortName: fallbackName.slice(0, 4).toUpperCase(), lineup: [], roster: [], defense: {} };
+  const lineup = Array.isArray(side.lineup) ? side.lineup.map((p, i) => normalizeAndroidPlayerForWeb(p, i)) : [];
+  const roster = Array.isArray(side.roster) && side.roster.length
+    ? side.roster.map((p, i) => normalizeAndroidPlayerForWeb(p, i))
+    : [...lineup];
+  const hex = side.color || side.colorHex || '#183829';
+  return {
+    ...side,
+    name: side.name || fallbackName,
+    shortName: (side.shortName || side.name || fallbackName).slice(0, 8).toUpperCase(),
+    color: hex,
+    colorHex: hex,
+    lineup,
+    roster,
+    defense: side.defense || {}
+  };
+}
+
+function normalizeImportedGame(g) {
+  return {
+    ...g,
+    id: g.id || uid('game'),
+    sport: g.sport || 'baseball',
+    presetId: g.presetId || 'bb-ll-majors',
+    rules: g.rules || {},
+    date: g.date || new Date().toISOString().slice(0, 10),
+    location: g.location || '',
+    status: g.status || 'live',
+    away: normalizeImportedSide(g.away, 'Visitor'),
+    home: normalizeImportedSide(g.home, 'Home'),
+    events: Array.isArray(g.events) ? g.events : [],
+    redoStack: Array.isArray(g.redoStack) ? g.redoStack : []
+  };
+}
+
 export async function exportBackupJSON() {
-  const [teams, games, theme, pitchRules] = await Promise.all([
+  const [teams, games, theme, pitchRules, rawAndroidSettings] = await Promise.all([
     getAllTeams(),
     getAllGames(),
     getSetting('theme', 'daylight'),
-    getPitchRules()
+    getPitchRules(),
+    getSetting('androidVaultSettings', [])
   ]);
   return JSON.stringify({
+    format: 'diamond-scorekeeper-full-vault',
+    schemaVersion: 18,
     app: 'Diamond Scorekeeper',
-    version: 1,
-    exportedAt: new Date().toISOString(),
+    appVersion: '27.0.0',
+    exportedAtIso: new Date().toISOString(),
+    teamsCount: teams.length,
+    gamesCount: games.length,
     teams,
     games,
-    settings: { theme, pitchRules }
+    settings: Array.isArray(rawAndroidSettings) && rawAndroidSettings.length
+      ? rawAndroidSettings
+      : [
+          { key: 'theme_mode', value: theme },
+          { key: 'pitch_rules_json', value: JSON.stringify(pitchRules) }
+        ]
   }, null, 2);
 }
 
-export async function importBackupJSON(jsonText) {
-  const data = JSON.parse(jsonText);
-  if (!data || !Array.isArray(data.teams) || !Array.isArray(data.games)) {
-    throw new Error('Invalid Diamond Scorekeeper backup file.');
+/**
+ * Wave 10 (v27.0.0): Universal Desktop `.dskbackup` Full-Vault & Legacy JSON Reader.
+ * Seamlessly imports Android `.dskbackup` SQLite vaults, single-game handoff packets,
+ * and web `.json` backups into IndexedDB with Smart Merge or Full Vault Replace.
+ */
+export async function importBackupJSON(jsonText, options = {}) {
+  const data = JSON.parse(String(jsonText || '').trim());
+  if (!data || typeof data !== 'object') {
+    throw new Error('Empty or invalid backup file.');
   }
-  for (const t of data.teams) {
+
+  // Support single-game handoff packets (`diamond_game_handoff`) as well as Full-Vault `.dskbackup`
+  let rawTeams = [];
+  let rawGames = [];
+  if (data.format === 'diamond_game_handoff' && data.game) {
+    rawGames = [data.game];
+    if (data.awayTeam) rawTeams.push(data.awayTeam);
+    if (data.homeTeam) rawTeams.push(data.homeTeam);
+  } else if (Array.isArray(data.teams) || Array.isArray(data.games)) {
+    rawTeams = Array.isArray(data.teams) ? data.teams : [];
+    rawGames = Array.isArray(data.games) ? data.games : [];
+  } else {
+    throw new Error('Unrecognized Diamond Scorekeeper .dskbackup or JSON format.');
+  }
+
+  if (options.replaceAll) {
+    await clearAllVaultStores();
+  }
+
+  const normalizedTeams = rawTeams.map((t, i) => normalizeImportedTeam(t, i));
+  const normalizedGames = rawGames.map(g => normalizeImportedGame(g));
+
+  for (const t of normalizedTeams) {
     await saveTeam(t);
   }
-  for (const g of data.games) {
+  for (const g of normalizedGames) {
     await saveGame(g);
   }
-  if (data.settings?.pitchRules) {
-    await savePitchRules(data.settings.pitchRules);
+
+  let passportCount = 0;
+  let practiceCount = 0;
+  let meritCount = 0;
+  let expenseCount = 0;
+
+  // Decode Android `.dskbackup` settings array (`[{key, value}]`) OR web settings object
+  if (Array.isArray(data.settings)) {
+    await setSetting('androidVaultSettings', data.settings);
+    const sMap = Object.fromEntries(data.settings.map(s => [s.key, s.value]));
+    if (sMap.pitch_rules_json) {
+      try { await savePitchRules(JSON.parse(sMap.pitch_rules_json)); } catch {}
+    }
+    const safeCount = (raw) => {
+      if (!raw) return 0;
+      try { const a = JSON.parse(raw); return Array.isArray(a) ? a.length : 0; } catch { return 0; }
+    };
+    passportCount = safeCount(sMap.ballpark_passport_json);
+    practiceCount = safeCount(sMap.practice_plans_json) + safeCount(sMap.bullpen_logs_json);
+    meritCount = safeCount(sMap.merit_badge_records_json) + safeCount(sMap.youth_skill_progress_json);
+    expenseCount = safeCount(sMap.team_expenses_json);
+  } else if (data.settings && typeof data.settings === 'object') {
+    if (data.settings.pitchRules) await savePitchRules(data.settings.pitchRules);
+    if (data.settings.theme) await setSetting('theme', data.settings.theme);
   }
-  if (data.settings?.theme) {
-    await setSetting('theme', data.settings.theme);
-  }
-  return { teams: data.teams.length, games: data.games.length };
+
+  const seasons = Array.from(new Set(normalizedGames.map(g => (g.rules?.seasonTag || (g.date || '').slice(0, 4) || '').trim()).filter(Boolean)));
+  const summary = {
+    format: data.format || 'json-backup',
+    appVersion: data.appVersion || String(data.version || '27.0.0'),
+    exportedAtIso: data.exportedAtIso || data.exportedAt || new Date().toISOString(),
+    teams: normalizedTeams.length,
+    games: normalizedGames.length,
+    seasons,
+    passportCount,
+    practiceCount,
+    meritCount,
+    expenseCount
+  };
+  await setSetting('lastVaultSummary', summary);
+  return summary;
 }
 
 export async function ensureStarterData() {

@@ -71,6 +71,7 @@ class MainActivity : ComponentActivity() {
             DiamondScorekeeperTheme(
                 themeMode = uiState.themeMode,
                 dynamicColor = uiState.dynamicColor,
+                batterySaverMode = uiState.batterySaverMode,
             ) {
                 DiamondApp(state = uiState, vm = vm)
             }
@@ -88,6 +89,14 @@ class MainActivity : ComponentActivity() {
         if (extra.isNotBlank()) {
             pendingShortcut.value = extra
             intent?.removeExtra("extra_shortcut")
+        }
+        val dataUri = intent?.data
+        if (dataUri != null && dataUri.scheme.equals("diamond", ignoreCase = true)) {
+            val hostCmd = dataUri.host?.trim()?.lowercase().orEmpty()
+            val gameIdParam = dataUri.getQueryParameter("gameId")?.trim().orEmpty()
+            if (hostCmd.isNotBlank()) {
+                pendingShortcut.value = if (gameIdParam.isNotBlank()) "$hostCmd:$gameIdParam" else hostCmd
+            }
         }
         val nfcPayload = NfcLineupTapManager.extractPayloadFromIntent(intent)
         if (!nfcPayload.isNullOrBlank()) {
