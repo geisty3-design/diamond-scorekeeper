@@ -90,7 +90,8 @@ object CommandCenterBridge {
             .sortedWith(compareBy<ScheduledTeamEvent> { it.date }.thenBy { it.timeLabel })
             .firstOrNull()
         val nextPracticeLine = if (upcomingValidTeamEvent != null) {
-            "${upcomingValidTeamEvent.date}${if (upcomingValidTeamEvent.timeLabel.isNotBlank()) " ${upcomingValidTeamEvent.timeLabel}" else ""} • ${upcomingValidTeamEvent.kind.uppercase()}: ${upcomingValidTeamEvent.opponentOrTitle}"
+            val evLabel = upcomingValidTeamEvent.title.ifBlank { upcomingValidTeamEvent.opponentName.ifBlank { "Scheduled Event" } }
+            "${upcomingValidTeamEvent.date}${if (upcomingValidTeamEvent.timeLabel.isNotBlank()) " ${upcomingValidTeamEvent.timeLabel}" else ""} • ${upcomingValidTeamEvent.kind.uppercase()}: $evLabel"
         } else {
             "Next Open Practice Window: $nextOpenPracticeIso (Mon/Tue/Sat — Protected Days Clear)"
         }

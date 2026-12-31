@@ -1,5 +1,7 @@
 package com.chadgeist.diamondscorekeeper.network
 
+import com.chadgeist.diamondscorekeeper.domain.ClassicMlbReplayGame
+import com.chadgeist.diamondscorekeeper.domain.ClassicMlbReplayStep
 import com.chadgeist.diamondscorekeeper.domain.PaPitchDot
 import com.chadgeist.diamondscorekeeper.domain.PlayerModel
 import com.chadgeist.diamondscorekeeper.domain.Presets
