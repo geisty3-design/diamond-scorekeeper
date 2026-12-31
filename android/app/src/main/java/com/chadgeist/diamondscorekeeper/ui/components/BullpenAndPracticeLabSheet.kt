@@ -8,8 +8,10 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -38,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,12 +71,15 @@ import kotlinx.coroutines.delay
 import java.io.File
 import java.io.FileOutputStream
 import java.time.LocalDate
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private data class LiveBullpenPitch(
     val isStrike: Boolean,
     val pitchType: String,
     val mph: Int,
+    val targetSpot: String = "", // "" = Free Throw, or "Up-In", "Up-Away", "Low-In", "Low-Away", "Back-Foot", "Heart"
+    val hitTarget: Boolean = false,
 )
 
 /**
@@ -89,12 +95,13 @@ fun BullpenAndPracticeLabSheet(
     bullpenLogs: List<BullpenSessionLog>,
     cageLogs: List<CageHittingSessionLog> = emptyList(),
     practicePlans: List<PracticePlanScript>,
-    initialTab: String = "bullpen", // "bullpen" | "cage" | "practice"
+    initialTab: String = "bullpen", // "bullpen" | "cage" | "poptime" | "practice"
     initialTeamId: String = "",
     onSaveBullpen: (BullpenSessionLog) -> Unit,
     onDeleteBullpen: (String) -> Unit,
     onSaveCage: (CageHittingSessionLog) -> Unit = {},
     onDeleteCage: (String) -> Unit = {},
+    onRecordPlayerPopTime: (teamId: String?, playerId: String, popTimeSec: Double) -> Unit = { _, _, _ -> },
     onSavePracticePlan: (PracticePlanScript) -> Unit,
     onDeletePracticePlan: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -102,13 +109,14 @@ fun BullpenAndPracticeLabSheet(
     var tab by remember(initialTab) { mutableStateOf(initialTab) }
 
     ProBottomSheet(
-        title = "Bullpen, Cage BP & Practice Lab",
-        subtitle = "100% Real-Data Bullpen, Winter Cage Barrel Logger & Bluetooth Horn Timer",
+        title = "Bullpen, Battery & Practice Lab",
+        subtitle = "Target-Spot Bullpen Grader, Catcher Pop-Time Stopwatch, Cage BP & Horn Timer",
         onDismiss = onDismiss,
     ) {
         SegmentedPillRow(
             options = listOf(
                 "bullpen" to "Bullpen",
+                "poptime" to "Pop-Time",
                 "cage" to "Cage BP",
                 "practice" to "Practice",
             ),
@@ -124,6 +132,11 @@ fun BullpenAndPracticeLabSheet(
                 initialTeamId = initialTeamId,
                 onSaveBullpen = onSaveBullpen,
                 onDeleteBullpen = onDeleteBullpen,
+            )
+            "poptime" -> CatcherPopTimeStopwatchTabBody(
+                teams = teams,
+                initialTeamId = initialTeamId,
+                onRecordPlayerPopTime = onRecordPlayerPopTime,
             )
             "cage" -> CageHittingLoggerTabBody(
                 teams = teams,
@@ -176,6 +189,8 @@ private fun BullpenLoggerTabBody(
     }
     var radarReleaseNano by remember { mutableLongStateOf(0L) }
     var lastRadarMph by remember { mutableIntStateOf(0) }
+    var activeTargetSpot by remember { mutableStateOf("Low-Away") } // "" = Free Throw, or called catcher spot
+    var bullpenDate by remember { mutableStateOf(ScoreEngine.nextOpenPracticeDate(ScoreEngine.todayIso())) }
     var sessionNotes by remember { mutableStateOf("") }
     val livePitches = remember { mutableStateListOf<LiveBullpenPitch>() }
 
@@ -230,6 +245,14 @@ private fun BullpenLoggerTabBody(
     val ballCount = totalCount - strikeCount
     val strikePct = if (totalCount > 0) (strikeCount * 100) / totalCount else 0
     val peakMph = livePitches.maxOfOrNull { it.mph } ?: 0
+    val targetAttemptsCount = livePitches.count { it.targetSpot.isNotBlank() }
+    val targetHitsCount = livePitches.count { it.targetSpot.isNotBlank() && it.hitTarget }
+    val liveSpotAccText = if (targetAttemptsCount > 0) {
+        "${((targetHitsCount * 100.0) / targetAttemptsCount).roundToInt()}% ($targetHitsCount/$targetAttemptsCount)"
+    } else "—"
+    val seasonCommand = remember(selectedPitcherId, bullpenLogs) {
+        ScoreEngine.aggregateSeasonBullpenCommand(selectedPitcherId, bullpenLogs)
+    }
 
     // Live Bullpen Scoreboard Banner
     ExpressiveHeroCard(contentPadding = PaddingValues(14.dp)) {
@@ -238,7 +261,7 @@ private fun BullpenLoggerTabBody(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 StatusCapsule(
                     text = "PRACTICE BULLPEN • DOES NOT AFFECT GAME ERA",
                     containerColor = Gold400,
@@ -252,9 +275,15 @@ private fun BullpenLoggerTabBody(
                     fontWeight = FontWeight.ExtraBold,
                 )
                 Text(
-                    text = "7-Day Real Workload: ${gamePitches7d}G + ${bullpenPitches7d + totalCount}BP = ${gamePitches7d + bullpenPitches7d + totalCount} Pitches",
+                    text = "7-Day Real Workload: ${gamePitches7d}G + ${bullpenPitches7d + totalCount}BP = ${gamePitches7d + bullpenPitches7d + totalCount}P",
                     style = MaterialTheme.typography.labelSmall,
                     color = Turf100,
+                )
+                Text(
+                    text = "Spot Command Today: $liveSpotAccText  •  Season: ${seasonCommand.commandAccuracyPctText}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Gold400,
+                    fontWeight = FontWeight.Bold,
                 )
             }
             Column(horizontalAlignment = Alignment.End) {
@@ -273,6 +302,15 @@ private fun BullpenLoggerTabBody(
             }
         }
     }
+
+    DatePickerPillField(
+        label = "Bullpen Session Date (Auto-skips Protected Wed/Thu/Fri/Sun)",
+        dateIso = bullpenDate,
+        onDateSelected = { picked ->
+            bullpenDate = ScoreEngine.nextOpenPracticeDate(picked)
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
 
     // Pitch Type & Optional Tap-Tap Pocket Radar Row
     TonalListTile {
@@ -333,31 +371,119 @@ private fun BullpenLoggerTabBody(
             )
         }
 
-        // Big Tactile STRIKE / BALL / UNDO Buttons
+        // Wave 6: Target-Spot Bullpen Command Grader (Call Spot -> Hit / Miss Accuracy %)
+        Text(
+            text = "Target-Spot Command Grader (Call Catcher Target):",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.ExtraBold,
+        )
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            ExpressivePrimaryButton(
-                text = "STRIKE (+1)",
-                containerColor = Gold400,
-                contentColor = Turf950,
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    livePitches.add(LiveBullpenPitch(true, activePitchType, lastRadarMph))
-                    lastRadarMph = 0
-                },
-            )
-            ExpressivePrimaryButton(
-                text = "BALL (+1)",
-                containerColor = BallEmerald,
-                contentColor = Turf950,
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    livePitches.add(LiveBullpenPitch(false, activePitchType, lastRadarMph))
-                    lastRadarMph = 0
-                },
-            )
+            listOf(
+                "Low-Away" to "Low-Away",
+                "Low-In" to "Low-In",
+                "Up-In" to "Up-In",
+                "Up-Away" to "Up-Away",
+                "Back-Foot" to "Back-Foot",
+                "Heart" to "Middle",
+                "" to "No Target (Free)",
+            ).forEach { (key, lbl) ->
+                FilterChip(
+                    selected = activeTargetSpot == key,
+                    onClick = { activeTargetSpot = key },
+                    label = { Text(lbl) },
+                )
+            }
+        }
+
+        if (activeTargetSpot.isNotBlank()) {
+            // 3-Button Target Command Grader: Hit Spot (Strike), Missed Spot (Strike), Missed Spot (Ball)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ExpressivePrimaryButton(
+                    text = "🎯 HIT $activeTargetSpot",
+                    containerColor = BallEmerald,
+                    contentColor = Turf950,
+                    modifier = Modifier.weight(1.25f),
+                    onClick = {
+                        livePitches.add(
+                            LiveBullpenPitch(
+                                isStrike = true,
+                                pitchType = activePitchType,
+                                mph = lastRadarMph,
+                                targetSpot = activeTargetSpot,
+                                hitTarget = true,
+                            )
+                        )
+                        lastRadarMph = 0
+                    },
+                )
+                SmallActionPill(
+                    text = "Miss (Strike)",
+                    containerColor = Gold400,
+                    contentColor = Turf950,
+                    onClick = {
+                        livePitches.add(
+                            LiveBullpenPitch(
+                                isStrike = true,
+                                pitchType = activePitchType,
+                                mph = lastRadarMph,
+                                targetSpot = activeTargetSpot,
+                                hitTarget = false,
+                            )
+                        )
+                        lastRadarMph = 0
+                    },
+                )
+                SmallActionPill(
+                    text = "Miss (Ball)",
+                    containerColor = OutCrimson.copy(alpha = 0.22f),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    onClick = {
+                        livePitches.add(
+                            LiveBullpenPitch(
+                                isStrike = false,
+                                pitchType = activePitchType,
+                                mph = lastRadarMph,
+                                targetSpot = activeTargetSpot,
+                                hitTarget = false,
+                            )
+                        )
+                        lastRadarMph = 0
+                    },
+                )
+            }
+        } else {
+            // Classic Free-Throw STRIKE / BALL Buttons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                ExpressivePrimaryButton(
+                    text = "STRIKE (+1)",
+                    containerColor = Gold400,
+                    contentColor = Turf950,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        livePitches.add(LiveBullpenPitch(true, activePitchType, lastRadarMph))
+                        lastRadarMph = 0
+                    },
+                )
+                ExpressivePrimaryButton(
+                    text = "BALL (+1)",
+                    containerColor = BallEmerald,
+                    contentColor = Turf950,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        livePitches.add(LiveBullpenPitch(false, activePitchType, lastRadarMph))
+                        lastRadarMph = 0
+                    },
+                )
+            }
         }
 
         ModernTextField(
@@ -387,10 +513,18 @@ private fun BullpenLoggerTabBody(
                     val tm = activeTeam ?: return@ExpressivePrimaryButton
                     val mix = livePitches.groupingBy { it.pitchType }.eachCount()
                         .entries.joinToString(" • ") { "${it.key}: ${it.value}" }
+                    val spotSummary = livePitches.filter { it.targetSpot.isNotBlank() }
+                        .groupBy { "${it.targetSpot} ${it.pitchType}" }
+                        .entries
+                        .joinToString(" • ") { (lbl, list) ->
+                            val h = list.count { it.hitTarget }
+                            val pct = ((h * 100.0) / list.size).roundToInt()
+                            "$lbl $h/${list.size} ($pct%)"
+                        }
                     onSaveBullpen(
                         BullpenSessionLog(
                             id = "bp_${System.currentTimeMillis()}",
-                            date = ScoreEngine.todayIso(),
+                            date = bullpenDate,
                             teamId = tm.id,
                             teamShort = tm.shortName,
                             pitcherId = p.id,
@@ -402,6 +536,9 @@ private fun BullpenLoggerTabBody(
                             peakMph = peakMph,
                             pitchMixSummary = mix,
                             notes = sessionNotes.trim(),
+                            targetAttempts = targetAttemptsCount,
+                            targetHits = targetHitsCount,
+                            spotBreakdownSummary = spotSummary,
                         )
                     )
                     livePitches.clear()
@@ -416,7 +553,7 @@ private fun BullpenLoggerTabBody(
     if (bullpenLogs.isEmpty()) {
         TonalListTile {
             Text(
-                text = "No bullpen sessions logged yet — tap STRIKE / BALL above during your next bullpen to track real arm workload.",
+                text = "No bullpen sessions logged yet — call a target spot or tap STRIKE / BALL above during your next bullpen.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -436,12 +573,20 @@ private fun BullpenLoggerTabBody(
                             fontWeight = FontWeight.ExtraBold,
                         )
                         val mphTag = if (log.peakMph > 0) " • Peak ${log.peakMph} MPH" else ""
+                        val spotTag = if (log.targetAttempts > 0) " • Spot Acc ${log.commandAccuracyPctText} (${log.targetHits}/${log.targetAttempts})" else ""
                         Text(
-                            text = "${log.pitches} P (${log.strikes}S - ${log.balls}B • ${log.strikePct}% strikes)$mphTag",
+                            text = "${log.pitches} P (${log.strikes}S - ${log.balls}B • ${log.strikePct}% strikes)$spotTag$mphTag",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold,
                         )
+                        if (log.spotBreakdownSummary.isNotBlank()) {
+                            Text(
+                                text = "🎯 ${log.spotBreakdownSummary}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                         if (log.pitchMixSummary.isNotBlank()) {
                             Text(log.pitchMixSummary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -1072,5 +1217,226 @@ private fun sharePracticePlanPdf(context: Context, plan: PracticePlanScript) {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(share, "Share Assistant Coach Practice PDF"))
+    }
+}
+
+/**
+ * v23.0.0 Wave 6: Catcher Pop-Time Dual-Tap Stopwatch (`Glove-to-Tag` Split Timer).
+ * Tap 1 when pitch pops the catcher's mitt -> Tap 2 when the tag hits 2B (or 3B),
+ * saving real `2.08s`-style pop times directly onto the catcher's player profile!
+ */
+@Composable
+fun CatcherPopTimeQuickSheet(
+    teams: List<TeamModel>,
+    initialTeamId: String = "",
+    initialCatcherId: String = "",
+    onRecordPlayerPopTime: (teamId: String?, playerId: String, popTimeSec: Double) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ProBottomSheet(
+        title = "Catcher Pop-Time Stopwatch",
+        subtitle = "Dual-Tap Mitt-Pop → 2B/3B Tag Split Timer • Saves directly to Catcher Profile",
+        onDismiss = onDismiss,
+    ) {
+        CatcherPopTimeStopwatchTabBody(
+            teams = teams,
+            initialTeamId = initialTeamId,
+            initialCatcherId = initialCatcherId,
+            onRecordPlayerPopTime = onRecordPlayerPopTime,
+        )
+    }
+}
+
+@Composable
+private fun CatcherPopTimeStopwatchTabBody(
+    teams: List<TeamModel>,
+    initialTeamId: String,
+    initialCatcherId: String = "",
+    onRecordPlayerPopTime: (teamId: String?, playerId: String, popTimeSec: Double) -> Unit,
+) {
+    var selectedTeamId by remember(teams, initialTeamId) {
+        mutableStateOf(
+            teams.find { it.id == initialTeamId }?.id
+                ?: teams.firstOrNull { it.mlbId == 0 }?.id
+                ?: teams.firstOrNull()?.id
+                ?: ""
+        )
+    }
+    val activeTeam = teams.find { it.id == selectedTeamId }
+    val catchersFirst = remember(activeTeam) {
+        activeTeam?.players?.sortedBy {
+            if (it.primaryPos == "C" || it.secondaryPos.contains("C")) 0 else 1
+        }.orEmpty()
+    }
+    var selectedCatcherId by remember(activeTeam, initialCatcherId) {
+        mutableStateOf(
+            catchersFirst.find { it.id == initialCatcherId }?.id
+                ?: catchersFirst.firstOrNull()?.id
+                ?: ""
+        )
+    }
+    val activeCatcher = catchersFirst.find { it.id == selectedCatcherId }
+
+    var targetBase by remember { mutableStateOf("2B") } // "2B" | "3B"
+    var running by remember { mutableStateOf(false) }
+    var mittPopNano by remember { mutableLongStateOf(0L) }
+    var liveElapsedMs by remember { mutableLongStateOf(0L) }
+    var lastSplitSec by remember { mutableDoubleStateOf(0.0) }
+    val sessionReps = remember { mutableStateListOf<Pair<String, Double>>() } // (targetBase, seconds)
+
+    LaunchedEffect(running) {
+        while (running) {
+            liveElapsedMs = (System.nanoTime() - mittPopNano) / 1_000_000L
+            delay(20L)
+        }
+    }
+
+    if (teams.isNotEmpty()) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            teams.forEach { tm ->
+                FilterChip(
+                    selected = tm.id == selectedTeamId,
+                    onClick = { selectedTeamId = tm.id },
+                    label = { Text(tm.shortName) },
+                )
+            }
+        }
+    }
+
+    if (catchersFirst.isNotEmpty()) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            catchersFirst.forEach { pl ->
+                val cTag = if (pl.primaryPos == "C" || pl.secondaryPos.contains("C")) " (C)" else ""
+                FilterChip(
+                    selected = pl.id == selectedCatcherId,
+                    onClick = { selectedCatcherId = pl.id },
+                    label = { Text("#${pl.number} ${pl.name.substringAfterLast(' ')}$cTag") },
+                )
+            }
+        }
+    }
+
+    SegmentedPillRow(
+        options = listOf(
+            "2B" to "Throw to 2B",
+            "3B" to "Throw to 3B",
+        ),
+        selected = targetBase,
+        onSelect = { targetBase = it },
+    )
+
+    val displaySec = if (running) liveElapsedMs / 1000.0 else lastSplitSec
+    val bestProfileText = activeCatcher?.bestPopTimeSec?.takeIf { it > 0.0 }
+        ?.let { String.format(Locale.US, "%.2fs", it) } ?: "—"
+    val sessionAvgText = if (sessionReps.isNotEmpty()) {
+        String.format(Locale.US, "%.2fs", sessionReps.map { it.second }.average())
+    } else "—"
+
+    // Giant Blind-Thumb Dual-Tap Mitt-Pop -> 2B Tag Pad
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(148.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(if (running) OutCrimson else Turf950)
+            .clickable {
+                if (!running) {
+                    mittPopNano = System.nanoTime()
+                    liveElapsedMs = 0L
+                    running = true
+                } else {
+                    val sec = ((System.nanoTime() - mittPopNano) / 1_000_000_000.0)
+                    running = false
+                    if (sec in 0.80..6.50) {
+                        lastSplitSec = sec
+                        sessionReps.add(0, targetBase to sec)
+                    }
+                }
+            }
+            .padding(16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            StatusCapsule(
+                text = if (running) "TAP 2 WHEN TAG HITS $targetBase!" else "TAP 1 ON MITT POP",
+                containerColor = if (running) Color.White else Gold400,
+                contentColor = Turf950,
+            )
+            Text(
+                text = if (displaySec > 0.0 || running) String.format(Locale.US, "%.2fs", displaySec) else "0.00s",
+                fontSize = 42.sp,
+                color = Color.White,
+                fontWeight = FontWeight.Black,
+            )
+            Text(
+                text = "${activeCatcher?.let { "#${it.number} ${it.name}" } ?: "Select Catcher"}  •  Profile Best: $bestProfileText  •  Session Avg: $sessionAvgText",
+                style = MaterialTheme.typography.labelSmall,
+                color = Turf100,
+            )
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ExpressivePrimaryButton(
+            text = if (lastSplitSec > 0.0 && activeCatcher != null) {
+                "Save ${String.format(Locale.US, "%.2fs", lastSplitSec)} to #${activeCatcher.number} ${activeCatcher.name.substringAfterLast(' ')}"
+            } else {
+                "Time a Throw Above to Save"
+            },
+            icon = Icons.Rounded.Check,
+            enabled = !running && lastSplitSec > 0.0 && activeCatcher != null,
+            containerColor = BallEmerald,
+            contentColor = Turf950,
+            modifier = Modifier.weight(1f),
+            onClick = {
+                val c = activeCatcher ?: return@ExpressivePrimaryButton
+                onRecordPlayerPopTime(activeTeam?.id, c.id, lastSplitSec)
+            },
+        )
+        if (lastSplitSec > 0.0 || sessionReps.isNotEmpty()) {
+            SmallActionPill(
+                text = "Reset",
+                icon = Icons.Rounded.Undo,
+                onClick = {
+                    running = false
+                    lastSplitSec = 0.0
+                    sessionReps.clear()
+                },
+            )
+        }
+    }
+
+    if (sessionReps.isNotEmpty()) {
+        TonalListTile {
+            Text(
+                text = "Session Throws (${sessionReps.size} Reps • Best ${String.format(Locale.US, "%.2fs", sessionReps.minOf { it.second })})",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                sessionReps.take(10).forEachIndexed { idx, (b, sec) ->
+                    StatusCapsule(
+                        text = "#${sessionReps.size - idx} → $b: ${String.format(Locale.US, "%.2fs", sec)}",
+                        containerColor = if (sec <= 2.15) BallEmerald.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
     }
 }

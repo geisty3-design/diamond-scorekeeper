@@ -157,6 +157,8 @@ object ScoreEngine {
         var firstPitchEpochMs = 0L
         var lightningDelayEpochMs = 0L
         val pitcherCallHistory = mutableMapOf<String, MutableList<Boolean>>()
+        val pitcherFirstInningMap = mutableMapOf<String, Int>()
+        val pitcherVeloByInning = mutableMapOf<String, MutableList<Pair<Int, Int>>>() // (inning, mph)
         val pitcherFirstPitchTotals = mutableMapOf<String, Int>()
         val pitcherTwoStrikeZones = mutableMapOf<String, MutableMap<Int, Int>>()
         val pitcherTwoStrikeTypes = mutableMapOf<String, MutableMap<String, Int>>()
@@ -346,6 +348,8 @@ object ScoreEngine {
                         ps.maxVelocityMph = max(ps.maxVelocityMph, velocityMph)
                         ps.veloSamples += 1
                         ps.veloSum += velocityMph
+                        pitcherFirstInningMap.putIfAbsent(pid, inning)
+                        pitcherVeloByInning.getOrPut(pid) { mutableListOf() }.add(inning to velocityMph)
                     }
                 }
             }
@@ -1064,19 +1068,53 @@ object ScoreEngine {
             val hist = pitcherCallHistory[curPid].orEmpty()
             val totP = curPitcherStats.pitches
             val overallStr = if (totP > 0) ((curPitcherStats.strikes * 100.0) / totP).roundToInt() else 0
-            val recentWindow = hist.takeLast(15)
+            val recentWindow = hist.takeLast(14) // Wave 6: last 12-15 pitches command window
             val recentStr = if (recentWindow.isNotEmpty()) {
                 ((recentWindow.count { it } * 100.0) / recentWindow.size).roundToInt()
             } else overallStr
             val fpTot = max(pitcherFirstPitchTotals[curPid] ?: 0, curPitcherStats.firstPitchStrikes)
             val fpPct = if (fpTot > 0) ((curPitcherStats.firstPitchStrikes * 100.0) / fpTot).roundToInt() else 0
             val dropPts = overallStr - recentStr
-            val fatiguing = totP >= 24 && recentWindow.size >= 10 && (dropPts >= 14 || recentStr <= 43)
+            val commandDropping = totP >= 20 && recentWindow.size >= 12 && (dropPts >= 14 || recentStr <= 43)
+
+            // Wave 6: Real-Data Velocity Drop-Off (>= 3.0 MPH dip from 1st-inning / opening baseline; "—" when untracked)
+            val veloHistory = pitcherVeloByInning[curPid].orEmpty()
+            val firstStintInn = pitcherFirstInningMap[curPid] ?: 1
+            val firstInnSamples = veloHistory.filter { it.first == firstStintInn }.map { it.second }
+                .ifEmpty { veloHistory.take(5).map { it.second } }
+            val recentVeloSamples = if (veloHistory.size >= 6) veloHistory.takeLast(4).map { it.second } else emptyList()
+
+            val firstInnAvgMph = if (firstInnSamples.isNotEmpty()) firstInnSamples.average() else 0.0
+            val recentAvgMph = if (recentVeloSamples.isNotEmpty()) recentVeloSamples.average() else 0.0
+            val hasVeloComparison = firstInnSamples.size >= 2 && veloHistory.size >= 6
+            val veloDip = if (hasVeloComparison) firstInnAvgMph - recentAvgMph else 0.0
+            val veloDropping = hasVeloComparison && veloDip >= 3.0
+
+            val firstInnVeloTxt = if (firstInnSamples.isNotEmpty()) String.format(Locale.US, "%.1f mph", firstInnAvgMph) else "—"
+            val recentVeloTxt = when {
+                recentVeloSamples.isNotEmpty() -> String.format(Locale.US, "%.1f mph", recentAvgMph)
+                veloHistory.isNotEmpty() -> String.format(Locale.US, "%.1f mph", veloHistory.map { it.second }.average())
+                else -> "—"
+            }
+            val veloDeltaTxt = if (hasVeloComparison) {
+                val signed = recentAvgMph - firstInnAvgMph
+                String.format(Locale.US, "%+.1f mph", signed)
+            } else "—"
+
+            val fatiguing = commandDropping || veloDropping
             val headline = when {
-                fatiguing -> "Command Dropping: $recentStr% strikes over last ${recentWindow.size}P (down from $overallStr%)"
-                totP >= 15 && recentStr >= 66 -> "Locked In: $recentStr% strikes over last ${recentWindow.size}P"
-                totP > 0 -> "Overall Command: $overallStr% strikes • First-Pitch Strike $fpPct%"
-                else -> "Warming up — 0 pitches charted yet"
+                commandDropping && veloDropping ->
+                    "Fatigue Alert: $recentStr% strikes (last ${recentWindow.size}P) & Velo down ${String.format(Locale.US, "%.1f", veloDip)} mph ($recentVeloTxt vs $firstInnVeloTxt)"
+                veloDropping ->
+                    "Velocity Drop Alert: $recentVeloTxt recent vs $firstInnVeloTxt 1st-inning (-${String.format(Locale.US, "%.1f", veloDip)} mph)"
+                commandDropping ->
+                    "Command Dropping: $recentStr% strikes over last ${recentWindow.size}P (down from $overallStr%)"
+                totP >= 15 && recentStr >= 66 ->
+                    "Locked In: $recentStr% strikes over last ${recentWindow.size}P${if (recentVeloTxt != "—") " • $recentVeloTxt" else ""}"
+                totP > 0 ->
+                    "Overall Command: $overallStr% strikes • First-Pitch Strike $fpPct%"
+                else ->
+                    "Warming up — 0 pitches charted yet"
             }
             val topOutPitch = pitcherTwoStrikeTypes[curPid]?.maxByOrNull { it.value }?.key
                 ?: curPitcherStats.pitchTypeCounts.maxByOrNull { it.value }?.key
@@ -1094,6 +1132,11 @@ object ScoreEngine {
                 last15Count = recentWindow.size,
                 last15StrikePct = recentStr,
                 isFatiguing = fatiguing,
+                isCommandDropping = commandDropping,
+                isVelocityDropping = veloDropping,
+                firstInningAvgMphText = firstInnVeloTxt,
+                recentAvgMphText = recentVeloTxt,
+                velocityDeltaMphText = veloDeltaTxt,
                 fatigueHeadline = headline,
                 twoStrikeZoneCounts = pitcherTwoStrikeZones[curPid]?.toMap().orEmpty(),
                 topPutAwayPitch = topOutPitch,
@@ -1336,6 +1379,15 @@ object ScoreEngine {
         val gpMap = mutableMapOf<String, Int>()
         val rispAbMap = mutableMapOf<String, Int>()
         val rispHitsMap = mutableMapOf<String, Int>()
+        // Wave 6: Real Batted-Ball Contact Quality accumulators (zero fallback — "—" when 0 tagged!)
+        val batterTaggedBip = mutableMapOf<String, Int>()
+        val batterHardHits = mutableMapOf<String, Int>()
+        val batterLiners = mutableMapOf<String, Int>()
+        val pitcherTaggedBip = mutableMapOf<String, Int>()
+        val pitcherHardAgainst = mutableMapOf<String, Int>()
+        val pitcherSoftForced = mutableMapOf<String, Int>()
+        val pitcherSfAgainst = mutableMapOf<String, Int>()
+        val pitcherAbAgainst = mutableMapOf<String, Int>()
         val pAcc = linkedMapOf<String, PitcherStats>()
         val appMap = mutableMapOf<String, Int>()
         val fpAcc = linkedMapOf<String, FairPlayStats>()
@@ -1432,7 +1484,35 @@ object ScoreEngine {
                             rispHitsMap[bId] = (rispHitsMap[bId] ?: 0) + 1
                         }
                     }
+                    val cq = ev.contactQuality.uppercase()
+                    if (!bId.isNullOrBlank() && cq in setOf("BARREL", "LINER", "MEDIUM", "SOFT")) {
+                        batterTaggedBip[bId] = (batterTaggedBip[bId] ?: 0) + 1
+                        if (cq == "BARREL" || cq == "LINER") {
+                            batterHardHits[bId] = (batterHardHits[bId] ?: 0) + 1
+                        }
+                        if (cq == "LINER") {
+                            batterLiners[bId] = (batterLiners[bId] ?: 0) + 1
+                        }
+                    }
                 } else if (!myIsOffense) {
+                    val activePid = snap.defense.defense["P"]
+                    if (!activePid.isNullOrBlank() && ev.type == "PLAY") {
+                        if (ev.code == "SF") {
+                            pitcherSfAgainst[activePid] = (pitcherSfAgainst[activePid] ?: 0) + 1
+                        } else if (ev.code !in setOf("BB", "IBB", "HBP", "CI", "SAC")) {
+                            pitcherAbAgainst[activePid] = (pitcherAbAgainst[activePid] ?: 0) + 1
+                        }
+                        val cq = ev.contactQuality.uppercase()
+                        if (cq in setOf("BARREL", "LINER", "MEDIUM", "SOFT")) {
+                            pitcherTaggedBip[activePid] = (pitcherTaggedBip[activePid] ?: 0) + 1
+                            if (cq == "BARREL" || cq == "LINER") {
+                                pitcherHardAgainst[activePid] = (pitcherHardAgainst[activePid] ?: 0) + 1
+                            }
+                            if (cq == "SOFT") {
+                                pitcherSoftForced[activePid] = (pitcherSoftForced[activePid] ?: 0) + 1
+                            }
+                        }
+                    }
                     val catcherId = snap.defense.defense["C"]
                     if (!catcherId.isNullOrBlank()) {
                         val ca = cAcc.getOrPut(catcherId) { CatcherAcc(catcherId) }
@@ -1469,6 +1549,9 @@ object ScoreEngine {
             val babipNum = max(0, b.h - b.hr).toDouble()
             val rAb = rispAbMap[b.playerId] ?: 0
             val rH = rispHitsMap[b.playerId] ?: 0
+            val tagBip = batterTaggedBip[b.playerId] ?: 0
+            val hardCnt = batterHardHits[b.playerId] ?: 0
+            val ldCnt = batterLiners[b.playerId] ?: 0
             SeasonBatterRow(
                 playerId = b.playerId,
                 number = b.number,
@@ -1484,8 +1567,11 @@ object ScoreEngine {
                 qab = b.qab,
                 qabPct = if (b.pa > 0) "${((b.qab * 100.0) / b.pa).roundToInt()}%" else "0%",
                 woba = fmtRate(wobaNum, wobaDen),
-                babip = fmtRate(babipNum, babipDen),
+                babip = if (babipDen > 0.0) fmtRate(babipNum, babipDen) else "—",
                 rispAvg = if (rAb > 0) fmtRate(rH.toDouble(), rAb.toDouble()) else "—",
+                hardHitPct = if (tagBip > 0) "${((hardCnt * 100.0) / tagBip).roundToInt()}%" else "—",
+                lineDrivePct = if (tagBip > 0) "${((ldCnt * 100.0) / tagBip).roundToInt()}%" else "—",
+                taggedBipCount = tagBip,
             )
         }
 
@@ -1498,6 +1584,13 @@ object ScoreEngine {
             val kMinusBb = if (p.bf > 0) "${(((p.k - p.bb) * 100.0) / p.bf).roundToInt()}%" else "0%"
             val strPct = if (p.pitches > 0) "${((p.strikes * 100.0) / p.pitches).roundToInt()}%" else "—"
             val fpsPct = if (p.bf > 0) "${((p.firstPitchStrikes * 100.0) / p.bf).roundToInt()}%" else "—"
+            val pAb = pitcherAbAgainst[p.playerId] ?: max(0, p.bf - p.bb - p.hbp)
+            val pSf = pitcherSfAgainst[p.playerId] ?: 0
+            val pBabipDen = (pAb - p.k - p.hr + pSf).toDouble()
+            val pBabipNum = max(0, p.h - p.hr).toDouble()
+            val pTagBip = pitcherTaggedBip[p.playerId] ?: 0
+            val pHard = pitcherHardAgainst[p.playerId] ?: 0
+            val pSoft = pitcherSoftForced[p.playerId] ?: 0
             SeasonPitcherRow(
                 playerId = p.playerId,
                 number = p.number,
@@ -1513,6 +1606,9 @@ object ScoreEngine {
                 fip = fipStr,
                 kMinusBbPct = kMinusBb,
                 hr = p.hr,
+                babipAgainst = if (pBabipDen > 0.0) fmtRate(pBabipNum, pBabipDen) else "—",
+                hardHitAgainstPct = if (pTagBip > 0) "${((pHard * 100.0) / pTagBip).roundToInt()}%" else "—",
+                softContactPct = if (pTagBip > 0) "${((pSoft * 100.0) / pTagBip).roundToInt()}%" else "—",
             )
         }
 
@@ -2540,8 +2636,10 @@ object ScoreEngine {
             bestPopTimeSec = player.bestPopTimeSec,
             bestSixtyYdSec = player.bestSixtyYdSec,
             woba = bRow?.woba ?: ".000",
-            babip = bRow?.babip ?: ".000",
+            babip = bRow?.babip ?: "—",
             rispAvg = bRow?.rispAvg ?: "—",
+            hardHitPct = bRow?.hardHitPct ?: "—",
+            lineDrivePct = bRow?.lineDrivePct ?: "—",
             fip = pRow?.fip ?: "0.00",
             catcherStats = cRow,
             defensiveStats = dRow,
@@ -4908,6 +5006,7 @@ object ScoreEngine {
         newLocation: String? = null,
         newNote: String? = null,
         awardRbiOnScoredRuns: Boolean? = null,
+        newContactQuality: String? = null,
     ): GameModel {
         if (evIndex !in game.events.indices) return game
         val oldEv = game.events[evIndex]
@@ -4963,6 +5062,7 @@ object ScoreEngine {
                 runnerMoves = adjustedMoves,
                 sprayX = coords?.first ?: oldEv.sprayX,
                 sprayY = coords?.second ?: oldEv.sprayY,
+                contactQuality = newContactQuality ?: oldEv.contactQuality,
                 note = newNote?.trim() ?: oldEv.note,
             )
         } else {
@@ -6326,6 +6426,383 @@ object ScoreEngine {
             estimatedDurationSec = estSec,
             segments = segments,
             fullScript = full,
+        )
+    }
+
+    // =========================================================================
+    // v23.0.0 WAVE 6: PITCH TUNNEL MATRIX, BULLPEN COMMAND & MULTI-TEAM ARM LOAD
+    // =========================================================================
+
+    /**
+     * Computes real 2-pitch sequence effectiveness (`4SFB → CH`, `CB → 4SFB`, etc.) across scored games.
+     * Never fabricates pitch-pair rows when pitch types aren't charted.
+     */
+    fun computePitchTunnelMatrix(
+        pitcherId: String?,
+        games: List<GameModel>,
+    ): List<PitchTunnelPairRow> {
+        class PairAcc(
+            val first: String,
+            val second: String,
+            var total: Int = 0,
+            var whiffs: Int = 0,
+            var csw: Int = 0,
+            var bip: Int = 0,
+            var weakOrOut: Int = 0,
+        )
+
+        val accMap = linkedMapOf<String, PairAcc>()
+
+        games.forEach { g ->
+            var activeOffSide = "away"
+            var prevTypeInPa = ""
+            var prefix = emptyList<GameEvent>()
+            g.events.forEach { ev ->
+                val snap = deriveGameState(g.copy(events = prefix))
+                val curPid = snap.defense.defense["P"].orEmpty()
+                if (snap.offenseKey != activeOffSide) {
+                    activeOffSide = snap.offenseKey
+                    prevTypeInPa = ""
+                }
+                val matchesPitcher = pitcherId.isNullOrBlank() || curPid == pitcherId
+                when (ev.type) {
+                    "PITCH" -> {
+                        val curType = ev.pitchType.trim().uppercase()
+                        if (matchesPitcher && prevTypeInPa.isNotBlank() && curType.isNotBlank()) {
+                            val key = "$prevTypeInPa->$curType"
+                            val acc = accMap.getOrPut(key) { PairAcc(prevTypeInPa, curType) }
+                            acc.total += 1
+                            if (ev.call == "SWINGING_STRIKE") {
+                                acc.whiffs += 1
+                                acc.csw += 1
+                            } else if (ev.call == "CALLED_STRIKE") {
+                                acc.csw += 1
+                            }
+                        }
+                        prevTypeInPa = curType
+                        val nextSnap = deriveGameState(g.copy(events = prefix + ev))
+                        if (nextSnap.currentBatter?.playerId != snap.currentBatter?.playerId || nextSnap.offenseKey != snap.offenseKey) {
+                            prevTypeInPa = ""
+                        }
+                    }
+                    "PLAY" -> {
+                        val curType = ev.pitchType.trim().uppercase()
+                        if (matchesPitcher && prevTypeInPa.isNotBlank() && curType.isNotBlank()) {
+                            val key = "$prevTypeInPa->$curType"
+                            val acc = accMap.getOrPut(key) { PairAcc(prevTypeInPa, curType) }
+                            acc.total += 1
+                            when {
+                                ev.code == "K" -> {
+                                    acc.whiffs += 1
+                                    acc.csw += 1
+                                }
+                                ev.code == "KC" -> {
+                                    acc.csw += 1
+                                }
+                                ev.code !in setOf("BB", "IBB", "HBP", "CI") -> {
+                                    acc.bip += 1
+                                    if (ev.batterOut || ev.contactQuality.equals("SOFT", ignoreCase = true)) {
+                                        acc.weakOrOut += 1
+                                    }
+                                }
+                            }
+                        }
+                        prevTypeInPa = ""
+                    }
+                    "END_HALF", "DEF_SUB", "LINEUP_SUB", "MANUAL_OVERRIDE" -> {
+                        prevTypeInPa = ""
+                    }
+                }
+                prefix = prefix + ev
+            }
+        }
+
+        return accMap.values
+            .filter { it.total > 0 }
+            .sortedWith(compareByDescending<PairAcc> { it.total }.thenByDescending { it.csw })
+            .map { a ->
+                PitchTunnelPairRow(
+                    sequenceLabel = "${a.first} → ${a.second}",
+                    firstPitchType = a.first,
+                    secondPitchType = a.second,
+                    sampleCount = a.total,
+                    whiffs = a.whiffs,
+                    cswCount = a.csw,
+                    bipCount = a.bip,
+                    weakOrOutBipCount = a.weakOrOut,
+                    whiffPctText = "${((a.whiffs * 100.0) / a.total).roundToInt()}%",
+                    cswPctText = "${((a.csw * 100.0) / a.total).roundToInt()}%",
+                    weakOutPctText = if (a.bip > 0) "${((a.weakOrOut * 100.0) / a.bip).roundToInt()}%" else "—",
+                )
+            }
+    }
+
+    /**
+     * Aggregates real Target-Spot Bullpen Command Accuracy across recorded bullpen sessions (`"—"` when 0 target attempts).
+     */
+    fun aggregateSeasonBullpenCommand(
+        pitcherId: String,
+        bullpenLogs: List<BullpenSessionLog>,
+    ): BullpenCommandSummary {
+        val matching = if (pitcherId.isBlank()) bullpenLogs else bullpenLogs.filter { it.pitcherId == pitcherId }
+        val totP = matching.sumOf { it.pitches }
+        val att = matching.sumOf { it.targetAttempts }
+        val hits = matching.sumOf { it.targetHits }
+        val pctTxt = if (att > 0) "${((hits * 100.0) / att).roundToInt()}%" else "—"
+        val latestNote = matching.firstOrNull { it.spotBreakdownSummary.isNotBlank() }?.spotBreakdownSummary.orEmpty()
+        return BullpenCommandSummary(
+            sessionsCount = matching.size,
+            totalPitches = totP,
+            targetAttempts = att,
+            targetHits = hits,
+            commandAccuracyPctText = pctTxt,
+            latestSpotNote = latestNote,
+        )
+    }
+
+    fun recommendedSevenDayPitchCap(age: Int, config: PitchRulesConfig = Presets.DEFAULT_PITCH_RULES): Int {
+        val dailyMax = config.ageMaxes.find { age in it.minAge..it.maxAge }?.maxPitches ?: 85
+        return when {
+            age <= 8 -> max(dailyMax, 75)
+            age <= 10 -> max(dailyMax, 105)
+            age <= 12 -> max(dailyMax, 120)
+            age <= 14 -> max(dailyMax, 135)
+            age <= 16 -> max(dailyMax, 145)
+            else -> max(dailyMax, 160)
+        }
+    }
+
+    /**
+     * v23.0.0 Wave 6: Multi-Team Combined 7-Day Arm-Load Safety Monitor (`Rec + Travel + School`).
+     * Links the same pitcher across multiple saved clubs on Chad's phone (automatically by normalized name
+     * AND via explicit manual cross-team link groups) so combined weekend travel + weekday Little League
+     * pitch totals trigger unified Pitch Smart rest and 7-day overload alerts.
+     */
+    fun buildCombinedSevenDayArmLoadBoard(
+        teams: List<TeamModel>,
+        games: List<GameModel>,
+        bullpenLogs: List<BullpenSessionLog> = emptyList(),
+        manualLinkGroups: List<Set<String>> = emptyList(),
+        config: PitchRulesConfig = Presets.DEFAULT_PITCH_RULES,
+        todayStr: String = todayIso(),
+    ): List<CombinedArmLoadRow> {
+        val todayDate = runCatching { LocalDate.parse(todayStr) }.getOrElse { LocalDate.now() }
+        val cutoffStr = todayDate.minusDays(6).toString() // 7-day rolling window [today-6 .. today]
+
+        data class RosterRef(
+            val team: TeamModel,
+            val player: PlayerModel,
+        )
+
+        val localTeams = teams.filter { it.mlbId == 0 && it.proLevel.isBlank() }
+        val allRefs = localTeams.flatMap { tm -> tm.players.map { pl -> RosterRef(tm, pl) } }
+        val refByPlayerId = allRefs.associateBy { it.player.id }
+
+        // Union-Find over playerIds so manual link groups + identical normalized full names merge cleanly
+        val parent = mutableMapOf<String, String>()
+        fun find(x: String): String {
+            val p = parent[x] ?: return x.also { parent[x] = x }
+            if (p == x) return x
+            val root = find(p)
+            parent[x] = root
+            return root
+        }
+        fun union(a: String, b: String) {
+            val ra = find(a)
+            val rb = find(b)
+            if (ra != rb) parent[rb] = ra
+        }
+
+        allRefs.forEach { find(it.player.id) }
+
+        // 1. Auto-link identical normalized full names across distinct local clubs (when name has >= 3 chars)
+        allRefs.groupBy { it.player.name.trim().lowercase(Locale.US).replace(Regex("\\s+"), " ") }
+            .forEach { (normName, list) ->
+                if (normName.length >= 3 && list.map { it.team.id }.distinct().size >= 2) {
+                    val firstId = list.first().player.id
+                    list.drop(1).forEach { union(firstId, it.player.id) }
+                }
+            }
+
+        // 2. Apply explicit manual cross-team athlete link groups
+        manualLinkGroups.forEach { grp ->
+            val valid = grp.filter { it.isNotBlank() }
+            if (valid.size >= 2) {
+                val anchor = valid.first()
+                find(anchor)
+                valid.drop(1).forEach { id ->
+                    find(id)
+                    union(anchor, id)
+                }
+            }
+        }
+
+        // Collect all game pitching outings across all games
+        data class OutingRec(
+            val playerId: String,
+            val number: String,
+            val name: String,
+            val age: Int,
+            val teamName: String,
+            val teamShort: String,
+            val date: String,
+            val actualPitches: Int,
+            val officialPitches: Int,
+        )
+
+        val outings = mutableListOf<OutingRec>()
+        games.sortedBy { it.date }.forEach { g ->
+            if (g.sport != "baseball" && !g.rules.trackPitchLimits) return@forEach
+            val st = deriveGameState(g)
+            listOf(st.away, st.home).forEach { side ->
+                side.pitcherOrder.forEach { pid ->
+                    val ps = side.pitcherStats[pid] ?: return@forEach
+                    if (ps.pitches <= 0) return@forEach
+                    find(pid)
+                    val eff = ps.officialPitchOverride ?: ps.pitches
+                    outings.add(
+                        OutingRec(
+                            playerId = pid,
+                            number = ps.number,
+                            name = ps.name,
+                            age = ps.age,
+                            teamName = side.name,
+                            teamShort = side.shortName,
+                            date = g.date,
+                            actualPitches = ps.pitches,
+                            officialPitches = eff,
+                        )
+                    )
+                }
+            }
+        }
+
+        bullpenLogs.forEach { find(it.pitcherId) }
+
+        val groupedIds = parent.keys.groupBy { find(it) }
+        val rows = mutableListOf<CombinedArmLoadRow>()
+
+        groupedIds.forEach { (rootKey, memberIds) ->
+            val idSet = memberIds.toSet()
+            val memberRefs = memberIds.mapNotNull { refByPlayerId[it] }
+            val memberOutings = outings.filter { it.playerId in idSet }
+            val memberBullpens7d = bullpenLogs.filter { it.pitcherId in idSet && it.date in cutoffStr..todayStr }
+
+            val game7dOutings = memberOutings.filter { it.date in cutoffStr..todayStr }
+            val gamePitches7d = game7dOutings.sumOf { it.actualPitches }
+            val bullpenPitches7d = memberBullpens7d.sumOf { it.pitches }
+            val combined7d = gamePitches7d + bullpenPitches7d
+
+            val distinctClubs = (memberRefs.map { it.team.name } + memberOutings.map { it.teamName }).distinct()
+            val distinctShorts = (memberRefs.map { it.team.shortName } + memberOutings.map { it.teamShort }).distinct()
+            val isMultiClub = distinctClubs.size >= 2 || idSet.size >= 2
+
+            // Only emit row if the athlete has pitched in a game, logged a 7d bullpen, or is explicitly multi-team linked
+            if (memberOutings.isEmpty() && bullpenPitches7d == 0 && !isMultiClub) return@forEach
+
+            val primaryRef = memberRefs.firstOrNull()
+            val latestOuting = memberOutings.maxWithOrNull(compareBy<OutingRec> { it.date }.thenBy { it.actualPitches })
+            val displayName = primaryRef?.player?.name ?: latestOuting?.name ?: memberBullpens7d.firstOrNull()?.pitcherName ?: "Pitcher"
+            val age = primaryRef?.player?.age ?: latestOuting?.age ?: 11
+            val sevenDayCap = recommendedSevenDayPitchCap(age, config)
+
+            // Evaluate strictest rest return date across ALL outings + consecutive-day Pitch Smart rule!
+            var strictestEligible = todayStr
+            var latestRestDays = 0
+            memberOutings.forEach { out ->
+                val status = computePitchStatus(out.actualPitches, age, config, out.officialPitches)
+                val elig = calculateEligibleReturnDate(out.date, status.restDays)
+                if (elig > strictestEligible) {
+                    strictestEligible = elig
+                }
+                if (out === latestOuting) {
+                    latestRestDays = status.restDays
+                }
+            }
+
+            // Consecutive-day Pitch Smart guardrail across multi-team outings (2 straight days pitched -> minimum 1 day rest!)
+            val distinctRecentGameDates = game7dOutings.map { it.date }.distinct().sorted()
+            var consecutiveDaysViolation = false
+            if (distinctRecentGameDates.size >= 2) {
+                val lastTwo = distinctRecentGameDates.takeLast(2)
+                val d1 = runCatching { LocalDate.parse(lastTwo[0]) }.getOrNull()
+                val d2 = runCatching { LocalDate.parse(lastTwo[1]) }.getOrNull()
+                if (d1 != null && d2 != null && d1.plusDays(1) == d2) {
+                    val minReturnAfterBackToBack = d2.plusDays(2).toString() // Must rest at least 1 full calendar day after 2 consecutive days
+                    if (minReturnAfterBackToBack > strictestEligible) {
+                        strictestEligible = minReturnAfterBackToBack
+                        latestRestDays = max(latestRestDays, 1)
+                        consecutiveDaysViolation = true
+                    }
+                }
+            }
+
+            val eligibleToday = todayStr >= strictestEligible
+            val perClub7dParts = buildList {
+                game7dOutings.groupBy { it.teamShort }.forEach { (sh, list) ->
+                    add("$sh ${list.sumOf { it.actualPitches }}P")
+                }
+                if (bullpenPitches7d > 0) add("BP ${bullpenPitches7d}P")
+            }
+            val breakdownTxt = if (perClub7dParts.isNotEmpty()) {
+                perClub7dParts.joinToString(" + ") + " = ${combined7d}P (7d)"
+            } else {
+                "0P in last 7 days (${distinctShorts.joinToString(" + ")})"
+            }
+
+            val alertLevel = when {
+                !eligibleToday || combined7d >= sevenDayCap -> "danger"
+                combined7d >= (sevenDayCap * 0.80).roundToInt() -> "warn"
+                else -> "ok"
+            }
+
+            val statusHeadline = when {
+                consecutiveDaysViolation && !eligibleToday ->
+                    "2 Straight Days Across Clubs — Mandatory Rest Until $strictestEligible"
+                !eligibleToday ->
+                    "Resting Across All Clubs Until $strictestEligible (${latestOuting?.actualPitches ?: 0}P on ${latestOuting?.date.orEmpty()})"
+                combined7d >= sevenDayCap ->
+                    "7-Day Combined Workload Cap Reached (${combined7d}P / ${sevenDayCap}P)"
+                combined7d >= (sevenDayCap * 0.80).roundToInt() ->
+                    "High 7-Day Combined Load (${combined7d}P / ${sevenDayCap}P) — Monitor Closely"
+                isMultiClub ->
+                    "Multi-Team Arm Available (${combined7d}P / ${sevenDayCap}P 7-day load)"
+                else ->
+                    "Available Today (${combined7d}P / ${sevenDayCap}P 7-day load)"
+            }
+
+            rows.add(
+                CombinedArmLoadRow(
+                    athleteKey = rootKey,
+                    athleteName = displayName,
+                    age = age,
+                    primaryPhotoUri = primaryRef?.player?.photoUri.orEmpty(),
+                    primaryNumber = primaryRef?.player?.number ?: latestOuting?.number ?: "",
+                    primaryColorHex = primaryRef?.team?.colorHex ?: "#183829",
+                    linkedClubNames = distinctClubs,
+                    linkedClubShorts = distinctShorts,
+                    linkedPlayerIds = idSet,
+                    isMultiTeamLinked = isMultiClub,
+                    gamePitches7d = gamePitches7d,
+                    bullpenPitches7d = bullpenPitches7d,
+                    combinedPitches7d = combined7d,
+                    sevenDayCap = sevenDayCap,
+                    latestGameDate = latestOuting?.date.orEmpty(),
+                    latestGamePitches = latestOuting?.actualPitches ?: 0,
+                    requiredRestDays = latestRestDays,
+                    eligibleReturnDate = strictestEligible,
+                    isEligibleToday = eligibleToday,
+                    alertLevel = alertLevel,
+                    statusHeadline = statusHeadline,
+                    clubBreakdownText = breakdownTxt,
+                )
+            )
+        }
+
+        return rows.sortedWith(
+            compareByDescending<CombinedArmLoadRow> { it.alertLevel == "danger" }
+                .thenByDescending { it.isMultiTeamLinked }
+                .thenByDescending { it.combinedPitches7d }
         )
     }
 }

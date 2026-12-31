@@ -2143,4 +2143,201 @@ class ScoreEngineTest {
         val recentPlaysArr = watchObj.getJSONArray("recentPlays")
         assertTrue(recentPlaysArr.length() >= 2)
     }
+
+    @Test
+    fun wave6_velocityAndCommandFatigue_pitchTunnelMatrix_bullpenCommand_contactQuality_andMultiTeamArmLoad() {
+        val rules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules
+        val pitchRules = Presets.DEFAULT_PITCH_RULES
+
+        val recPlayers = listOf(
+            com.chadgeist.diamondscorekeeper.domain.PlayerModel("rec_chase", "12", "Chase Geist", 11, "R", "R", "P"),
+            com.chadgeist.diamondscorekeeper.domain.PlayerModel("rec_c", "7", "Catcher Kid", 11, "R", "R", "C", bestPopTimeSec = 2.09),
+            com.chadgeist.diamondscorekeeper.domain.PlayerModel("rec_3", "3", "Shortstop Kid", 11, "L", "R", "SS"),
+        )
+        val travelPlayers = listOf(
+            com.chadgeist.diamondscorekeeper.domain.PlayerModel("trv_chase", "99", "Chase Geist", 11, "R", "R", "P"),
+            com.chadgeist.diamondscorekeeper.domain.PlayerModel("trv_nick", "24", "C.J. Nickname", 11, "R", "R", "P"),
+        )
+        val oppPlayers = listOf(
+            com.chadgeist.diamondscorekeeper.domain.PlayerModel("opp_1", "1", "Opp Leadoff", 11, "L", "R", "CF"),
+            com.chadgeist.diamondscorekeeper.domain.PlayerModel("opp_2", "2", "Opp Two", 11, "R", "R", "2B"),
+            com.chadgeist.diamondscorekeeper.domain.PlayerModel("opp_3", "3", "Opp Three", 11, "R", "R", "1B"),
+            com.chadgeist.diamondscorekeeper.domain.PlayerModel("opp_p", "18", "Opp Starter", 11, "R", "R", "P"),
+        )
+
+        val recTeam = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_rec_ll",
+            name = "Frontier Rec LL",
+            shortName = "REC",
+            sport = "baseball",
+            division = "12U",
+            players = recPlayers,
+        )
+        val travelTeam = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_travel_pa",
+            name = "PA Travel Gold",
+            shortName = "TRV",
+            sport = "baseball",
+            division = "12U Travel",
+            players = travelPlayers,
+        )
+        val oppTeam = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_opp",
+            name = "Valley Rivals",
+            shortName = "VLY",
+            sport = "baseball",
+            division = "12U",
+            players = oppPlayers,
+        )
+
+        fun buildSetup(tm: com.chadgeist.diamondscorekeeper.domain.TeamModel, spId: String): GameSideSetup {
+            val slots = tm.players.map { com.chadgeist.diamondscorekeeper.domain.LineupSlot.fromPlayer(it) }
+            return GameSideSetup(
+                teamId = tm.id,
+                name = tm.name,
+                shortName = tm.shortName,
+                lineup = slots,
+                roster = slots,
+                defense = mapOf("P" to spId, "C" to (tm.players.find { it.primaryPos == "C" }?.id ?: spId)),
+            )
+        }
+
+        // 1. Untracked velocity honestly reports "—" (zero fabricated MPH!)
+        val untrackedGame = GameModel(
+            id = "gm_w6_novelo",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = rules,
+            date = "2026-07-18",
+            away = buildSetup(oppTeam, "opp_p"),
+            home = buildSetup(recTeam, "rec_chase"),
+            events = listOf(
+                GameEvent(type = "PITCH", call = "CALLED_STRIKE"),
+                GameEvent(type = "PITCH", call = "BALL"),
+            ),
+        )
+        val untrackedScout = ScoreEngine.deriveGameState(untrackedGame).pitcherScouting!!
+        assertEquals("—", untrackedScout.firstInningAvgMphText)
+        assertEquals("—", untrackedScout.recentAvgMphText)
+        assertEquals("—", untrackedScout.velocityDeltaMphText)
+        assertFalse(untrackedScout.isVelocityDropping)
+
+        // 2. Real Velocity Drop (>= 3.0 MPH from 1st-inning baseline) + 2-Pitch Tunnel Matrix + Contact Quality
+        val trackedEvents = listOf(
+            // Top 1: Home pitcher "rec_chase" throws 60-61 mph 4SFB -> CH tunnels, records 3 outs
+            GameEvent(type = "PITCH", call = "CALLED_STRIKE", pitchType = "4SFB", velocityMph = 61),
+            GameEvent(type = "PITCH", call = "SWINGING_STRIKE", pitchType = "CH", velocityMph = 53),
+            GameEvent(type = "PLAY", code = "K", batterOut = true, pitchesAdded = 1, strikesAdded = 1, pitchType = "4SFB", velocityMph = 61),
+            GameEvent(type = "PITCH", call = "CALLED_STRIKE", pitchType = "4SFB", velocityMph = 60),
+            GameEvent(type = "PLAY", code = "GO", notation = "6-3", batterOut = true, pitchesAdded = 1, strikesAdded = 1, pitchType = "CH", velocityMph = 52, contactQuality = "SOFT"),
+            GameEvent(type = "PLAY", code = "FO", notation = "F8", batterOut = true, pitchesAdded = 1, strikesAdded = 1, pitchType = "4SFB", velocityMph = 60, contactQuality = "MEDIUM"),
+            // Bot 1: Rec batting — Chase hits a BARREL 2B, Catcher Kid hits a LINER 1B (with RBI!), then 3 outs
+            GameEvent(type = "PLAY", code = "2B", notation = "2B", batterTo = 2, contactQuality = "BARREL"),
+            GameEvent(
+                type = "PLAY",
+                code = "1B",
+                notation = "1B",
+                batterTo = 1,
+                contactQuality = "LINER",
+                runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(from = 2, to = 4, scored = true, rbi = true)),
+            ),
+            GameEvent(type = "END_HALF"),
+            // Top 2: "rec_chase" velocity dips sharply to 52-53 mph (>= 3.0 mph drop from ~59.0 1st-inning avg!)
+            GameEvent(type = "PITCH", call = "BALL", pitchType = "4SFB", velocityMph = 53),
+            GameEvent(type = "PITCH", call = "BALL", pitchType = "4SFB", velocityMph = 52),
+            GameEvent(type = "PITCH", call = "CALLED_STRIKE", pitchType = "4SFB", velocityMph = 52),
+            GameEvent(type = "PITCH", call = "SWINGING_STRIKE", pitchType = "CH", velocityMph = 47),
+        )
+        val recGame = untrackedGame.copy(id = "gm_w6_rec", date = "2026-07-18", events = trackedEvents)
+        val recDerived = ScoreEngine.deriveGameState(recGame)
+        val veloScout = recDerived.pitcherScouting!!
+        assertTrue(veloScout.isVelocityDropping)
+        assertTrue(veloScout.isFatiguing)
+        assertTrue(veloScout.fatigueHeadline.contains("Velocity", ignoreCase = true) || veloScout.fatigueHeadline.contains("Velo", ignoreCase = true))
+
+        // Two-Pitch Tunnel Matrix: "4SFB -> CH" occurred 3 times (2 swinging whiffs + 1 soft groundout!)
+        val tunnels = ScoreEngine.computePitchTunnelMatrix("rec_chase", listOf(recGame))
+        val fbToCh = tunnels.find { it.sequenceLabel == "4SFB → CH" }
+        assertNotNull(fbToCh)
+        assertEquals(3, fbToCh!!.sampleCount)
+        assertEquals(2, fbToCh.whiffs)
+        assertEquals("100%", fbToCh.weakOutPctText)
+
+        // Contact Quality: Hard-Hit %, Line-Drive %, Soft %, and honest "—" on untagged Shortstop Kid
+        val recSeason = ScoreEngine.aggregateTeamSeasonStats(recTeam, listOf(recGame))
+        val chaseBat = recSeason.battingRows.find { it.playerId == "rec_chase" }!!
+        val catcherBat = recSeason.battingRows.find { it.playerId == "rec_c" }!!
+        val untaggedBat = recSeason.battingRows.find { it.playerId == "rec_3" }!!
+        assertEquals("100%", chaseBat.hardHitPct)
+        assertEquals("0%", chaseBat.lineDrivePct)
+        assertEquals("100%", catcherBat.hardHitPct)
+        assertEquals("100%", catcherBat.lineDrivePct)
+        assertEquals("—", untaggedBat.hardHitPct)
+        assertEquals("—", untaggedBat.babip)
+
+        val chasePitchRow = recSeason.pitchingRows.find { it.playerId == "rec_chase" }!!
+        assertEquals("50%", chasePitchRow.softContactPct)
+        assertEquals("0%", chasePitchRow.hardHitAgainstPct)
+
+        // Non-destructive edit of contactQuality
+        val editedRecGame = ScoreEngine.applyNonDestructivePlayEdit(
+            game = recGame,
+            evIndex = 5, // Top 1 F8
+            newContactQuality = "BARREL",
+        )
+        val editedPitchRow = ScoreEngine.aggregateTeamSeasonStats(recTeam, listOf(editedRecGame))
+            .pitchingRows.find { it.playerId == "rec_chase" }!!
+        assertEquals("50%", editedPitchRow.hardHitAgainstPct)
+
+        // 3. Target-Spot Bullpen Command Grader & Protected-Day Check
+        val bp1 = com.chadgeist.diamondscorekeeper.domain.BullpenSessionLog(
+            id = "bp_w6_1",
+            date = "2026-07-18", // Saturday (open day)
+            teamId = "tm_rec_ll",
+            teamShort = "REC",
+            pitcherId = "rec_chase",
+            pitcherNumber = "12",
+            pitcherName = "Chase Geist",
+            pitches = 20,
+            strikes = 14,
+            balls = 6,
+            targetAttempts = 10,
+            targetHits = 8,
+            spotBreakdownSummary = "Low-Away 4SFB 5/6 (83%) • Back-Foot SL 3/4 (75%)",
+        )
+        val bpRoundtrip = com.chadgeist.diamondscorekeeper.domain.BullpenSessionLog.fromJson(bp1.toJson())
+        assertEquals("80%", bpRoundtrip.commandAccuracyPctText)
+        val bpCmd = ScoreEngine.aggregateSeasonBullpenCommand("rec_chase", listOf(bpRoundtrip))
+        assertEquals("80%", bpCmd.commandAccuracyPctText)
+        assertEquals("—", ScoreEngine.aggregateSeasonBullpenCommand("untracked_id", listOf(bpRoundtrip)).commandAccuracyPctText)
+
+        // 4. Multi-Team Combined 7-Day Arm-Load Safety Monitor (Auto-links "Chase Geist" across REC + TRV & enforces back-to-back day rest!)
+        val travelNextDayGame = GameModel(
+            id = "gm_w6_trv",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = rules,
+            date = "2026-07-19", // Pitched consecutive day on Travel club!
+            away = buildSetup(oppTeam, "opp_p"),
+            home = buildSetup(travelTeam, "trv_chase"),
+            events = (1..18).map { GameEvent(type = "PITCH", call = "BALL") },
+        )
+        val combinedBoard = ScoreEngine.buildCombinedSevenDayArmLoadBoard(
+            teams = listOf(recTeam, travelTeam, oppTeam),
+            games = listOf(recGame, travelNextDayGame),
+            bullpenLogs = listOf(bpRoundtrip),
+            config = pitchRules,
+            todayStr = "2026-07-20",
+        )
+        val chaseCombined = combinedBoard.find { it.athleteName == "Chase Geist" }
+        assertNotNull(chaseCombined)
+        assertTrue(chaseCombined!!.isMultiTeamLinked)
+        assertEquals(10 + 18, chaseCombined.gamePitches7d)
+        assertEquals(20, chaseCombined.bullpenPitches7d)
+        assertEquals(48, chaseCombined.combinedPitches7d)
+        // Pitched July 18 (REC) and July 19 (TRV) -> 2 consecutive days -> MUST rest on July 20 (eligible 2026-07-21)!
+        assertFalse(chaseCombined.isEligibleToday)
+        assertEquals("2026-07-21", chaseCombined.eligibleReturnDate)
+        assertEquals("danger", chaseCombined.alertLevel)
+    }
 }

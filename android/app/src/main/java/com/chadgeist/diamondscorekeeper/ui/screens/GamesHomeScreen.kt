@@ -106,6 +106,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.FieldOpsToolkitSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
+import com.chadgeist.diamondscorekeeper.ui.components.MultiTeamArmLoadSheet
 import com.chadgeist.diamondscorekeeper.ui.components.OpponentScoutingCardSheet
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
@@ -157,6 +158,7 @@ fun GamesHomeScreen(
     var showImportAndLimitsSheet by remember { mutableStateOf(false) }
     var showBoxPhotoImporter by remember { mutableStateOf(false) }
     var showTournamentSheet by remember { mutableStateOf(false) }
+    var showMultiTeamArmSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.requestOpenRulebookSheet) {
         if (state.requestOpenRulebookSheet) {
@@ -201,6 +203,15 @@ fun GamesHomeScreen(
 
     val restRows = remember(state.games, state.pitchRules) {
         ScoreEngine.buildPitcherRestBoard(state.games, state.pitchRules)
+    }
+    val combinedArmRows = remember(state.teams, state.games, state.bullpenLogs, state.crossTeamAthleteLinks, state.pitchRules) {
+        ScoreEngine.buildCombinedSevenDayArmLoadBoard(
+            teams = state.teams,
+            games = state.games,
+            bullpenLogs = state.bullpenLogs,
+            manualLinkGroups = state.crossTeamAthleteLinks,
+            config = state.pitchRules,
+        )
     }
 
     Column(
@@ -827,8 +838,8 @@ fun GamesHomeScreen(
             }
         }
 
-        // 4. Photographic Pitch Smart Arm-Health Board (Portraits + Radial Load Rings!)
-        if (restRows.isNotEmpty()) {
+        // 4. Photographic Pitch Smart & Multi-Team 7-Day Arm-Health Board (Portraits + Radial Load Rings!)
+        if (combinedArmRows.isNotEmpty() || restRows.isNotEmpty()) {
             BentoCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -836,67 +847,143 @@ fun GamesHomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("Pitch Smart Arm Watch", style = MaterialTheme.typography.titleLarge)
-                    SmallActionPill(
-                        text = "Limits",
-                        icon = Icons.Rounded.Tune,
-                        onClick = { showPitchRulesSheet = true },
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SmallActionPill(
+                            text = "7d Multi-Club",
+                            containerColor = Gold400,
+                            contentColor = Turf950,
+                            onClick = { showMultiTeamArmSheet = true },
+                        )
+                        SmallActionPill(
+                            text = "Limits",
+                            icon = Icons.Rounded.Tune,
+                            onClick = { showPitchRulesSheet = true },
+                        )
+                    }
                 }
 
-                restRows.forEach { row ->
-                    val tm = state.teams.find { it.name == row.teamName }
-                    val pl = tm?.players?.find { it.id == row.pitcherId }
-                    val ageMax = state.pitchRules.ageMaxes.find { row.age in it.minAge..it.maxAge }?.maxPitches ?: 85
-                    val loadPct = ((row.actualPitches * 100f) / ageMax.coerceAtLeast(1)).toInt().coerceIn(0, 100)
-
-                    TonalListTile {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                if (combinedArmRows.isNotEmpty()) {
+                    combinedArmRows.take(6).forEach { row ->
+                        val loadPct = ((row.combinedPitches7d * 100f) / row.sevenDayCap.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+                        TonalListTile(onClick = { showMultiTeamArmSheet = true }) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.weight(1f),
                             ) {
-                                PlayerPortraitAvatar(
-                                    playerId = row.pitcherId,
-                                    number = row.number,
-                                    teamColorHex = tm?.colorHex ?: "#183829",
-                                    photoUri = pl?.photoUri ?: "",
-                                    size = 48.dp,
-                                    cornerRadius = 14.dp,
-                                )
-                                Column {
-                                    Text(
-                                        text = row.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    PlayerPortraitAvatar(
+                                        playerId = row.athleteKey,
+                                        number = row.primaryNumber,
+                                        teamColorHex = row.primaryColorHex,
+                                        photoUri = row.primaryPhotoUri,
+                                        size = 48.dp,
+                                        cornerRadius = 14.dp,
                                     )
-                                    Text(
-                                        text = "${row.teamName} • ${row.restDays}d Rest",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    StatusCapsule(
-                                        text = if (row.isEligibleToday) "AVAILABLE" else "TIL ${row.eligibleDate.takeLast(5)}",
-                                        containerColor = if (row.isEligibleToday) BallEmerald else OutCrimson,
-                                        contentColor = if (row.isEligibleToday) Turf950 else Color.White,
-                                    )
+                                    Column {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                text = row.athleteName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            if (row.isMultiTeamLinked) {
+                                                StatusCapsule(
+                                                    text = row.linkedClubShorts.joinToString("+"),
+                                                    containerColor = Gold400,
+                                                    contentColor = Turf950,
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = row.clubBreakdownText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        StatusCapsule(
+                                            text = if (row.isEligibleToday) "AVAILABLE" else "TIL ${row.eligibleReturnDate.takeLast(5)}",
+                                            containerColor = if (row.isEligibleToday && row.alertLevel != "danger") BallEmerald else OutCrimson,
+                                            contentColor = if (row.isEligibleToday && row.alertLevel != "danger") Turf950 else Color.White,
+                                        )
+                                    }
                                 }
+                                RadialStatGauge(
+                                    valuePct = loadPct,
+                                    label = "7d/${row.sevenDayCap}",
+                                    centerText = "${row.combinedPitches7d}P",
+                                    accentColor = when (row.alertLevel) {
+                                        "danger" -> OutCrimson
+                                        "warn" -> StrikeAmber
+                                        else -> BallEmerald
+                                    },
+                                    size = 56.dp,
+                                )
                             }
-                            RadialStatGauge(
-                                valuePct = loadPct,
-                                label = "Max $ageMax",
-                                centerText = "${row.actualPitches}P",
-                                accentColor = when {
-                                    loadPct >= 90 -> OutCrimson
-                                    loadPct >= 70 -> StrikeAmber
-                                    else -> BallEmerald
-                                },
-                                size = 56.dp,
-                            )
+                        }
+                    }
+                } else {
+                    restRows.forEach { row ->
+                        val tm = state.teams.find { it.name == row.teamName }
+                        val pl = tm?.players?.find { it.id == row.pitcherId }
+                        val ageMax = state.pitchRules.ageMaxes.find { row.age in it.minAge..it.maxAge }?.maxPitches ?: 85
+                        val loadPct = ((row.actualPitches * 100f) / ageMax.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+
+                        TonalListTile {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    PlayerPortraitAvatar(
+                                        playerId = row.pitcherId,
+                                        number = row.number,
+                                        teamColorHex = tm?.colorHex ?: "#183829",
+                                        photoUri = pl?.photoUri ?: "",
+                                        size = 48.dp,
+                                        cornerRadius = 14.dp,
+                                    )
+                                    Column {
+                                        Text(
+                                            text = row.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            text = "${row.teamName} • ${row.restDays}d Rest",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        StatusCapsule(
+                                            text = if (row.isEligibleToday) "AVAILABLE" else "TIL ${row.eligibleDate.takeLast(5)}",
+                                            containerColor = if (row.isEligibleToday) BallEmerald else OutCrimson,
+                                            contentColor = if (row.isEligibleToday) Turf950 else Color.White,
+                                        )
+                                    }
+                                }
+                                RadialStatGauge(
+                                    valuePct = loadPct,
+                                    label = "Max $ageMax",
+                                    centerText = "${row.actualPitches}P",
+                                    accentColor = when {
+                                        loadPct >= 90 -> OutCrimson
+                                        loadPct >= 70 -> StrikeAmber
+                                        else -> BallEmerald
+                                    },
+                                    size = 56.dp,
+                                )
+                            }
                         }
                     }
                 }
@@ -968,7 +1055,39 @@ fun GamesHomeScreen(
                     }
                 }
             }
+
+            TonalListTile(
+                onClick = {
+                    showImportAndLimitsSheet = false
+                    showMultiTeamArmSheet = true
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.SportsBaseball, contentDescription = null, tint = Gold400)
+                    Column {
+                        Text("Multi-Team 7-Day Arm-Load Safety (Rec + Travel)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Combine pitch totals across multiple saved clubs for unified Pitch Smart safety.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
         }
+    }
+
+    if (showMultiTeamArmSheet) {
+        MultiTeamArmLoadSheet(
+            teams = state.teams,
+            games = state.games,
+            bullpenLogs = state.bullpenLogs,
+            manualLinks = state.crossTeamAthleteLinks,
+            pitchRules = state.pitchRules,
+            onLinkPlayers = { idA, idB -> vm.linkAthletesAcrossTeams(idA, idB) },
+            onUnlinkGroup = { grp -> vm.unlinkCrossTeamAthleteGroup(grp) },
+            onDismiss = { showMultiTeamArmSheet = false },
+        )
     }
 
     // Game Actions Bottom Sheet

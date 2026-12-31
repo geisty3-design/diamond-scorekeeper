@@ -198,6 +198,7 @@ data class DiamondUiState(
     val youthSkillProgressLogs: List<YouthSkillProgressEntry> = emptyList(),
     val highlightBookmarks: List<HighlightBookmarkEntry> = emptyList(),
     val gameScrapbookPhotos: List<GamedayScrapbookPhoto> = emptyList(),
+    val crossTeamAthleteLinks: List<Set<String>> = emptyList(),
     val proAlertPrefs: ProAlertPrefs = ProAlertPrefs(),
     val coPilotHostCode: String = "",
     val coPilotJoinedCode: String = "",
@@ -304,6 +305,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                 val decodedYouthSkills = decodeYouthSkillsJson(settingsMap["youth_skill_progress_json"])
                 val decodedBookmarks = decodeHighlightBookmarksJson(settingsMap["highlight_bookmarks_json"])
                 val decodedGamePhotos = decodeGameScrapbookJson(settingsMap["game_scrapbook_photos_json"])
+                val decodedAthleteLinks = decodeCrossTeamLinksJson(settingsMap["cross_team_athlete_links_json"])
                 val decodedProAlerts = ProAlertPrefs.fromJson(settingsMap["pro_alert_prefs_json"])
 
                 _state.update { prev ->
@@ -336,6 +338,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         youthSkillProgressLogs = decodedYouthSkills,
                         highlightBookmarks = decodedBookmarks,
                         gameScrapbookPhotos = decodedGamePhotos,
+                        crossTeamAthleteLinks = decodedAthleteLinks,
                         proAlertPrefs = decodedProAlerts,
                         lastStarredAlertWorkerNote = settingsMap["pro_alerts_last_worker_check"]?.substringAfter("|", "").orEmpty(),
                         coPilotHostCode = settingsMap["copilot_host_code"].orEmpty(),
@@ -2521,6 +2524,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         newLocation: String,
         newNote: String,
         awardRbi: Boolean?,
+        newContactQuality: String? = null,
     ) {
         val game = _state.value.activeGame ?: return
         val updated = ScoreEngine.applyNonDestructivePlayEdit(
@@ -2531,10 +2535,56 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             newLocation = newLocation,
             newNote = newNote,
             awardRbiOnScoredRuns = awardRbi,
+            newContactQuality = newContactQuality,
         )
         val derived = ScoreEngine.deriveGameState(updated)
         saveActiveGame(updated, derived)
         showToast("Updated Play #${evIndex + 1} — box score & fielding stats recalculated!")
+    }
+
+    private fun decodeCrossTeamLinksJson(raw: String?): List<Set<String>> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { idx ->
+                val sub = arr.optJSONArray(idx) ?: return@mapNotNull null
+                val ids = (0 until sub.length()).mapNotNull { j -> sub.optString(j).takeIf { it.isNotBlank() } }.toSet()
+                ids.takeIf { it.size >= 2 }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun linkAthletesAcrossTeams(playerIdA: String, playerIdB: String) {
+        if (playerIdA.isBlank() || playerIdB.isBlank() || playerIdA == playerIdB) return
+        val existing = _state.value.crossTeamAthleteLinks.toMutableList()
+        val matchingGroups = existing.filter { playerIdA in it || playerIdB in it }
+        existing.removeAll(matchingGroups)
+        val merged = (matchingGroups.flatten() + listOf(playerIdA, playerIdB)).toSet()
+        val next = listOf(merged) + existing
+        _state.update { it.copy(crossTeamAthleteLinks = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply {
+                next.forEach { grp ->
+                    put(JSONArray().apply { grp.forEach { id -> put(id) } })
+                }
+            }.toString()
+            dao.setSetting(SettingEntity("cross_team_athlete_links_json", json))
+        }
+        showToast("Linked multi-team pitcher across clubs for 7-day Pitch Smart safety!")
+    }
+
+    fun unlinkCrossTeamAthleteGroup(groupIds: Set<String>) {
+        val next = _state.value.crossTeamAthleteLinks.filterNot { it == groupIds }
+        _state.update { it.copy(crossTeamAthleteLinks = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply {
+                next.forEach { grp ->
+                    put(JSONArray().apply { grp.forEach { id -> put(id) } })
+                }
+            }.toString()
+            dao.setSetting(SettingEntity("cross_team_athlete_links_json", json))
+        }
+        showToast("Removed manual cross-team athlete link")
     }
 
     fun assignGameTournamentTag(

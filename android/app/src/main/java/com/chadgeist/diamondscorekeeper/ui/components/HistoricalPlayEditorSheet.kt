@@ -40,7 +40,7 @@ fun HistoricalPlayEditorSheet(
     evIndex: Int,
     originalSummary: String,
     event: GameEvent,
-    onApplyEdit: (newCode: String, newNotation: String, newLocation: String, newNote: String, awardRbi: Boolean?) -> Unit,
+    onApplyEdit: (newCode: String, newNotation: String, newLocation: String, newNote: String, awardRbi: Boolean?, newContactQuality: String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val isPlay = event.type == "PLAY"
@@ -49,6 +49,7 @@ fun HistoricalPlayEditorSheet(
     }
     var notation by remember(evIndex, event) { mutableStateOf(event.notation) }
     var location by remember(evIndex, event) { mutableStateOf(event.location) }
+    var contactQuality by remember(evIndex, event) { mutableStateOf(event.contactQuality) }
     var note by remember(evIndex, event) { mutableStateOf(event.note) }
     val hasScoredRunners = remember(event) { event.runnerMoves.any { it.scored } }
     var awardRbi by remember(evIndex, event) {
@@ -168,6 +169,29 @@ fun HistoricalPlayEditorSheet(
                 }
             }
 
+            if (code !in setOf("K", "KC", "D3K", "BB", "IBB", "HBP", "CI")) {
+                Text("Contact Quality (Optional — Feeds Hard-Hit % & Soft %)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(
+                        "BARREL" to "🔥 Barrel",
+                        "LINER" to "⚡ Liner",
+                        "MEDIUM" to "⚾ Medium",
+                        "SOFT" to "🪶 Soft",
+                    ).forEach { (cqKey, cqLbl) ->
+                        FilterChip(
+                            selected = contactQuality.equals(cqKey, ignoreCase = true),
+                            onClick = {
+                                contactQuality = if (contactQuality.equals(cqKey, ignoreCase = true)) "" else cqKey
+                            },
+                            label = { Text(cqLbl) },
+                        )
+                    }
+                }
+            }
+
             if (hasScoredRunners) {
                 TonalListTile {
                     Row(
@@ -225,6 +249,7 @@ fun HistoricalPlayEditorSheet(
                     location,
                     note,
                     if (isPlay && hasScoredRunners) awardRbi else null,
+                    if (isPlay) contactQuality else null,
                 )
             },
         )

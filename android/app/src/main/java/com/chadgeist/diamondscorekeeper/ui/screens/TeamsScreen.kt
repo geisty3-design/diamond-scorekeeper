@@ -102,6 +102,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.LineupOptimizerSheet
 import com.chadgeist.diamondscorekeeper.ui.components.MechanicsTelestratorSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
+import com.chadgeist.diamondscorekeeper.ui.components.MultiTeamArmLoadSheet
 import com.chadgeist.diamondscorekeeper.ui.components.OpponentScoutingCardSheet
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
@@ -180,6 +181,7 @@ fun TeamsScreen(
     var showClubToolsDrawer by remember { mutableStateOf(false) }
     var showYouthClinic by remember { mutableStateOf(false) }
     var showRematchScoutCard by remember { mutableStateOf(false) }
+    var showMultiTeamArmMonitor by remember { mutableStateOf(false) }
     var tradingCardInitialPlayerId by remember { mutableStateOf("") }
     var showTradingCardStudio by remember { mutableStateOf(false) }
 
@@ -585,7 +587,11 @@ fun TeamsScreen(
                             }
                         }
                     }
-                    "tourney" -> TournamentPitchPlannerBody(team = selectedTeam, state = state)
+                    "tourney" -> TournamentPitchPlannerBody(
+                        team = selectedTeam,
+                        state = state,
+                        onOpenMultiTeamArmMonitor = { showMultiTeamArmMonitor = true },
+                    )
                     else -> TeamSeasonStatsBody(team = selectedTeam, state = state, vm = vm)
                 }
             }
@@ -799,8 +805,23 @@ fun TeamsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(Icons.Rounded.Timer, contentDescription = null, tint = BallEmerald)
                         Column {
-                            Text("Bullpen Tracker & Timed Practice Planner", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text("Chart side sessions and build protected-day-aware practice blocks.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Target-Spot Bullpen Grader & Practice Planner", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Call target spots (Hit/Miss %) and build protected-day-aware practice blocks.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
+                        bullpenInitialTab = "poptime"
+                        showBullpenPracticeLab = true
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.Timer, contentDescription = null, tint = Gold400)
+                        Column {
+                            Text("Catcher Pop-Time Dual-Tap Stopwatch", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Time Mitt-Pop → 2B/3B Tag splits and save directly to catcher profiles.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -950,8 +971,35 @@ fun TeamsScreen(
                         }
                     }
                 }
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
+                        showMultiTeamArmMonitor = true
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.SportsBaseball, contentDescription = null, tint = BallEmerald)
+                        Column {
+                            Text("Multi-Team 7-Day Arm-Load Safety (Rec + Travel)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Combine 7-day pitch counts across clubs for unified Pitch Smart safety.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
             }
         }
+    }
+
+    if (showMultiTeamArmMonitor) {
+        MultiTeamArmLoadSheet(
+            teams = state.teams,
+            games = state.games,
+            bullpenLogs = state.bullpenLogs,
+            manualLinks = state.crossTeamAthleteLinks,
+            pitchRules = state.pitchRules,
+            onLinkPlayers = { idA, idB -> vm.linkAthletesAcrossTeams(idA, idB) },
+            onUnlinkGroup = { grp -> vm.unlinkCrossTeamAthleteGroup(grp) },
+            onDismiss = { showMultiTeamArmMonitor = false },
+        )
     }
 
     if (showBullpenPracticeLab) {
@@ -967,6 +1015,7 @@ fun TeamsScreen(
             onDeleteBullpen = { vm.deleteBullpenSession(it) },
             onSaveCage = { vm.saveCageSession(it) },
             onDeleteCage = { vm.deleteCageSession(it) },
+            onRecordPlayerPopTime = { tmId, plId, sec -> vm.recordPlayerPopTime(tmId, plId, sec) },
             onSavePracticePlan = { vm.savePracticePlan(it) },
             onDeletePracticePlan = { vm.deletePracticePlan(it) },
             onDismiss = { showBullpenPracticeLab = false },
@@ -1229,11 +1278,12 @@ private fun PlayerCareerCardSheet(
                 val advCols = buildList {
                     add("wOBA" to card.woba)
                     add("BABIP" to card.babip)
+                    add("HARD%" to card.hardHitPct)
+                    add("LD%" to card.lineDrivePct)
                     add("RISP" to card.rispAvg)
                     add("FIP" to card.fip)
                     if (ds != null && ds.totalChances > 0) {
                         add("FPCT" to ds.fpct)
-                        add("PO/A" to "${ds.po}/${ds.assists}")
                     }
                     if (cs != null) {
                         add("CS%" to cs.csPct)
@@ -1762,7 +1812,7 @@ private fun TeamSeasonStatsBody(
         ) {
             SeasonTableRow(
                 playerCol = "BATTER",
-                cols = listOf("GP", "AB", "R", "H", "HR", "RBI", "BB", "K", "SB", "QAB%", "AVG", "OBP", "OPS", "wOBA", "BABIP", "RISP"),
+                cols = listOf("GP", "AB", "R", "H", "HR", "RBI", "BB", "K", "SB", "QAB%", "AVG", "OBP", "OPS", "wOBA", "BABIP", "HARD%", "LD%", "RISP"),
                 isHeader = true,
             )
             summary.battingRows.forEach { b ->
@@ -1770,13 +1820,33 @@ private fun TeamSeasonStatsBody(
                     playerCol = "#${b.number} ${b.name}",
                     cols = listOf(
                         "${b.gp}", "${b.ab}", "${b.r}", "${b.h}", "${b.hr}",
-                        "${b.rbi}", "${b.bb}", "${b.k}", "${b.sb}", b.qabPct, b.avg, b.obp, b.ops, b.woba, b.babip, b.rispAvg,
+                        "${b.rbi}", "${b.bb}", "${b.k}", "${b.sb}", b.qabPct, b.avg, b.obp, b.ops, b.woba, b.babip, b.hardHitPct, b.lineDrivePct, b.rispAvg,
                     ),
                 )
             }
         }
 
         if (summary.pitchingRows.isNotEmpty()) {
+            val teamTunnelRows = remember(team.id, state.games) {
+                val staffIds = summary.pitchingRows.map { it.playerId }.toSet()
+                val clubGames = state.games.filter { it.away.teamId == team.id || it.home.teamId == team.id }
+                staffIds.flatMap { pid -> ScoreEngine.computePitchTunnelMatrix(pid, clubGames) }
+                    .groupBy { it.sequenceLabel }
+                    .map { (seq, list) ->
+                        val tot = list.sumOf { it.sampleCount }.coerceAtLeast(1)
+                        val wh = list.sumOf { it.whiffs }
+                        val csw = list.sumOf { it.cswCount }
+                        val bip = list.sumOf { it.bipCount }
+                        val wk = list.sumOf { it.weakOrOutBipCount }
+                        Triple(
+                            "$seq (${tot}x)",
+                            "Whiff ${((wh * 100.0) / tot).toInt()}% • CSW ${((csw * 100.0) / tot).toInt()}%",
+                            if (bip > 0) "Weak/Out ${((wk * 100.0) / bip).toInt()}%" else "—",
+                        )
+                    }
+                    .take(6)
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1785,7 +1855,7 @@ private fun TeamSeasonStatsBody(
             ) {
                 SeasonTableRow(
                     playerCol = "PITCHER",
-                    cols = listOf("APP", "IP", "P", "S%", "FPS%", "MPH", "H", "ER", "BB", "K", "ERA", "WHIP", "FIP", "K-BB%"),
+                    cols = listOf("APP", "IP", "P", "S%", "FPS%", "MPH", "H", "ER", "BB", "K", "ERA", "WHIP", "FIP", "BABIP", "HARD%", "SOFT%"),
                     isHeader = true,
                 )
                 summary.pitchingRows.forEach { p ->
@@ -1794,9 +1864,24 @@ private fun TeamSeasonStatsBody(
                         cols = listOf(
                             "${p.app}", p.ip, "${p.pitches}", p.strikePct, p.fpsPct,
                             if (p.maxMph > 0) "${p.maxMph}" else "—",
-                            "${p.h}", "${p.er}", "${p.bb}", "${p.k}", p.era, p.whip, p.fip, p.kMinusBbPct,
+                            "${p.h}", "${p.er}", "${p.bb}", "${p.k}", p.era, p.whip, p.fip, p.babipAgainst, p.hardHitAgainstPct, p.softContactPct,
                         ),
                     )
+                }
+            }
+
+            if (teamTunnelRows.isNotEmpty()) {
+                TonalListTile {
+                    Text("Staff 2-Pitch Tunnel Effectiveness", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                    teamTunnelRows.forEach { (seqLbl, cswLbl, weakLbl) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(seqLbl, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Text("$cswLbl • $weakLbl", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         }
@@ -1867,6 +1952,7 @@ private fun TeamSeasonStatsBody(
 private fun TournamentPitchPlannerBody(
     team: TeamModel,
     state: DiamondUiState,
+    onOpenMultiTeamArmMonitor: () -> Unit = {},
 ) {
     var targetDate by remember { mutableStateOf(ScoreEngine.todayIso()) }
     val rows = remember(team, state.games, state.pitchRules, targetDate) {
@@ -1874,6 +1960,23 @@ private fun TournamentPitchPlannerBody(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Combined Rec + Travel + School Safety",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            SmallActionPill(
+                text = "7d Multi-Club Monitor",
+                containerColor = Gold400,
+                contentColor = Turf950,
+                onClick = onOpenMultiTeamArmMonitor,
+            )
+        }
         DatePickerPillField(
             label = "Tournament Date",
             dateIso = targetDate,

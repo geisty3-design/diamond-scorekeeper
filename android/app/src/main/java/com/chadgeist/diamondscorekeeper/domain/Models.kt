@@ -404,6 +404,7 @@ data class GameEvent(
     val pitchZone: Int = 0, // 0=unset, 1..9=strike zone 3x3, 10..13=outer chase quadrants
     val pitchType: String = "", // "4SFB", "SL", "CB", "CH", "RISE", "DROP", etc.
     val velocityMph: Int = 0,
+    val contactQuality: String = "", // "", "BARREL", "LINER", "MEDIUM", "SOFT" (v23.0.0 Wave 6)
     val epochMs: Long = 0L, // v7.0.0: Official First Pitch Timestamp (FIRST_PITCH_STAMP)
     // v9.0.0: Auto-Clipped Highlight Video Reference & Timestamp Window
     val videoUri: String = "",
@@ -455,6 +456,7 @@ data class GameEvent(
         if (pitchZone != 0) put("pitchZone", pitchZone)
         if (pitchType.isNotEmpty()) put("pitchType", pitchType)
         if (velocityMph > 0) put("velocityMph", velocityMph)
+        if (contactQuality.isNotEmpty()) put("contactQuality", contactQuality)
         if (epochMs > 0L) put("epochMs", epochMs)
         if (videoUri.isNotEmpty()) put("videoUri", videoUri)
         if (videoStartMs > 0L) put("videoStartMs", videoStartMs)
@@ -519,6 +521,7 @@ data class GameEvent(
                 pitchZone = o.optInt("pitchZone", 0),
                 pitchType = o.optString("pitchType"),
                 velocityMph = o.optInt("velocityMph", 0),
+                contactQuality = o.optString("contactQuality"),
                 epochMs = o.optLong("epochMs", 0L),
                 videoUri = o.optString("videoUri", ""),
                 videoStartMs = o.optLong("videoStartMs", 0L),
@@ -782,8 +785,11 @@ data class SeasonBatterRow(
     val qab: Int = 0,
     val qabPct: String = "0%",
     val woba: String = ".000",
-    val babip: String = ".000",
+    val babip: String = "—",
     val rispAvg: String = "—",
+    val hardHitPct: String = "—",
+    val lineDrivePct: String = "—",
+    val taggedBipCount: Int = 0,
 )
 
 data class SeasonPitcherRow(
@@ -806,6 +812,9 @@ data class SeasonPitcherRow(
     val fip: String = "0.00",
     val kMinusBbPct: String = "0%",
     val hr: Int = 0,
+    val babipAgainst: String = "—",
+    val hardHitAgainstPct: String = "—",
+    val softContactPct: String = "—",
 )
 
 data class SeasonCatcherRow(
@@ -888,6 +897,11 @@ data class PitcherScoutingReport(
     val last15Count: Int,
     val last15StrikePct: Int,
     val isFatiguing: Boolean,
+    val isCommandDropping: Boolean = false,
+    val isVelocityDropping: Boolean = false,
+    val firstInningAvgMphText: String = "—",
+    val recentAvgMphText: String = "—",
+    val velocityDeltaMphText: String = "—",
     val fatigueHeadline: String,
     val twoStrikeZoneCounts: Map<Int, Int>,
     val topPutAwayPitch: String,
@@ -949,8 +963,10 @@ data class PlayerCareerCard(
     val bestPopTimeSec: Double = 0.0,
     val bestSixtyYdSec: Double = 0.0,
     val woba: String = ".000",
-    val babip: String = ".000",
+    val babip: String = "—",
     val rispAvg: String = "—",
+    val hardHitPct: String = "—",
+    val lineDrivePct: String = "—",
     val fip: String = "0.00",
     val catcherStats: SeasonCatcherRow? = null,
     val defensiveStats: FielderDefensiveRow? = null,
@@ -1166,9 +1182,16 @@ data class BullpenSessionLog(
     val peakMph: Int = 0,
     val pitchMixSummary: String = "",
     val notes: String = "",
+    // v23.0.0 Wave 6: Target-Spot Bullpen Command Grader (Call Spot -> Hit/Miss Accuracy %)
+    val targetAttempts: Int = 0,
+    val targetHits: Int = 0,
+    val spotBreakdownSummary: String = "",
 ) {
     val strikePct: Int
         get() = if (pitches > 0) (strikes * 100) / pitches else 0
+
+    val commandAccuracyPctText: String
+        get() = if (targetAttempts > 0) "${((targetHits * 100) + (targetAttempts / 2)) / targetAttempts}%" else "—"
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -1184,6 +1207,13 @@ data class BullpenSessionLog(
         put("peakMph", peakMph)
         put("pitchMixSummary", pitchMixSummary)
         put("notes", notes)
+        if (targetAttempts > 0) {
+            put("targetAttempts", targetAttempts)
+            put("targetHits", targetHits)
+        }
+        if (spotBreakdownSummary.isNotBlank()) {
+            put("spotBreakdownSummary", spotBreakdownSummary)
+        }
     }
 
     companion object {
@@ -1201,6 +1231,9 @@ data class BullpenSessionLog(
             peakMph = o.optInt("peakMph", 0),
             pitchMixSummary = o.optString("pitchMixSummary", ""),
             notes = o.optString("notes", ""),
+            targetAttempts = o.optInt("targetAttempts", 0),
+            targetHits = o.optInt("targetHits", 0),
+            spotBreakdownSummary = o.optString("spotBreakdownSummary", ""),
         )
     }
 }
@@ -2102,3 +2135,55 @@ data class GamedayScrapbookPhoto(
         )
     }
 }
+
+// =============================================================================
+// v23.0.0 WAVE 6: PITCHING LAB, TUNNEL MATRIX, BULLPEN COMMAND & MULTI-TEAM ARM LOAD
+// =============================================================================
+
+data class PitchTunnelPairRow(
+    val sequenceLabel: String, // e.g. "4SFB → CH"
+    val firstPitchType: String,
+    val secondPitchType: String,
+    val sampleCount: Int,
+    val whiffs: Int,
+    val cswCount: Int,
+    val bipCount: Int,
+    val weakOrOutBipCount: Int,
+    val whiffPctText: String,
+    val cswPctText: String,
+    val weakOutPctText: String,
+)
+
+data class BullpenCommandSummary(
+    val sessionsCount: Int,
+    val totalPitches: Int,
+    val targetAttempts: Int,
+    val targetHits: Int,
+    val commandAccuracyPctText: String, // "—" when 0 target attempts
+    val latestSpotNote: String,
+)
+
+data class CombinedArmLoadRow(
+    val athleteKey: String,
+    val athleteName: String,
+    val age: Int,
+    val primaryPhotoUri: String = "",
+    val primaryNumber: String = "",
+    val primaryColorHex: String = "#183829",
+    val linkedClubNames: List<String>,
+    val linkedClubShorts: List<String>,
+    val linkedPlayerIds: Set<String>,
+    val isMultiTeamLinked: Boolean,
+    val gamePitches7d: Int,
+    val bullpenPitches7d: Int,
+    val combinedPitches7d: Int,
+    val sevenDayCap: Int,
+    val latestGameDate: String,
+    val latestGamePitches: Int,
+    val requiredRestDays: Int,
+    val eligibleReturnDate: String,
+    val isEligibleToday: Boolean,
+    val alertLevel: String, // "ok" | "warn" | "danger"
+    val statusHeadline: String,
+    val clubBreakdownText: String,
+)

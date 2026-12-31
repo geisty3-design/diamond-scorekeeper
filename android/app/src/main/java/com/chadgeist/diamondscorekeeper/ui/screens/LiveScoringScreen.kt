@@ -140,6 +140,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.AnimatedScoreNumber
 import com.chadgeist.diamondscorekeeper.ui.components.AtBatSequenceReplaySheet
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
 import com.chadgeist.diamondscorekeeper.ui.components.BullpenWarmupHorizonSheet
+import com.chadgeist.diamondscorekeeper.ui.components.CatcherPopTimeQuickSheet
 import com.chadgeist.diamondscorekeeper.ui.components.DefensiveShiftCardSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.FieldOpsToolkitSheet
@@ -269,6 +270,7 @@ fun LiveScoringScreen(
     var showUmpireZoneSheet by remember { mutableStateOf(false) }
     var showDefensiveShiftSheet by remember { mutableStateOf(false) }
     var showBullpenHorizonSheet by remember { mutableStateOf(false) }
+    var showCatcherPopTimeSheet by remember { mutableStateOf(false) }
     var showOpponentRematchSheet by remember { mutableStateOf(false) }
     var showNfcHandoffSheet by remember { mutableStateOf(false) }
     var forceSingleColInLandscape by remember { mutableStateOf(false) }
@@ -560,6 +562,50 @@ fun LiveScoringScreen(
                     showFieldOpsToolkit = true
                 },
             )
+        }
+
+        // Wave 6: Real-Data Pitcher Command / Velocity Drop-Off Early Warning Pill
+        val activeScout = st.pitcherScouting
+        if (activeScout != null && activeScout.isFatiguing && !st.isOver) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = OutCrimson.copy(alpha = 0.18f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.2.dp, OutCrimson, RoundedCornerShape(18.dp)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = "⚠ PITCHER FATIGUE EARLY WARNING",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = OutCrimson,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        Text(
+                            text = activeScout.fatigueHeadline,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SmallActionPill(
+                            text = "Scout",
+                            onClick = { showScoutSheet = true },
+                        )
+                        SmallActionPill(
+                            text = "Bullpen",
+                            containerColor = Gold400,
+                            contentColor = Turf950,
+                            onClick = { showBullpenHorizonSheet = true },
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -1108,6 +1154,10 @@ fun LiveScoringScreen(
                 showToolsDrawer = false
                 showBullpenHorizonSheet = true
             },
+            onOpenCatcherPopTime = {
+                showToolsDrawer = false
+                showCatcherPopTimeSheet = true
+            },
             onOpenRematchCard = {
                 showToolsDrawer = false
                 showOpponentRematchSheet = true
@@ -1283,6 +1333,18 @@ fun LiveScoringScreen(
         )
     }
 
+    if (showCatcherPopTimeSheet) {
+        val defTeamId = (if (st.defenseKey == "away") game.away.teamId else game.home.teamId).orEmpty()
+        val activeCatcherId = st.defense.defense["C"].orEmpty()
+        CatcherPopTimeQuickSheet(
+            teams = state.teams,
+            initialTeamId = defTeamId,
+            initialCatcherId = activeCatcherId,
+            onRecordPlayerPopTime = { tmId, plId, sec -> vm.recordPlayerPopTime(tmId, plId, sec) },
+            onDismiss = { showCatcherPopTimeSheet = false },
+        )
+    }
+
     if (showNfcHandoffSheet) {
         val awayTm = state.teams.find { it.id == game.away.teamId }
         val homeTm = state.teams.find { it.id == game.home.teamId }
@@ -1326,6 +1388,7 @@ fun LiveScoringScreen(
     if (showScoutSheet) {
         DugoutScoutSheet(
             st = st,
+            allGames = state.games,
             onOpenRematchCard = {
                 showScoutSheet = false
                 showOpponentRematchSheet = true
@@ -1512,7 +1575,7 @@ fun LiveScoringScreen(
                 evIndex = entry.evIndex,
                 originalSummary = entry.summary,
                 event = rawEv,
-                onApplyEdit = { newCode, newNotation, newLoc, newNote, awardRbi ->
+                onApplyEdit = { newCode, newNotation, newLoc, newNote, awardRbi, newCq ->
                     vm.editHistoricalPlayEvent(
                         evIndex = entry.evIndex,
                         newCode = newCode,
@@ -1520,6 +1583,7 @@ fun LiveScoringScreen(
                         newLocation = newLoc,
                         newNote = newNote,
                         awardRbi = awardRbi,
+                        newContactQuality = newCq,
                     )
                     editingPlayEntry = null
                 },
@@ -3669,6 +3733,7 @@ private fun LiveGameToolsSheet(
     onDismiss: () -> Unit,
     onOpenShift: () -> Unit,
     onOpenBullpen: () -> Unit,
+    onOpenCatcherPopTime: () -> Unit,
     onOpenRematchCard: () -> Unit,
     onOpenBroadcastCam: () -> Unit,
     onOpenCastQr: () -> Unit,
@@ -3723,6 +3788,15 @@ private fun LiveGameToolsSheet(
                     Column {
                         Text("Bullpen Warmup & Tomorrow Horizon", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Text("Track warmups and protect tomorrow's Pitch Smart arm eligibility.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            TonalListTile(onClick = onOpenCatcherPopTime) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.Timer, contentDescription = null, tint = BallEmerald)
+                    Column {
+                        Text("Catcher Pop-Time Dual-Tap Stopwatch", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("Time Mitt-Pop → 2B/3B Tag splits and save directly to catcher profile.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -4034,6 +4108,7 @@ private fun PlayConfirmationSheet(
         mutableStateOf(Presets.NOTATION_PRESETS[code]?.firstOrNull() ?: code)
     }
     var hitZone by remember { mutableStateOf("") }
+    var contactQuality by remember { mutableStateOf("") } // "", "BARREL", "LINER", "MEDIUM", "SOFT"
     var sprayX by remember { mutableStateOf<Float?>(null) }
     var sprayY by remember { mutableStateOf<Float?>(null) }
     var pitchesAdded by remember(code, fromQuickMode) {
@@ -4142,6 +4217,31 @@ private fun PlayConfirmationSheet(
             }
         }
 
+        if (code !in setOf("K", "KC", "D3K", "BB", "IBB", "HBP", "CI")) {
+            Text(
+                text = "1-Tap Contact Quality (Optional — Feeds Hard-Hit % & Soft %):",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(
+                    "BARREL" to "🔥 Barrel",
+                    "LINER" to "⚡ Hard Liner",
+                    "MEDIUM" to "⚾ Medium",
+                    "SOFT" to "🪶 Soft / Roll",
+                ).forEach { (cqKey, cqLbl) ->
+                    FilterChip(
+                        selected = contactQuality == cqKey,
+                        onClick = { contactQuality = if (contactQuality == cqKey) "" else cqKey },
+                        label = { Text(cqLbl) },
+                    )
+                }
+            }
+        }
+
         // Batter Destination
         Text(
             text = "Batter (${st.currentBatter?.name ?: "Batter"}):",
@@ -4238,6 +4338,7 @@ private fun PlayConfirmationSheet(
                         runnerMoves = runnerMoves,
                         sprayX = sprayX,
                         sprayY = sprayY,
+                        contactQuality = contactQuality,
                     )
                 )
             },
@@ -5436,13 +5537,19 @@ private fun BallparkDjSheet(
 @Composable
 private fun DugoutScoutSheet(
     st: DerivedGameState,
+    allGames: List<GameModel> = emptyList(),
     onOpenRematchCard: () -> Unit = {},
     onOpenShiftCard: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val scout = st.pitcherScouting
+    val tunnelRows = remember(scout?.pitcherId, allGames) {
+        if (scout != null && allGames.isNotEmpty()) {
+            ScoreEngine.computePitchTunnelMatrix(scout.pitcherId, allGames)
+        } else emptyList()
+    }
     ProBottomSheet(
-        title = "Dugout Scout — Pitcher & Rematch Prep",
+        title = "Dugout Scout — Pitcher & Tunnel Lab",
         subtitle = scout?.let { "${it.pitcherName} • ${it.totalPitches} Pitches Charted" } ?: "Live Opposing Pitcher & Lineup Tendencies",
         onDismiss = onDismiss,
     ) {
@@ -5474,7 +5581,7 @@ private fun DugoutScoutSheet(
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = if (scout.isFatiguing) "⚠ FATIGUE / COMMAND ALERT" else "✓ LIVE COMMAND REPORT",
+                        text = if (scout.isFatiguing) "⚠ FATIGUE / COMMAND EARLY WARNING" else "✓ LIVE COMMAND & VELOCITY REPORT",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.ExtraBold,
                         color = if (scout.isFatiguing) OutCrimson else MaterialTheme.colorScheme.primary,
@@ -5501,6 +5608,65 @@ private fun DugoutScoutSheet(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(lbl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(v, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+                }
+            }
+
+            // Wave 6: 1st-Inning vs Recent Velocity Strip ("—" when untracked)
+            TonalListTile {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    listOf(
+                        "1st-Inn Velo" to scout.firstInningAvgMphText,
+                        "Recent Velo" to scout.recentAvgMphText,
+                        "Velo Trend" to scout.velocityDeltaMphText,
+                    ).forEach { (lbl, v) ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(lbl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = v,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (lbl == "Velo Trend" && scout.isVelocityDropping) OutCrimson else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Wave 6: Two-Pitch Sequencing & Tunnel Effectiveness Matrix
+            TonalListTile {
+                Text("2-Pitch Sequence & Tunnel Effectiveness", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                if (tunnelRows.isEmpty()) {
+                    Text(
+                        text = "Chart pitch types (e.g. 4SFB, CH, SL, CB) during plate appearances to unlock real 2-pitch tunnel Whiff% & Weak-Contact%.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    tunnelRows.take(6).forEach { tr ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${tr.sequenceLabel} (${tr.sampleCount}x)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "Whiff ${tr.whiffPctText} • CSW ${tr.cswPctText} • Weak/Out ${tr.weakOutPctText}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
                 }
