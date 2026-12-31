@@ -1812,7 +1812,7 @@ private fun TeamSeasonStatsBody(
         ) {
             SeasonTableRow(
                 playerCol = "BATTER",
-                cols = listOf("GP", "AB", "R", "H", "HR", "RBI", "BB", "K", "SB", "QAB%", "AVG", "OBP", "OPS", "wOBA", "BABIP", "HARD%", "LD%", "RISP"),
+                cols = listOf("GP", "AB", "R", "H", "HR", "RBI", "BB", "K", "SB", "QAB%", "AVG", "OBP", "OPS", "wOBA", "BABIP", "HARD%", "LD%", "RISP", "SLAP/BUNT", "H→1B"),
                 isHeader = true,
             )
             summary.battingRows.forEach { b ->
@@ -1820,7 +1820,7 @@ private fun TeamSeasonStatsBody(
                     playerCol = "#${b.number} ${b.name}",
                     cols = listOf(
                         "${b.gp}", "${b.ab}", "${b.r}", "${b.h}", "${b.hr}",
-                        "${b.rbi}", "${b.bb}", "${b.k}", "${b.sb}", b.qabPct, b.avg, b.obp, b.ops, b.woba, b.babip, b.hardHitPct, b.lineDrivePct, b.rispAvg,
+                        "${b.rbi}", "${b.bb}", "${b.k}", "${b.sb}", b.qabPct, b.avg, b.obp, b.ops, b.woba, b.babip, b.hardHitPct, b.lineDrivePct, b.rispAvg, b.shortGameSummary, b.avgHomeToFirstText,
                     ),
                 )
             }

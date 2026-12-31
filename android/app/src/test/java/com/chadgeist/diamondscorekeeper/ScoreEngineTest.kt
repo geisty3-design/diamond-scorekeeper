@@ -2340,4 +2340,186 @@ class ScoreEngineTest {
         assertEquals("2026-07-21", chaseCombined.eligibleReturnDate)
         assertEquals("danger", chaseCombined.alertLevel)
     }
+
+    @Test
+    fun wave7_fastpitchSlap_dpFlexCompression_lookBackIllegalPitch_8uCoachPitch_andRulePresets() {
+        // 1. Expanded Governing-Body Rule Presets & Sport-Aware Pitch Type Palettes
+        val presetIds = Presets.RULE_PRESETS.map { it.id }.toSet()
+        assertTrue(
+            presetIds.containsAll(
+                listOf(
+                    "bb-cal-ripken-4660",
+                    "bb-cal-ripken-5070",
+                    "bb-babe-ruth-1315",
+                    "bb-pony-bronco",
+                    "bb-pony-14u",
+                    "bb-legion-19u",
+                    "bb-ncaa-college",
+                    "sb-8u-coach",
+                    "sb-pgf-showcase",
+                    "sb-nfhs-varsity",
+                    "sb-ncaa-college",
+                )
+            )
+        )
+        assertTrue(Presets.SOFTBALL_PITCH_TYPES.containsAll(listOf("FAST", "RISE", "DROP", "SCREW", "CURVE", "CHANGE")))
+        assertTrue(Presets.BASEBALL_PITCH_TYPES.containsAll(listOf("4SFB", "2SFB", "CUT", "SL", "SWP", "CB", "CH", "SPL")))
+        assertEquals(35.0, ScoreEngine.moundDistanceFeet("softball", "sb-10u-rec"), 0.01)
+        assertEquals(40.0, ScoreEngine.moundDistanceFeet("softball", "sb-12u-plus"), 0.01)
+        assertEquals(43.0, ScoreEngine.moundDistanceFeet("softball", "sb-nfhs-varsity"), 0.01)
+        assertEquals(50.0, ScoreEngine.moundDistanceFeet("baseball", "bb-cal-ripken-5070"), 0.01)
+        assertEquals(54.0, ScoreEngine.moundDistanceFeet("baseball", "bb-pony-14u"), 0.01)
+
+        // 2. Fastpitch 10-Slot DP/FLEX Linkage (10 -> 9 -> 10 Compression), Slap-Hitting & Look-Back / Illegal Pitch
+        val fpRules = Presets.RULE_PRESETS.first { it.id == "sb-nfhs-varsity" }.rules
+        val fpTeam = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_fp_hawks",
+            name = "Frontier Fastpitch",
+            shortName = "FP",
+            sport = "softball",
+            players = listOf(
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel("fp_1", "2", "Aubree Geist", age = 13, bats = "L", throwsHand = "R", primaryPos = "CF"),
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel("fp_2", "4", "SS Kid", age = 13, primaryPos = "SS"),
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel("fp_3", "7", "C Kid", age = 13, primaryPos = "C"),
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel("fp_4", "9", "1B Kid", age = 13, primaryPos = "1B"),
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel("fp_5", "11", "3B Kid", age = 13, primaryPos = "3B"),
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel("fp_6", "14", "2B Kid", age = 13, primaryPos = "2B"),
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel("fp_7", "16", "LF Kid", age = 13, primaryPos = "LF"),
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel("fp_8", "18", "RF Kid", age = 13, primaryPos = "RF"),
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel("fp_dp", "22", "DP Slugger", age = 13, primaryPos = "DP"),
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel("fp_flex", "1", "Ace Circle", age = 13, primaryPos = "P"),
+            ),
+        )
+        val fpLineup = fpTeam.players.take(9).map { pl ->
+            com.chadgeist.diamondscorekeeper.domain.LineupSlot.fromPlayer(pl, startPos = pl.primaryPos)
+        } + com.chadgeist.diamondscorekeeper.domain.LineupSlot.fromPlayer(fpTeam.players[9], startPos = "P", isFlexOnly = true)
+        val fpDef = mapOf(
+            "P" to "fp_flex",
+            "C" to "fp_3",
+            "1B" to "fp_4",
+            "2B" to "fp_6",
+            "3B" to "fp_5",
+            "SS" to "fp_2",
+            "LF" to "fp_7",
+            "CF" to "fp_1",
+            "RF" to "fp_8",
+        )
+        val fpAwaySetup = com.chadgeist.diamondscorekeeper.domain.GameSideSetup(
+            teamId = fpTeam.id,
+            name = fpTeam.name,
+            shortName = fpTeam.shortName,
+            lineup = fpLineup,
+            roster = fpLineup,
+            defense = fpDef,
+        )
+        val fpHomeSetup = sampleSide("Rival Fastpitch", "RIV")
+
+        val fpGame0 = GameModel(
+            id = "gm_w7_fp",
+            sport = "softball",
+            presetId = "sb-nfhs-varsity",
+            rules = fpRules,
+            date = "2026-05-09",
+            away = fpAwaySetup,
+            home = fpHomeSetup,
+            events = emptyList(),
+        )
+        val st0 = ScoreEngine.deriveGameState(fpGame0)
+        val link0 = ScoreEngine.inspectDpFlexLinkage(fpGame0, st0, "away")
+        assertTrue(link0.isDpFlexGame)
+        assertFalse(link0.isCompressedToNine)
+        assertEquals("FULL_10", link0.compressionMode)
+
+        // Score Bounce Slap single with 2.78s H->1B, Illegal Pitch (+1 Ball & runner to 2B), Look-Back Out on 2B,
+        // then compress 10 -> 9 (FLEX bats for DP) and restore 9 -> 10!
+        val fpEvents = listOf(
+            GameEvent(
+                type = "PLAY",
+                code = "1B",
+                notation = "1B",
+                location = "3B",
+                batterTo = 1,
+                shortGameStyle = "BOUNCE_SLAP",
+                homeToFirstSec = 2.78,
+            ),
+            GameEvent(
+                type = "PRO_EVENT",
+                action = "ILLEGAL_PITCH",
+                mode = "BALL_AND_ADVANCE",
+            ),
+            GameEvent(
+                type = "RUNNER_EVENT",
+                action = "LOOK_BACK_OUT",
+                base = 2,
+                runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(from = 2, to = 2, out = true)),
+            ),
+            GameEvent(
+                type = "DP_FLEX_ACTION",
+                side = "away",
+                mode = "FLEX_BATS_FOR_DP",
+            ),
+        )
+        val fpCompressedGame = fpGame0.copy(events = fpEvents)
+        val stComp = ScoreEngine.deriveGameState(fpCompressedGame)
+        assertEquals(1, stComp.balls) // +1 Ball from Illegal Pitch
+        assertEquals(1, stComp.outs)  // 1 Out from Look-Back Rule Out on 2B
+        assertNull(stComp.bases[2])
+        val linkComp = ScoreEngine.inspectDpFlexLinkage(fpCompressedGame, stComp, "away")
+        assertTrue(linkComp.isCompressedToNine)
+        assertEquals("FLEX_BATS_FOR_DP", linkComp.compressionMode)
+        assertEquals("fp_flex", stComp.away.lineup[8].playerId)
+        assertTrue(linkComp.canRestoreTenSlot)
+
+        // Restore 9 -> 10 starter DP + FLEX
+        val fpRestoredGame = fpCompressedGame.copy(
+            events = fpEvents + GameEvent(type = "DP_FLEX_ACTION", side = "away", mode = "RESTORE_10_SLOT"),
+        )
+        val stRestored = ScoreEngine.deriveGameState(fpRestoredGame)
+        val linkRestored = ScoreEngine.inspectDpFlexLinkage(fpRestoredGame, stRestored, "away")
+        assertFalse(linkRestored.isCompressedToNine)
+        assertEquals("FULL_10", linkRestored.compressionMode)
+        assertEquals("fp_dp", stRestored.away.lineup[8].playerId)
+
+        // Verify Fastpitch Slap / Short-Game season aggregation + honest "—" on untagged players
+        val fpSeason = ScoreEngine.aggregateTeamSeasonStats(fpTeam, listOf(fpRestoredGame))
+        val leadoffRow = fpSeason.battingRows.first { it.playerId == "fp_1" }
+        val secondRow = fpSeason.battingRows.first { it.playerId == "fp_2" }
+        assertEquals("1-1 (1.000)", leadoffRow.shortGameSummary)
+        assertEquals("2.78s", leadoffRow.avgHomeToFirstText)
+        assertEquals("—", secondRow.shortGameSummary)
+        assertEquals("—", secondRow.avgHomeToFirstText)
+
+        // 3. 8U Coach-Pitch / Machine-Pitch Mode (5-Pitch Cap, Foul on #5 Stays Alive, Zero Kid Pitching Pollution!)
+        val cpRules = Presets.RULE_PRESETS.first { it.id == "bb-8u-coach" }.rules
+        val cpGame = GameModel(
+            id = "gm_w7_8u_cp",
+            sport = "baseball",
+            presetId = "bb-8u-coach",
+            rules = cpRules,
+            date = "2026-06-06",
+            away = sampleSide("8U Cubs", "CUB"),
+            home = sampleSide("8U Hawks", "HWK"),
+            events = listOf(
+                // Batter 1 takes 4 straight coach-pitch balls (no walks!), fouls off pitch #5 (stays alive!), then hits 1B on pitch #6!
+                GameEvent(type = "PITCH", call = "BALL"),
+                GameEvent(type = "PITCH", call = "BALL"),
+                GameEvent(type = "PITCH", call = "BALL"),
+                GameEvent(type = "PITCH", call = "BALL"),
+                GameEvent(type = "PITCH", call = "FOUL"),
+                GameEvent(type = "PLAY", code = "1B", notation = "1B", batterTo = 1),
+                // Batter 2 takes 5 unhittable coach pitches without swinging -> out on 5-pitch cap!
+                GameEvent(type = "PITCH", call = "BALL"),
+                GameEvent(type = "PITCH", call = "BALL"),
+                GameEvent(type = "PITCH", call = "BALL"),
+                GameEvent(type = "PITCH", call = "BALL"),
+                GameEvent(type = "PITCH", call = "BALL"),
+            ),
+        )
+        val cpSt = ScoreEngine.deriveGameState(cpGame)
+        assertEquals(1, cpSt.away.hits)
+        assertEquals(1, cpSt.outs)
+        // Crucial guardrail: ZERO kid pitching stats polluted in 8U Coach Pitch!
+        assertTrue(cpSt.home.pitcherStats.isEmpty())
+        assertTrue(cpSt.away.pitcherStats.isEmpty())
+    }
 }

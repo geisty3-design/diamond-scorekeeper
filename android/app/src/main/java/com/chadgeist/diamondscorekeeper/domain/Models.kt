@@ -107,6 +107,7 @@ data class GameRules(
     val runCapPerInning: Int = 0,
     val uncappedFinalInning: Boolean = true,
     val coachPitch: Boolean = false,
+    val coachPitchMaxPitches: Int = 5,
     val allowWalks: Boolean = true,
     val allowSteals: Boolean = true,
     val droppedThirdStrike: Boolean = true,
@@ -145,6 +146,7 @@ data class GameRules(
         put("runCapPerInning", runCapPerInning)
         put("uncappedFinalInning", uncappedFinalInning)
         put("coachPitch", coachPitch)
+        put("coachPitchMaxPitches", coachPitchMaxPitches)
         put("allowWalks", allowWalks)
         put("allowSteals", allowSteals)
         put("droppedThirdStrike", droppedThirdStrike)
@@ -189,6 +191,7 @@ data class GameRules(
                 runCapPerInning = o.optInt("runCapPerInning", 0),
                 uncappedFinalInning = o.optBoolean("uncappedFinalInning", true),
                 coachPitch = o.optBoolean("coachPitch", false),
+                coachPitchMaxPitches = o.optInt("coachPitchMaxPitches", 5).coerceIn(3, 10),
                 allowWalks = o.optBoolean("allowWalks", true),
                 allowSteals = o.optBoolean("allowSteals", true),
                 droppedThirdStrike = o.optBoolean("droppedThirdStrike", true),
@@ -405,6 +408,9 @@ data class GameEvent(
     val pitchType: String = "", // "4SFB", "SL", "CB", "CH", "RISE", "DROP", etc.
     val velocityMph: Int = 0,
     val contactQuality: String = "", // "", "BARREL", "LINER", "MEDIUM", "SOFT" (v23.0.0 Wave 6)
+    // v24.0.0 Wave 7: Fastpitch Short-Game / Slap-Hitting Tagging & Home-to-1B Beat-Time
+    val shortGameStyle: String = "", // "", "BOUNCE_SLAP", "POWER_SLAP", "DRAG", "SLASH", "PUSH_BUNT"
+    val homeToFirstSec: Double = 0.0,
     val epochMs: Long = 0L, // v7.0.0: Official First Pitch Timestamp (FIRST_PITCH_STAMP)
     // v9.0.0: Auto-Clipped Highlight Video Reference & Timestamp Window
     val videoUri: String = "",
@@ -457,6 +463,8 @@ data class GameEvent(
         if (pitchType.isNotEmpty()) put("pitchType", pitchType)
         if (velocityMph > 0) put("velocityMph", velocityMph)
         if (contactQuality.isNotEmpty()) put("contactQuality", contactQuality)
+        if (shortGameStyle.isNotEmpty()) put("shortGameStyle", shortGameStyle)
+        if (homeToFirstSec > 0.0) put("homeToFirstSec", homeToFirstSec)
         if (epochMs > 0L) put("epochMs", epochMs)
         if (videoUri.isNotEmpty()) put("videoUri", videoUri)
         if (videoStartMs > 0L) put("videoStartMs", videoStartMs)
@@ -522,6 +530,8 @@ data class GameEvent(
                 pitchType = o.optString("pitchType"),
                 velocityMph = o.optInt("velocityMph", 0),
                 contactQuality = o.optString("contactQuality"),
+                shortGameStyle = o.optString("shortGameStyle"),
+                homeToFirstSec = o.optDouble("homeToFirstSec", 0.0),
                 epochMs = o.optLong("epochMs", 0L),
                 videoUri = o.optString("videoUri", ""),
                 videoStartMs = o.optLong("videoStartMs", 0L),
@@ -722,6 +732,7 @@ data class DerivedGameState(
     val currentPitcher: LineupSlot?,
     val currentPitcherStats: PitcherStats?,
     val currentPaPitches: List<PaPitchDot> = emptyList(),
+    val coachPitchCountInPa: Int = 0,
     val firstPitchEpochMs: Long = 0L,
     val lightningDelayEpochMs: Long = 0L,
     val liveCastId: String = "",
@@ -790,6 +801,10 @@ data class SeasonBatterRow(
     val hardHitPct: String = "—",
     val lineDrivePct: String = "—",
     val taggedBipCount: Int = 0,
+    val shortGameAb: Int = 0,
+    val shortGameHits: Int = 0,
+    val shortGameSummary: String = "—",
+    val avgHomeToFirstText: String = "—",
 )
 
 data class SeasonPitcherRow(
@@ -2186,4 +2201,25 @@ data class CombinedArmLoadRow(
     val alertLevel: String, // "ok" | "warn" | "danger"
     val statusHeadline: String,
     val clubBreakdownText: String,
+)
+
+// =============================================================================
+// v24.0.0 WAVE 7: 10-SLOT FASTPITCH DP / FLEX LINKAGE & COMPRESSION STATUS
+// =============================================================================
+
+data class DpFlexLinkageStatus(
+    val isDpFlexGame: Boolean,
+    val activeCountBadge: String, // "10 ACTIVE (DP + FLEX)" | "9 COMPRESSED (FLEX BATS FOR DP)" | "9 COMPRESSED (DP DEFENDS FOR FLEX)"
+    val isCompressedToNine: Boolean,
+    val compressionMode: String, // "FULL_10" | "FLEX_BATS_FOR_DP" | "DP_DEFENDS_FOR_FLEX" | "DP_ON_DEFENSE_10"
+    val dpSlotIdx: Int,
+    val flexSlotIdx: Int,
+    val originalDp: LineupSlot?,
+    val originalFlex: LineupSlot?,
+    val activeDpSlotPlayer: LineupSlot?,
+    val flexDefensivePos: String,
+    val canFlexBatForDp: Boolean,
+    val canDpDefendForFlex: Boolean,
+    val canRestoreTenSlot: Boolean,
+    val ruleSummaryNote: String,
 )

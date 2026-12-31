@@ -368,55 +368,65 @@ fun NewGameScreen(
                 },
             )
 
-            val proPresets = remember(presetsForSport) { presetsForSport.filter { it.rules.proRules } }
-            val amateurPresets = remember(presetsForSport) { presetsForSport.filterNot { it.rules.proRules } }
+            val groupedByBody = remember(presetsForSport) {
+                presetsForSport.groupBy { it.governingBody.ifBlank { "Standard Rulesets" } }
+            }
+            var selectedBodyFilter by remember(sport) { mutableStateOf("ALL") }
+            val activePreset = remember(presetsForSport, presetId) {
+                presetsForSport.find { it.id == presetId }
+            }
 
-            if (amateurPresets.isNotEmpty()) {
-                Text(
-                    text = if (sport == "softball") "FASTPITCH ORGANIZATIONS (REC • TRAVEL • NFHS)" else "YOUTH, TRAVEL & HIGH SCHOOL ORGANIZATIONS",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.ExtraBold,
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilterChip(
+                    selected = selectedBodyFilter == "ALL",
+                    onClick = { selectedBodyFilter = "ALL" },
+                    label = { Text("All Organizations (${presetsForSport.size})") },
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    amateurPresets.forEach { preset ->
-                        FilterChip(
-                            selected = preset.id == presetId,
-                            onClick = {
-                                presetId = preset.id
-                                rules = preset.rules
-                            },
-                            label = { Text(preset.badge, fontWeight = FontWeight.SemiBold) },
-                        )
-                    }
+                groupedByBody.keys.forEach { body ->
+                    FilterChip(
+                        selected = selectedBodyFilter == body,
+                        onClick = { selectedBodyFilter = body },
+                        label = { Text(body) },
+                    )
                 }
             }
 
-            if (proPresets.isNotEmpty()) {
-                Text(
-                    text = "PRO BASEBALL ORGANIZATIONS (MLB & MiLB)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.ExtraBold,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    proPresets.forEach { preset ->
-                        FilterChip(
-                            selected = preset.id == presetId,
-                            onClick = {
-                                presetId = preset.id
-                                rules = preset.rules
-                            },
-                            label = { Text(preset.badge, fontWeight = FontWeight.SemiBold) },
-                        )
+            groupedByBody
+                .filter { (body, _) -> selectedBodyFilter == "ALL" || selectedBodyFilter == body }
+                .forEach { (bodyName, bodyPresets) ->
+                    Text(
+                        text = bodyName.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        bodyPresets.forEach { preset ->
+                            FilterChip(
+                                selected = preset.id == presetId,
+                                onClick = {
+                                    presetId = preset.id
+                                    rules = preset.rules
+                                },
+                                label = { Text(preset.badge, fontWeight = FontWeight.SemiBold) },
+                            )
+                        }
                     }
                 }
+
+            if (activePreset != null) {
+                Text(
+                    text = "${activePreset.name}${if (rules.coachPitch) " • ${rules.coachPitchMaxPitches}-Pitch Cap (Zero Kid Pitch Pollution)" else ""}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
 
             Row(
@@ -499,10 +509,11 @@ fun NewGameScreen(
             val ruleSummary = remember(rules) {
                 buildString {
                     append("${rules.innings} Inn • ${rules.lineupMode.uppercase()}")
+                    if (rules.coachPitch) append(" • Coach Pitch (${rules.coachPitchMaxPitches}P Cap)")
                     if (rules.noNewInningMin > 0) append(" • ${rules.noNewInningMin}m")
                     if (rules.runCapPerInning > 0) append(" • ${rules.runCapPerInning}R Cap")
                     if (rules.proRules) append(" • Pro Clock/ABS")
-                    if (rules.trackPitchLimits) append(" • Pitch Smart")
+                    if (rules.trackPitchLimits && !rules.coachPitch) append(" • Pitch Smart")
                 }
             }
             Surface(
@@ -594,6 +605,32 @@ fun NewGameScreen(
                         checked = rules.droppedThirdStrike,
                         onCheckedChange = { rules = rules.copy(droppedThirdStrike = it) },
                     )
+                    RuleSwitchRow(
+                        title = "8U Coach / Machine Pitch (No Walks, 0 Kid Pitch Stats)",
+                        checked = rules.coachPitch,
+                        onCheckedChange = { on ->
+                            rules = rules.copy(
+                                coachPitch = on,
+                                allowWalks = if (on) false else true,
+                                trackPitchLimits = if (on) false else rules.trackPitchLimits,
+                            )
+                        },
+                    )
+                    if (rules.coachPitch) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("Coach Pitch Max Cap:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            listOf(5, 6, 7).forEach { capOpt ->
+                                FilterChip(
+                                    selected = rules.coachPitchMaxPitches == capOpt,
+                                    onClick = { rules = rules.copy(coachPitchMaxPitches = capOpt) },
+                                    label = { Text("$capOpt Pitches") },
+                                )
+                            }
+                        }
+                    }
                     RuleSwitchRow(
                         title = "4 Outfielders",
                         checked = rules.fourOutfielders,
@@ -703,6 +740,31 @@ fun NewGameScreen(
             }
 
             if (activeSetup != null) {
+                if (rules.lineupMode == "dpflex") {
+                    val dpSlot = activeSetup.lineup.firstOrNull { !it.isFlexOnly && it.startPos == "DP" }
+                    val flexSlot = activeSetup.lineup.firstOrNull { it.isFlexOnly }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Gold400.copy(alpha = 0.16f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "10-Slot Fastpitch DP ↔ FLEX Linkage Active",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            Text(
+                                text = "DP: ${dpSlot?.let { "#${it.number} ${it.name} (Bats Only)" } ?: "Tap a slot pill → DP"}  ↔  FLEX (#10): ${flexSlot?.let { "#${it.number} ${it.name} (${it.startPos.ifBlank { "P" }} Defense Only)" } ?: "Auto-assigned Starter"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
                 val posChoices = remember(rules.fourOutfielders, rules.lineupMode) {
                     buildList {
                         addAll(listOf("P", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF"))

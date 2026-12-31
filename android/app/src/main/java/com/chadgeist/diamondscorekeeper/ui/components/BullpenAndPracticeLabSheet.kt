@@ -59,6 +59,7 @@ import com.chadgeist.diamondscorekeeper.domain.CageHittingSessionLog
 import com.chadgeist.diamondscorekeeper.domain.GameModel
 import com.chadgeist.diamondscorekeeper.domain.PracticePlanScript
 import com.chadgeist.diamondscorekeeper.domain.PracticeStationBlock
+import com.chadgeist.diamondscorekeeper.domain.Presets
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.domain.TeamModel
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
@@ -319,9 +320,9 @@ private fun BullpenLoggerTabBody(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             val types = if (activeTeam?.sport == "softball") {
-                listOf("FAST", "CHANGE", "DROP", "RISE", "CURVE")
+                Presets.SOFTBALL_PITCH_TYPES
             } else {
-                listOf("4SFB", "2SFB", "CH", "CB", "SL", "CUT")
+                Presets.BASEBALL_PITCH_TYPES
             }
             types.forEach { pt ->
                 FilterChip(

@@ -2525,6 +2525,8 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         newNote: String,
         awardRbi: Boolean?,
         newContactQuality: String? = null,
+        newShortGameStyle: String? = null,
+        newHomeToFirstSec: Double? = null,
     ) {
         val game = _state.value.activeGame ?: return
         val updated = ScoreEngine.applyNonDestructivePlayEdit(
@@ -2536,6 +2538,8 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             newNote = newNote,
             awardRbiOnScoredRuns = awardRbi,
             newContactQuality = newContactQuality,
+            newShortGameStyle = newShortGameStyle,
+            newHomeToFirstSec = newHomeToFirstSec,
         )
         val derived = ScoreEngine.deriveGameState(updated)
         saveActiveGame(updated, derived)

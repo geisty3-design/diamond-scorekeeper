@@ -88,6 +88,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -182,6 +183,7 @@ import com.chadgeist.diamondscorekeeper.util.VideoHighlightReelExtractor
 import com.chadgeist.diamondscorekeeper.util.VoiceScoreAction
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -765,6 +767,7 @@ fun LiveScoringScreen(
                     },
                     onOpenInPlay = { showInPlayPicker = true },
                     onQuickOutcome = { code -> triggerPlayCode(code, fromQuickMode = false) },
+                    onRuleEvent = { ev -> vm.pushEvent(ev) },
                 )
             } else {
                 QuickAtBatPad(
@@ -1564,6 +1567,10 @@ fun LiveScoringScreen(
                 }
                 vm.showToast(res.rulingHeadline)
             },
+            onDispatchRuleEvent = { ev ->
+                showRulesCheckSheet = false
+                vm.pushEvent(ev)
+            },
             onDismiss = { showRulesCheckSheet = false },
         )
     }
@@ -1575,7 +1582,7 @@ fun LiveScoringScreen(
                 evIndex = entry.evIndex,
                 originalSummary = entry.summary,
                 event = rawEv,
-                onApplyEdit = { newCode, newNotation, newLoc, newNote, awardRbi, newCq ->
+                onApplyEdit = { newCode, newNotation, newLoc, newNote, awardRbi, newCq, newSg, newH2f ->
                     vm.editHistoricalPlayEvent(
                         evIndex = entry.evIndex,
                         newCode = newCode,
@@ -1584,6 +1591,8 @@ fun LiveScoringScreen(
                         newNote = newNote,
                         awardRbi = awardRbi,
                         newContactQuality = newCq,
+                        newShortGameStyle = newSg,
+                        newHomeToFirstSec = newH2f,
                     )
                     editingPlayEntry = null
                 },
@@ -3077,6 +3086,7 @@ private fun PitchByPitchPad(
     onPitch: (String, Int, String, Int) -> Unit,
     onOpenInPlay: () -> Unit,
     onQuickOutcome: (String) -> Unit,
+    onRuleEvent: (GameEvent) -> Unit = {},
 ) {
     val tap = rememberHapticTap()
     var showZonePad by remember { mutableStateOf(false) }
@@ -3121,6 +3131,34 @@ private fun PitchByPitchPad(
                     containerColor = if (oneTapAutopilot) BallEmerald.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh,
                     onClick = onToggleOneTap,
                 )
+            }
+        }
+
+        // Wave 7: 8U Coach / Machine Pitch Dedicated Counter Strip (Zero Kid Pitch Pollution!)
+        if (st.rules.coachPitch) {
+            val maxCap = max(3, st.rules.coachPitchMaxPitches)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Gold400.copy(alpha = 0.20f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "COACH / MACHINE PITCH: ${st.coachPitchCountInPa} / $maxCap",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Text(
+                        text = "No Walks • Foul #$maxCap Alive",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
         }
 
@@ -3371,6 +3409,33 @@ private fun PitchByPitchPad(
                 )
             }
             SmallActionPill(text = "Catcher Int. (CI)", onClick = { onQuickOutcome("CI") })
+            if (st.sport == "softball" && !st.rules.coachPitch) {
+                SmallActionPill(
+                    text = "Illegal Pitch (+Ball & Adv)",
+                    containerColor = StrikeAmber.copy(alpha = 0.24f),
+                    onClick = {
+                        onRuleEvent(
+                            GameEvent(
+                                type = "PRO_EVENT",
+                                action = "ILLEGAL_PITCH",
+                                mode = "BALL_AND_ADVANCE",
+                            )
+                        )
+                    },
+                )
+                SmallActionPill(
+                    text = "Illegal Pitch (Ball Only)",
+                    onClick = {
+                        onRuleEvent(
+                            GameEvent(
+                                type = "PRO_EVENT",
+                                action = "ILLEGAL_PITCH",
+                                mode = "BALL_ONLY",
+                            )
+                        )
+                    },
+                )
+            }
         }
     }
 }
@@ -4109,6 +4174,11 @@ private fun PlayConfirmationSheet(
     }
     var hitZone by remember { mutableStateOf("") }
     var contactQuality by remember { mutableStateOf("") } // "", "BARREL", "LINER", "MEDIUM", "SOFT"
+    var shortGameStyle by remember(code) {
+        mutableStateOf(if (code == "SAC") "PUSH_BUNT" else "")
+    }
+    var homeToFirstSec by remember { mutableDoubleStateOf(0.0) }
+    var h2fStartNano by remember { mutableLongStateOf(0L) }
     var sprayX by remember { mutableStateOf<Float?>(null) }
     var sprayY by remember { mutableStateOf<Float?>(null) }
     var pitchesAdded by remember(code, fromQuickMode) {
@@ -4240,6 +4310,67 @@ private fun PlayConfirmationSheet(
                     )
                 }
             }
+
+            // Wave 7: Fastpitch Short-Game / Slap-Hitting Tagging + Home-to-1B Beat-Time Stopwatch
+            if (st.sport == "softball" || code in setOf("BUNT1B", "SAC", "1B", "GO", "FC", "ROE")) {
+                Text(
+                    text = if (st.sport == "softball") "Fastpitch Slap / Short-Game & H→1B Beat-Time:" else "Short-Game / Bunt Style & H→1B Split (Optional):",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Presets.SHORT_GAME_STYLES.forEach { (sgKey, sgLbl) ->
+                        FilterChip(
+                            selected = shortGameStyle == sgKey,
+                            onClick = { shortGameStyle = if (shortGameStyle == sgKey) "" else sgKey },
+                            label = { Text(sgLbl) },
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SmallActionPill(
+                        text = if (h2fStartNano > 0L) "TAP 1B BAG!" else "⏱ Contact → 1B",
+                        containerColor = if (h2fStartNano > 0L) OutCrimson else Gold400.copy(alpha = 0.25f),
+                        contentColor = if (h2fStartNano > 0L) Color.White else MaterialTheme.colorScheme.onSurface,
+                        onClick = {
+                            if (h2fStartNano == 0L) {
+                                h2fStartNano = System.nanoTime()
+                            } else {
+                                val elapsed = (System.nanoTime() - h2fStartNano) / 1_000_000_000.0
+                                h2fStartNano = 0L
+                                if (elapsed in 2.10..8.50) {
+                                    homeToFirstSec = (elapsed * 100.0).roundToInt() / 100.0
+                                }
+                            }
+                        },
+                    )
+                    SmallActionPill(
+                        text = "−",
+                        onClick = {
+                            homeToFirstSec = if (homeToFirstSec <= 2.25) 0.0 else max(0.0, homeToFirstSec - 0.05)
+                        },
+                    )
+                    Text(
+                        text = if (homeToFirstSec > 0.0) String.format(Locale.US, "%.2fs", homeToFirstSec) else "—",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    SmallActionPill(
+                        text = "+",
+                        onClick = {
+                            homeToFirstSec = if (homeToFirstSec <= 0.0) {
+                                if (st.sport == "softball") 2.85 else 4.20
+                            } else (homeToFirstSec + 0.05).coerceAtMost(8.50)
+                        },
+                    )
+                }
+            }
         }
 
         // Batter Destination
@@ -4339,6 +4470,8 @@ private fun PlayConfirmationSheet(
                         sprayX = sprayX,
                         sprayY = sprayY,
                         contactQuality = contactQuality,
+                        shortGameStyle = shortGameStyle,
+                        homeToFirstSec = homeToFirstSec,
                     )
                 )
             },
@@ -4410,6 +4543,38 @@ private fun RunnerActionSheet(
                     )
                 },
             )
+            if (st.sport == "softball") {
+                SmallActionPill(
+                    text = "Look-Back Rule Out",
+                    containerColor = OutCrimson.copy(alpha = 0.22f),
+                    onClick = {
+                        onDispatch(
+                            GameEvent(
+                                type = "RUNNER_EVENT",
+                                action = "LOOK_BACK_OUT",
+                                base = baseNum,
+                                runnerMoves = listOf(RunnerMove(baseNum, baseNum, out = true)),
+                            )
+                        )
+                    },
+                )
+            }
+            if (st.sport == "softball" || !st.rules.proRules) {
+                SmallActionPill(
+                    text = "Left Base Early Out",
+                    containerColor = OutCrimson.copy(alpha = 0.20f),
+                    onClick = {
+                        onDispatch(
+                            GameEvent(
+                                type = "RUNNER_EVENT",
+                                action = "LEAVING_EARLY_OUT",
+                                base = baseNum,
+                                runnerMoves = listOf(RunnerMove(baseNum, baseNum, out = true)),
+                            )
+                        )
+                    },
+                )
+            }
             SmallActionPill(
                 text = "Wild Pitch (+1 Base)",
                 onClick = {
@@ -4443,6 +4608,21 @@ private fun RunnerActionSheet(
                     onDispatch(GameEvent(type = "RUNNER_EVENT", action = "BK", runnerMoves = allMoves))
                 },
             )
+            if (st.sport == "softball" && !st.rules.coachPitch) {
+                SmallActionPill(
+                    text = "Illegal Pitch (Ball + All +1)",
+                    containerColor = StrikeAmber.copy(alpha = 0.25f),
+                    onClick = {
+                        onDispatch(
+                            GameEvent(
+                                type = "PRO_EVENT",
+                                action = "ILLEGAL_PITCH",
+                                mode = "BALL_AND_ADVANCE",
+                            )
+                        )
+                    },
+                )
+            }
             if (baseNum < 3) {
                 SmallActionPill(
                     text = "Score Run",
@@ -4704,6 +4884,96 @@ private fun SubstitutionsSheet(
                 selected = offSideKey,
                 onSelect = { offSideKey = it },
             )
+
+            // Wave 7: Visual 10-Slot Fastpitch DP <-> FLEX Linkage & Compression Board (10 -> 9 -> 10)
+            if (st.rules.lineupMode == "dpflex") {
+                val dpFlex = remember(game, st, offSideKey) {
+                    ScoreEngine.inspectDpFlexLinkage(game, st, offSideKey)
+                }
+                if (dpFlex.isDpFlexGame) {
+                    TonalListTile {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "10-Slot DP ↔ FLEX Board",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            StatusCapsule(
+                                text = dpFlex.activeCountBadge,
+                                containerColor = if (dpFlex.isCompressedToNine) StrikeAmber else BallEmerald,
+                                contentColor = Turf950,
+                            )
+                        }
+                        Text(
+                            text = "DP (Slot #${dpFlex.dpSlotIdx + 1}): ${dpFlex.originalDp?.let { "#${it.number} ${it.name}" } ?: "—"}  ↔  FLEX (#10 • ${dpFlex.flexDefensivePos}): ${dpFlex.originalFlex?.let { "#${it.number} ${it.name}" } ?: "—"}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = dpFlex.ruleSummaryNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (dpFlex.canFlexBatForDp) {
+                                SmallActionPill(
+                                    text = "FLEX Bats for DP (10→9)",
+                                    containerColor = Gold400,
+                                    contentColor = Turf950,
+                                    onClick = {
+                                        onApplyLineup(
+                                            GameEvent(
+                                                type = "DP_FLEX_ACTION",
+                                                side = offSideKey,
+                                                mode = "FLEX_BATS_FOR_DP",
+                                            )
+                                        )
+                                    },
+                                )
+                            }
+                            if (dpFlex.canDpDefendForFlex) {
+                                SmallActionPill(
+                                    text = "DP Plays ${dpFlex.flexDefensivePos} for FLEX (10→9)",
+                                    containerColor = BallEmerald.copy(alpha = 0.25f),
+                                    onClick = {
+                                        onApplyLineup(
+                                            GameEvent(
+                                                type = "DP_FLEX_ACTION",
+                                                side = offSideKey,
+                                                mode = "DP_DEFENDS_FOR_FLEX",
+                                            )
+                                        )
+                                    },
+                                )
+                            }
+                            if (dpFlex.canRestoreTenSlot) {
+                                SmallActionPill(
+                                    text = "Restore 10-Slot DP + FLEX (9→10)",
+                                    containerColor = Gold400,
+                                    contentColor = Turf950,
+                                    onClick = {
+                                        onApplyLineup(
+                                            GameEvent(
+                                                type = "DP_FLEX_ACTION",
+                                                side = offSideKey,
+                                                mode = "RESTORE_10_SLOT",
+                                            )
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             Text("1. Choose Batting Order Slot:", style = MaterialTheme.typography.labelMedium)
             Row(
@@ -4998,10 +5268,12 @@ private fun ReplayChallengeSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SituationalRulesQuickCheckSheet(
     st: DerivedGameState,
     onEnforceBooAppeal: (BattingOutOfOrderResolution) -> Unit = {},
+    onDispatchRuleEvent: (GameEvent) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val lineup = st.offense.lineup
@@ -5158,6 +5430,90 @@ private fun SituationalRulesQuickCheckSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+
+        // Wave 7: Fastpitch Look-Back Rule, Illegal Pitch & Leaving-Base-Early Quick Rulings
+        TonalListTile {
+            Text(
+                text = if (st.sport == "softball") "Fastpitch Look-Back, Illegal Pitch & Leaving Early" else "Leaving Base Early & Youth Dead-Ball Rulings",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            Text(
+                text = if (st.sport == "softball") {
+                    "• Look-Back Rule: Once pitcher controls ball inside the 16-ft circle and isn't making a play, any runner off base must immediately commit one direction without stopping/reversing -> Dead ball, runner OUT.\n• Leaving Early: Runner must stay in contact with base until pitch release -> Dead ball, no pitch, runner OUT.\n• Illegal Pitch: USA/NFHS awards +1 Ball to batter; NCAA/Travel advancing variant awards +1 Ball & advances runners 1 base."
+                } else {
+                    "• Leaving Base Early (46/60 Little League / Ripken): Runners may not leave contact with the base until pitch reaches the batter (LL) or leaves pitcher's hand."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (st.sport == "softball" && !st.rules.coachPitch) {
+                    SmallActionPill(
+                        text = "Illegal Pitch (+Ball & Adv)",
+                        containerColor = StrikeAmber.copy(alpha = 0.25f),
+                        onClick = {
+                            onDispatchRuleEvent(
+                                GameEvent(
+                                    type = "PRO_EVENT",
+                                    action = "ILLEGAL_PITCH",
+                                    mode = "BALL_AND_ADVANCE",
+                                )
+                            )
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Illegal Pitch (Ball Only)",
+                        onClick = {
+                            onDispatchRuleEvent(
+                                GameEvent(
+                                    type = "PRO_EVENT",
+                                    action = "ILLEGAL_PITCH",
+                                    mode = "BALL_ONLY",
+                                )
+                            )
+                        },
+                    )
+                }
+                listOf(1, 2, 3).forEach { bNum ->
+                    if (st.bases[bNum] != null) {
+                        if (st.sport == "softball") {
+                            SmallActionPill(
+                                text = "Look-Back Out (${bNum}B)",
+                                containerColor = OutCrimson.copy(alpha = 0.20f),
+                                onClick = {
+                                    onDispatchRuleEvent(
+                                        GameEvent(
+                                            type = "RUNNER_EVENT",
+                                            action = "LOOK_BACK_OUT",
+                                            base = bNum,
+                                            runnerMoves = listOf(RunnerMove(bNum, bNum, out = true)),
+                                        )
+                                    )
+                                },
+                            )
+                        }
+                        SmallActionPill(
+                            text = "Left Early Out (${bNum}B)",
+                            containerColor = OutCrimson.copy(alpha = 0.18f),
+                            onClick = {
+                                onDispatchRuleEvent(
+                                    GameEvent(
+                                        type = "RUNNER_EVENT",
+                                        action = "LEAVING_EARLY_OUT",
+                                        base = bNum,
+                                        runnerMoves = listOf(RunnerMove(bNum, bNum, out = true)),
+                                    )
+                                )
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 }

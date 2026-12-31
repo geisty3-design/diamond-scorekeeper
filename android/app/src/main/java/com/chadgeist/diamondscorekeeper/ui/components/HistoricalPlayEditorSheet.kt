@@ -17,6 +17,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -25,9 +26,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.chadgeist.diamondscorekeeper.domain.GameEvent
+import com.chadgeist.diamondscorekeeper.domain.Presets
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
+import java.util.Locale
+import kotlin.math.max
 
 /**
  * v18.0.0 (Wave 1): Non-Destructive Mid-Game Play Editor Sheet.
@@ -40,7 +44,16 @@ fun HistoricalPlayEditorSheet(
     evIndex: Int,
     originalSummary: String,
     event: GameEvent,
-    onApplyEdit: (newCode: String, newNotation: String, newLocation: String, newNote: String, awardRbi: Boolean?, newContactQuality: String?) -> Unit,
+    onApplyEdit: (
+        newCode: String,
+        newNotation: String,
+        newLocation: String,
+        newNote: String,
+        awardRbi: Boolean?,
+        newContactQuality: String?,
+        newShortGameStyle: String?,
+        newHomeToFirstSec: Double?,
+    ) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val isPlay = event.type == "PLAY"
@@ -50,6 +63,8 @@ fun HistoricalPlayEditorSheet(
     var notation by remember(evIndex, event) { mutableStateOf(event.notation) }
     var location by remember(evIndex, event) { mutableStateOf(event.location) }
     var contactQuality by remember(evIndex, event) { mutableStateOf(event.contactQuality) }
+    var shortGameStyle by remember(evIndex, event) { mutableStateOf(event.shortGameStyle) }
+    var homeToFirstSec by remember(evIndex, event) { mutableDoubleStateOf(event.homeToFirstSec) }
     var note by remember(evIndex, event) { mutableStateOf(event.note) }
     val hasScoredRunners = remember(event) { event.runnerMoves.any { it.scored } }
     var awardRbi by remember(evIndex, event) {
@@ -190,6 +205,45 @@ fun HistoricalPlayEditorSheet(
                         )
                     }
                 }
+
+                Text("Short-Game / Slap Style & H→1B Beat-Time (Optional)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Presets.SHORT_GAME_STYLES.forEach { (sgKey, sgLbl) ->
+                        FilterChip(
+                            selected = shortGameStyle == sgKey,
+                            onClick = { shortGameStyle = if (shortGameStyle == sgKey) "" else sgKey },
+                            label = { Text(sgLbl) },
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("H→1B Split:", style = MaterialTheme.typography.labelMedium)
+                    SmallActionPill(
+                        text = "−",
+                        onClick = {
+                            homeToFirstSec = if (homeToFirstSec <= 2.25) 0.0 else max(0.0, homeToFirstSec - 0.05)
+                        },
+                    )
+                    Text(
+                        text = if (homeToFirstSec > 0.0) String.format(Locale.US, "%.2fs", homeToFirstSec) else "—",
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    SmallActionPill(
+                        text = "+",
+                        onClick = {
+                            homeToFirstSec = if (homeToFirstSec <= 0.0) 2.85 else (homeToFirstSec + 0.05).coerceAtMost(7.50)
+                        },
+                    )
+                    if (homeToFirstSec > 0.0) {
+                        SmallActionPill(text = "Clear", onClick = { homeToFirstSec = 0.0 })
+                    }
+                }
             }
 
             if (hasScoredRunners) {
@@ -221,6 +275,8 @@ fun HistoricalPlayEditorSheet(
                     "BK" to "Balk (BK)",
                     "CS" to "Caught Stealing (CS)",
                     "PO" to "Pickoff (PO)",
+                    "LOOK_BACK_OUT" to "Look-Back Out",
+                    "LEAVING_EARLY_OUT" to "Left Early Out",
                 ).forEach { (actCode, lbl) ->
                     FilterChip(
                         selected = code == actCode,
@@ -250,6 +306,8 @@ fun HistoricalPlayEditorSheet(
                     note,
                     if (isPlay && hasScoredRunners) awardRbi else null,
                     if (isPlay) contactQuality else null,
+                    if (isPlay) shortGameStyle else null,
+                    if (isPlay) homeToFirstSec else null,
                 )
             },
         )
