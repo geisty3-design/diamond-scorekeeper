@@ -167,8 +167,8 @@ object ScoreEngine {
         // IntArray(4): [ab, h, k, bb]
         val pitcherVsLeft = mutableMapOf<String, IntArray>()
         val pitcherVsRight = mutableMapOf<String, IntArray>()
-        var isOver = game.status == "final"
-        var endReason = if (isOver) "Final" else ""
+        var isOver = false
+        var endReason = ""
 
         val fairPlayCredited = mutableSetOf<String>()
         val extraResourcesGranted = mutableSetOf<Int>()
@@ -1240,6 +1240,11 @@ object ScoreEngine {
                     playLog.add(PlayLogEntry(evIndex, inning, half, "Game Final ($endReason)"))
                 }
             }
+        }
+
+        if (!isOver && game.status == "final") {
+            isOver = true
+            if (endReason.isBlank()) endReason = "Final"
         }
 
         val awayImm = away.toImmutable()
@@ -7582,6 +7587,7 @@ object ScoreEngine {
         var homeHalfOutsSum = 0
 
         // Walk chronologically through game.events to capture exact LOB & outs at the end of each half-inning
+        val liveReplayGame = game.copy(status = "live")
         val running = mutableListOf<GameEvent>()
         var curInn = 1
         var curHalf = "top"
@@ -7590,9 +7596,9 @@ object ScoreEngine {
         var lastOutDesc = "—"
 
         game.events.forEach { ev ->
-            val before = deriveGameState(game.copy(events = running.toList()))
+            val before = deriveGameState(liveReplayGame.copy(events = running.toList()))
             running.add(ev)
-            val after = deriveGameState(game.copy(events = running.toList()))
+            val after = deriveGameState(liveReplayGame.copy(events = running.toList()))
 
             if (after.outs > before.outs && after.inning == before.inning && after.half == before.half) {
                 lastOutDesc = after.playLog.lastOrNull()?.summary ?: "Out recorded"
@@ -7651,19 +7657,22 @@ object ScoreEngine {
                     after.playLog.last().summary
                 } else lastOutDesc
 
-                inningRows.add(
-                    ScorebookInningAuditRow(
-                        inning = before.inning,
-                        half = before.half,
-                        halfLabel = "${if (before.half == "top") "▲ Top" else "▼ Bot"} ${before.inning}",
-                        teamShort = sideBefore.shortName,
-                        runs = halfRunsScored,
-                        hits = halfHits,
-                        outsRecorded = outsInHalf,
-                        leftOnBase = lobInHalf,
-                        lastOutSummary = finalOutNote,
+                val emptyEndGameMarker = ev.type == "END_GAME" && outsInHalf == 0 && halfRunsScored == 0 && halfHits == 0 && lobInHalf == 0
+                if (!emptyEndGameMarker) {
+                    inningRows.add(
+                        ScorebookInningAuditRow(
+                            inning = before.inning,
+                            half = before.half,
+                            halfLabel = "${if (before.half == "top") "▲ Top" else "▼ Bot"} ${before.inning}",
+                            teamShort = sideBefore.shortName,
+                            runs = halfRunsScored,
+                            hits = halfHits,
+                            outsRecorded = outsInHalf,
+                            leftOnBase = lobInHalf,
+                            lastOutSummary = finalOutNote,
+                        )
                     )
-                )
+                }
 
                 curInn = after.inning
                 curHalf = after.half
