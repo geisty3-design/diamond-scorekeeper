@@ -100,6 +100,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.DefensiveRotationSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.LineupOptimizerSheet
+import com.chadgeist.diamondscorekeeper.ui.components.LocalDivisionStandingsSheet
 import com.chadgeist.diamondscorekeeper.ui.components.MechanicsTelestratorSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
 import com.chadgeist.diamondscorekeeper.ui.components.MultiTeamArmLoadSheet
@@ -127,6 +128,7 @@ import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf900
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
 import com.chadgeist.diamondscorekeeper.ui.theme.parseHexColor
+import com.chadgeist.diamondscorekeeper.util.AllStarNominationExporter
 import com.chadgeist.diamondscorekeeper.util.BallparkDjController
 import com.chadgeist.diamondscorekeeper.util.CsvStatsExporter
 import com.chadgeist.diamondscorekeeper.util.OpponentPositioningExporter
@@ -182,6 +184,7 @@ fun TeamsScreen(
     var showYouthClinic by remember { mutableStateOf(false) }
     var showRematchScoutCard by remember { mutableStateOf(false) }
     var showMultiTeamArmMonitor by remember { mutableStateOf(false) }
+    var showDivisionStandingsLedger by remember { mutableStateOf(false) }
     var tradingCardInitialPlayerId by remember { mutableStateOf("") }
     var showTradingCardStudio by remember { mutableStateOf(false) }
 
@@ -930,6 +933,65 @@ fun TeamsScreen(
                             }
                         }
                     }
+                    TonalListTile(
+                        onClick = {
+                            showClubToolsDrawer = false
+                            AllStarNominationExporter.generateAndShareNominationPacketPdf(
+                                context = context,
+                                team = selectedTeam,
+                                allGames = state.games,
+                            ).onFailure { vm.showToast("Nomination PDF error: ${it.message}") }
+                        },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = Gold400)
+                            Column {
+                                Text("Verified All-Star Nomination Packet (.PDF)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("1-page verified PA, AVG/OBP/OPS, FPCT, ERA & Fair-Play sheets.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    TonalListTile(
+                        onClick = {
+                            showClubToolsDrawer = false
+                            CsvStatsExporter.exportAndShareTeamSeasonCsv(
+                                context = context,
+                                team = selectedTeam,
+                                allGames = state.games,
+                            ).onFailure { vm.showToast("CSV export error: ${it.message}") }
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Rounded.TableChart, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Column {
+                                    Text("League Season Stats (.CSV & .TSV)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text("Spreadsheet-ready batting, pitching, fielding & catcher tables.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            SmallActionPill(
+                                text = ".TSV",
+                                containerColor = Gold400,
+                                contentColor = Turf950,
+                                onClick = {
+                                    showClubToolsDrawer = false
+                                    CsvStatsExporter.exportAndShareTeamSeasonTsv(
+                                        context = context,
+                                        team = selectedTeam,
+                                        allGames = state.games,
+                                    ).onFailure { vm.showToast("TSV export error: ${it.message}") }
+                                },
+                            )
+                        }
+                    }
                 }
             }
 
@@ -974,6 +1036,20 @@ fun TeamsScreen(
                 TonalListTile(
                     onClick = {
                         showClubToolsDrawer = false
+                        showDivisionStandingsLedger = true
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = Gold400)
+                        Column {
+                            Text("Offline Division Standings & Score Ledger", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Track around-the-league scores offline with W-L-T, PCT, GB & H2H.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
                         showMultiTeamArmMonitor = true
                     },
                 ) {
@@ -999,6 +1075,18 @@ fun TeamsScreen(
             onLinkPlayers = { idA, idB -> vm.linkAthletesAcrossTeams(idA, idB) },
             onUnlinkGroup = { grp -> vm.unlinkCrossTeamAthleteGroup(grp) },
             onDismiss = { showMultiTeamArmMonitor = false },
+        )
+    }
+
+    if (showDivisionStandingsLedger) {
+        LocalDivisionStandingsSheet(
+            games = state.games,
+            teams = state.teams,
+            reportedResults = state.localDivisionResults,
+            initialDivisionFilter = selectedTeam?.division.orEmpty(),
+            onSaveDivisionResult = { vm.saveLocalDivisionResult(it) },
+            onDeleteDivisionResult = { vm.deleteLocalDivisionResult(it) },
+            onDismiss = { showDivisionStandingsLedger = false },
         )
     }
 

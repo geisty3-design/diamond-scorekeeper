@@ -153,12 +153,14 @@ import com.chadgeist.diamondscorekeeper.ui.components.OpponentScoutingCardSheet
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
 import com.chadgeist.diamondscorekeeper.ui.components.RadialStatGauge
+import com.chadgeist.diamondscorekeeper.ui.components.ScorebookDiscrepancySheet
 import com.chadgeist.diamondscorekeeper.ui.components.ScorebugCameraSheet
 import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
 import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
 import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
 import com.chadgeist.diamondscorekeeper.ui.components.TeamCrestBadge
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
+import com.chadgeist.diamondscorekeeper.ui.components.UmpireCrewAndProtestSheet
 import com.chadgeist.diamondscorekeeper.ui.components.UmpireZoneReportSheet
 import com.chadgeist.diamondscorekeeper.ui.components.rememberHapticTap
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
@@ -275,6 +277,8 @@ fun LiveScoringScreen(
     var showCatcherPopTimeSheet by remember { mutableStateOf(false) }
     var showOpponentRematchSheet by remember { mutableStateOf(false) }
     var showNfcHandoffSheet by remember { mutableStateOf(false) }
+    var showUmpireProtestSheet by remember { mutableStateOf(false) }
+    var showBookDiscrepancySheet by remember { mutableStateOf(false) }
     var forceSingleColInLandscape by remember { mutableStateOf(false) }
     var liveClockTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -683,7 +687,7 @@ fun LiveScoringScreen(
 
     val renderFieldAndScoringPad: @Composable () -> Unit = {
         if (state.scoringMode == "booth") {
-            BoothScoreboardBody(st = st, vm = vm)
+            BoothScoreboardBody(game = game, st = st, vm = vm)
         } else if (state.scoringMode == "clicker" && !st.isOver) {
             SunlightBackstopClickerBody(
                 st = st,
@@ -1199,6 +1203,14 @@ fun LiveScoringScreen(
                 showToolsDrawer = false
                 showUmpireZoneSheet = true
             },
+            onOpenUmpireCrewAndProtest = {
+                showToolsDrawer = false
+                showUmpireProtestSheet = true
+            },
+            onOpenBookDiscrepancy = {
+                showToolsDrawer = false
+                showBookDiscrepancySheet = true
+            },
             onOpenNfcHandoff = {
                 showToolsDrawer = false
                 showNfcHandoffSheet = true
@@ -1607,6 +1619,31 @@ fun LiveScoringScreen(
         UmpireZoneReportSheet(
             game = game,
             onDismiss = { showUmpireZoneSheet = false },
+        )
+    }
+
+    if (showUmpireProtestSheet) {
+        UmpireCrewAndProtestSheet(
+            game = game,
+            st = st,
+            onSaveUmpireCrew = { plate, bases -> vm.updateActiveGameUmpireCrew(plate, bases) },
+            onLogUmpireExpense = { entry -> vm.saveTeamExpense(entry) },
+            onStampProtestEvent = { ev ->
+                showUmpireProtestSheet = false
+                vm.pushEvent(ev)
+                vm.showToast("Stamped Official OBR 7.04 Protest in play log!")
+            },
+            onToast = { vm.showToast(it) },
+            onDismiss = { showUmpireProtestSheet = false },
+        )
+    }
+
+    if (showBookDiscrepancySheet) {
+        ScorebookDiscrepancySheet(
+            game = game,
+            st = st,
+            onToast = { vm.showToast(it) },
+            onDismiss = { showBookDiscrepancySheet = false },
         )
     }
 
@@ -3687,16 +3724,120 @@ private fun OutcomeCategorySection(
 
 @Composable
 private fun BoothScoreboardBody(
+    game: GameModel? = null,
     st: DerivedGameState,
     vm: DiamondViewModel,
 ) {
+    val context = LocalContext.current
+    var showPaCueCards by remember { mutableStateOf(false) }
+    var customPaScript by remember { mutableStateOf("") }
+    val cueCards = remember(game, st) {
+        if (game != null) ScoreEngine.buildPressBoxPaCueCards(game, st) else emptyList()
+    }
+
     BentoCard {
-        Text("Stadium Booth Scoreboard Controls", style = MaterialTheme.typography.titleLarge)
-        Text(
-            "Fast +/- scoreboard operator mode for press box or BICYFL/ballpark booth operation.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Stadium Booth Scoreboard Controls", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Fast +/- scoreboard operator mode for press box or ballpark booth operation.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            SmallActionPill(
+                text = if (showPaCueCards) "PA Script ▲" else "🎙 PA Cue Cards",
+                containerColor = if (showPaCueCards) Gold400 else MaterialTheme.colorScheme.primaryContainer,
+                contentColor = if (showPaCueCards) Turf950 else MaterialTheme.colorScheme.onPrimaryContainer,
+                onClick = { showPaCueCards = !showPaCueCards },
+            )
+        }
+
+        if (showPaCueCards) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Press-Box PA Reader & Between-Inning Cue Cards",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        SmallActionPill(
+                            text = "Stop PA",
+                            icon = Icons.Rounded.Stop,
+                            containerColor = OutCrimson.copy(alpha = 0.18f),
+                            contentColor = OutCrimson,
+                            onClick = { BallparkAudioController.stopSpeaking() },
+                        )
+                    }
+                    cueCards.forEach { cue ->
+                        TonalListTile {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    StatusCapsule(
+                                        text = cue.category,
+                                        containerColor = Gold400,
+                                        contentColor = Turf950,
+                                    )
+                                    Text(cue.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
+                                }
+                                SmallActionPill(
+                                    text = "🔊 Read PA",
+                                    containerColor = BallEmerald.copy(alpha = 0.25f),
+                                    onClick = { BallparkAudioController.speak(context, cue.spokenScript) },
+                                )
+                            }
+                            Text(
+                                text = cue.spokenScript,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ModernTextField(
+                            value = customPaScript,
+                            onValueChange = { customPaScript = it },
+                            label = "Custom Press-Box Announcement (Schedule / Concessions)",
+                            modifier = Modifier.weight(1f),
+                        )
+                        SmallActionPill(
+                            text = "🔊 Speak",
+                            containerColor = Gold400,
+                            contentColor = Turf950,
+                            enabled = customPaScript.isNotBlank(),
+                            onClick = { BallparkAudioController.speak(context, customPaScript.trim()) },
+                        )
+                    }
+                }
+            }
+        }
 
         BoothCounterRow(
             label = "${st.away.name} (${st.away.shortName}) RUNS",
@@ -3807,6 +3948,8 @@ private fun LiveGameToolsSheet(
     onOpenPlateToolkit: () -> Unit,
     onOpenRulesToolkit: () -> Unit,
     onOpenUmpireZone: () -> Unit,
+    onOpenUmpireCrewAndProtest: () -> Unit = {},
+    onOpenBookDiscrepancy: () -> Unit = {},
     onOpenNfcHandoff: () -> Unit,
     onShareHandoff: () -> Unit,
     onStampOrResetClock: () -> Unit,
@@ -4023,6 +4166,20 @@ private fun LiveGameToolsSheet(
                     }
                 }
             }
+            TonalListTile(onClick = onOpenUmpireCrewAndProtest) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.Gavel, contentDescription = null, tint = Gold400)
+                    Column {
+                        Text("Umpire Crew Log, Fee Link & OBR 7.04 Protest", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        val crewSub = if (game.rules.plateUmpire.isNotBlank()) {
+                            "Plate: ${game.rules.plateUmpire}${if (game.rules.baseUmpires.isNotBlank()) " • Bases: ${game.rules.baseUmpires}" else ""}"
+                        } else {
+                            "Log officials, send game cash to Fee Ledger, or stamp a rule protest."
+                        }
+                        Text(crewSub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 SmallActionPill(
                     text = if (st.rules.weatherSummary.isNotBlank()) "Weather ✓" else "Stamp Weather",
@@ -4066,6 +4223,15 @@ private fun LiveGameToolsSheet(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = Gold400)
                     Text("Switch to Paper Scorebook, Box & Recap", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+            TonalListTile(onClick = onOpenBookDiscrepancy) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.Analytics, contentDescription = null, tint = BallEmerald)
+                    Column {
+                        Text("5-Second Scorebook Discrepancy Checker", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                        Text("Reconcile Home vs. Visitor Runs, Outs, LOB & Proper Batter in seconds.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
             TonalListTile(onClick = onOpenNfcHandoff) {

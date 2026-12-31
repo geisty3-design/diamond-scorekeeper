@@ -135,6 +135,9 @@ data class GameRules(
     val windDirLabel: String = "",
     val windAngleDeg: Float = 0f,
     val bracketRound: String = "", // "", "SF1", "SF2", "CHAMP"
+    // v25.0.0 Wave 8: Official Umpire Crew Assignment
+    val plateUmpire: String = "",
+    val baseUmpires: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("innings", innings)
@@ -172,6 +175,8 @@ data class GameRules(
         if (windDirLabel.isNotEmpty()) put("windDirLabel", windDirLabel)
         if (windAngleDeg != 0f) put("windAngleDeg", windAngleDeg.toDouble())
         if (bracketRound.isNotEmpty()) put("bracketRound", bracketRound)
+        if (plateUmpire.isNotEmpty()) put("plateUmpire", plateUmpire)
+        if (baseUmpires.isNotEmpty()) put("baseUmpires", baseUmpires)
     }
 
     companion object {
@@ -217,6 +222,8 @@ data class GameRules(
                 windDirLabel = o.optString("windDirLabel", ""),
                 windAngleDeg = o.optDouble("windAngleDeg", 0.0).toFloat(),
                 bracketRound = o.optString("bracketRound", ""),
+                plateUmpire = o.optString("plateUmpire", ""),
+                baseUmpires = o.optString("baseUmpires", ""),
             )
         }
     }
@@ -2222,4 +2229,103 @@ data class DpFlexLinkageStatus(
     val canDpDefendForFlex: Boolean,
     val canRestoreTenSlot: Boolean,
     val ruleSummaryNote: String,
+)
+
+// =============================================================================
+// v25.0.0 WAVE 8: LEAGUE STANDINGS LEDGER, PA CUE CARDS, UMPIRE PROTEST & AUDIT
+// =============================================================================
+
+data class LocalDivisionGameResult(
+    val id: String,
+    val divisionName: String,
+    val date: String,
+    val awayTeamName: String,
+    val awayRuns: Int,
+    val homeTeamName: String,
+    val homeRuns: Int,
+    val notes: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("divisionName", divisionName)
+        put("date", date)
+        put("awayTeamName", awayTeamName)
+        put("awayRuns", awayRuns)
+        put("homeTeamName", homeTeamName)
+        put("homeRuns", homeRuns)
+        if (notes.isNotEmpty()) put("notes", notes)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject) = LocalDivisionGameResult(
+            id = o.optString("id", "div_${System.nanoTime()}"),
+            divisionName = o.optString("divisionName", ""),
+            date = o.optString("date", ""),
+            awayTeamName = o.optString("awayTeamName", ""),
+            awayRuns = o.optInt("awayRuns", 0),
+            homeTeamName = o.optString("homeTeamName", ""),
+            homeRuns = o.optInt("homeRuns", 0),
+            notes = o.optString("notes", ""),
+        )
+    }
+}
+
+data class DivisionStandingLedgerRow(
+    val rank: Int,
+    val teamName: String,
+    val shortName: String,
+    val colorHex: String,
+    val wins: Int,
+    val losses: Int,
+    val ties: Int,
+    val gamesPlayed: Int,
+    val winPctVal: Double,
+    val winPctText: String, // ".750" or "—"
+    val gamesBackText: String, // "—", "1.0", "1.5"
+    val runsScored: Int,
+    val runsAllowed: Int,
+    val runDiff: Int,
+    val h2hSummaryText: String,
+)
+
+data class PressBoxPaCueCard(
+    val id: String,
+    val category: String,
+    val title: String,
+    val spokenScript: String,
+)
+
+data class ScorebookInningAuditRow(
+    val inning: Int,
+    val half: String, // "top" | "bottom"
+    val halfLabel: String, // "▲ Top 1" | "▼ Bot 1"
+    val teamShort: String,
+    val runs: Int,
+    val hits: Int,
+    val outsRecorded: Int,
+    val leftOnBase: Int,
+    val lastOutSummary: String,
+)
+
+data class ScorebookSideProof(
+    val teamName: String,
+    val teamShort: String,
+    val plateAppearances: Int,
+    val runsScored: Int,
+    val outsRecorded: Int,
+    val totalLeftOnBase: Int,
+    val activeOnBase: Int,
+    val expectedPaSum: Int,
+    val isBalanced: Boolean,
+    val properNextSlotNumber: Int,
+    val properNextBatterLabel: String,
+    val proofEquationText: String,
+)
+
+data class ScorebookAuditReport(
+    val awayProof: ScorebookSideProof,
+    val homeProof: ScorebookSideProof,
+    val inningRows: List<ScorebookInningAuditRow>,
+    val protestMarkers: List<String>,
+    val shareableSummaryText: String,
 )

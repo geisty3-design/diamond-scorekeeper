@@ -752,6 +752,34 @@ object ScoreEngine {
                                 checkAutoHalfEnd()
                             }
                         }
+                        "OFFICIAL_PROTEST" -> {
+                            // Wave 8: Official OBR 7.04 / NFHS / LL Rule 4.19 Game-State Protest Stamp
+                            val protestingTeam = when (ev.side) {
+                                "away" -> away.shortName
+                                "home" -> home.shortName
+                                else -> off.shortName
+                            }
+                            val runnersDesc = listOf(1 to "1B", 2 to "2B", 3 to "3B").mapNotNull { (bNum, lbl) ->
+                                bases[bNum]?.let { occ ->
+                                    val pl = off.findPlayer(occ.playerId)
+                                    "$lbl #${pl?.number ?: "?"}"
+                                }
+                            }.joinToString(", ").ifBlank { "Bases Empty" }
+                            val halfTag = if (half == "top") "Top" else "Bot"
+                            val reasonClean = ev.note.trim().ifBlank { "Rule interpretation protest" }
+                            playLog.add(
+                                PlayLogEntry(
+                                    evIndex = evIndex,
+                                    inning = inning,
+                                    half = half,
+                                    summary = "⚑ OFFICIAL PROTEST (OBR 7.04 • $protestingTeam): $halfTag $inning, $balls-$strikes, $outs Out [$runnersDesc] — $reasonClean",
+                                    playCode = "PROTEST",
+                                    notation = "PROTEST",
+                                    batterPlayerId = batter.playerId,
+                                    pitcherPlayerId = pitcherId.orEmpty(),
+                                )
+                            )
+                        }
                     }
                 }
 
@@ -7131,6 +7159,581 @@ object ScoreEngine {
             canDpDefendForFlex = !compressed,
             canRestoreTenSlot = allowRestore,
             ruleSummaryNote = note,
+        )
+    }
+
+    // =========================================================================
+    // v25.0.0 WAVE 8: OFFLINE DIVISION STANDINGS LEDGER, NEWSPAPER BOX SCORE,
+    //                 OBR 7.04 PROTEST RECORD, BOOTH PA CUE CARDS & BOOK AUDIT
+    // =========================================================================
+
+    fun buildLocalDivisionStandings(
+        scoredGames: List<GameModel>,
+        reportedResults: List<LocalDivisionGameResult>,
+        divisionFilter: String = "",
+        teams: List<TeamModel> = emptyList(),
+    ): List<DivisionStandingLedgerRow> {
+        val cleanFilter = divisionFilter.trim()
+        val teamById = teams.associateBy { it.id }
+        val teamByNameNorm = teams.associateBy { it.name.trim().lowercase(Locale.US) }
+
+        data class MatchResult(
+            val awayKey: String,
+            val awayDisplay: String,
+            val awayShort: String,
+            val awayColor: String,
+            val awayRuns: Int,
+            val homeKey: String,
+            val homeDisplay: String,
+            val homeShort: String,
+            val homeColor: String,
+            val homeRuns: Int,
+        )
+
+        fun normTeamKey(name: String): String = name.trim().lowercase(Locale.US).replace(Regex("\\s+"), " ")
+        fun makeShort(name: String): String =
+            name.trim().split(Regex("\\s+")).lastOrNull()?.filter(Char::isLetterOrDigit)?.take(4)?.uppercase(Locale.US)?.ifBlank { "CLB" } ?: "CLB"
+
+        val matches = mutableListOf<MatchResult>()
+
+        // 1. Real completed play-by-play / imported GameModels
+        scoredGames.forEach { g ->
+            val st = deriveGameState(g)
+            if (!st.isOver && g.status != "final") return@forEach
+            val awayTm = teamById[g.away.teamId]
+            val homeTm = teamById[g.home.teamId]
+            val gameDivCandidates = listOfNotNull(
+                g.rules.seasonTag.trim().takeIf { it.isNotBlank() },
+                awayTm?.division?.trim()?.takeIf { it.isNotBlank() },
+                homeTm?.division?.trim()?.takeIf { it.isNotBlank() },
+            )
+            if (cleanFilter.isNotBlank() && gameDivCandidates.none { it.equals(cleanFilter, ignoreCase = true) }) {
+                return@forEach
+            }
+            // Skip MLB/MiLB pro games when viewing local youth/amateur division standings unless explicitly filtered
+            val isPro = g.mlbGamePk > 0L || (awayTm?.mlbId ?: 0) > 0 || (homeTm?.mlbId ?: 0) > 0
+            if (isPro && cleanFilter.isBlank()) return@forEach
+
+            matches.add(
+                MatchResult(
+                    awayKey = normTeamKey(st.away.name),
+                    awayDisplay = st.away.name.trim(),
+                    awayShort = st.away.shortName.ifBlank { makeShort(st.away.name) },
+                    awayColor = st.away.colorHex,
+                    awayRuns = st.away.runs,
+                    homeKey = normTeamKey(st.home.name),
+                    homeDisplay = st.home.name.trim(),
+                    homeShort = st.home.shortName.ifBlank { makeShort(st.home.name) },
+                    homeColor = st.home.colorHex,
+                    homeRuns = st.home.runs,
+                )
+            )
+        }
+
+        // 2. Offline commissioner / division score ledger entries (other clubs in the division!)
+        reportedResults.forEach { r ->
+            if (r.awayTeamName.isBlank() || r.homeTeamName.isBlank()) return@forEach
+            if (cleanFilter.isNotBlank() && !r.divisionName.trim().equals(cleanFilter, ignoreCase = true)) {
+                return@forEach
+            }
+            val aKey = normTeamKey(r.awayTeamName)
+            val hKey = normTeamKey(r.homeTeamName)
+            val aSaved = teamByNameNorm[aKey]
+            val hSaved = teamByNameNorm[hKey]
+            matches.add(
+                MatchResult(
+                    awayKey = aKey,
+                    awayDisplay = aSaved?.name ?: r.awayTeamName.trim(),
+                    awayShort = aSaved?.shortName ?: makeShort(r.awayTeamName),
+                    awayColor = aSaved?.colorHex ?: "#183829",
+                    awayRuns = max(0, r.awayRuns),
+                    homeKey = hKey,
+                    homeDisplay = hSaved?.name ?: r.homeTeamName.trim(),
+                    homeShort = hSaved?.shortName ?: makeShort(r.homeTeamName),
+                    homeColor = hSaved?.colorHex ?: "#1E3A5F",
+                    homeRuns = max(0, r.homeRuns),
+                )
+            )
+        }
+
+        if (matches.isEmpty()) return emptyList()
+
+        class Acc(
+            val key: String,
+            val name: String,
+            val shortName: String,
+            val colorHex: String,
+            var w: Int = 0,
+            var l: Int = 0,
+            var t: Int = 0,
+            var rs: Int = 0,
+            var ra: Int = 0,
+            val h2hWinsAgainst: MutableMap<String, Int> = mutableMapOf(),
+            val h2hLossesAgainst: MutableMap<String, Int> = mutableMapOf(),
+        )
+
+        val map = linkedMapOf<String, Acc>()
+        matches.forEach { m ->
+            val a = map.getOrPut(m.awayKey) { Acc(m.awayKey, m.awayDisplay, m.awayShort, m.awayColor) }
+            val h = map.getOrPut(m.homeKey) { Acc(m.homeKey, m.homeDisplay, m.homeShort, m.homeColor) }
+            a.rs += m.awayRuns; a.ra += m.homeRuns
+            h.rs += m.homeRuns; h.ra += m.awayRuns
+            when {
+                m.awayRuns > m.homeRuns -> {
+                    a.w++; h.l++
+                    a.h2hWinsAgainst[m.homeKey] = (a.h2hWinsAgainst[m.homeKey] ?: 0) + 1
+                    h.h2hLossesAgainst[m.awayKey] = (h.h2hLossesAgainst[m.awayKey] ?: 0) + 1
+                }
+                m.homeRuns > m.awayRuns -> {
+                    h.w++; a.l++
+                    h.h2hWinsAgainst[m.awayKey] = (h.h2hWinsAgainst[m.awayKey] ?: 0) + 1
+                    a.h2hLossesAgainst[m.homeKey] = (a.h2hLossesAgainst[m.homeKey] ?: 0) + 1
+                }
+                else -> {
+                    a.t++; h.t++
+                }
+            }
+        }
+
+        fun winPct(acc: Acc): Double {
+            val gp = acc.w + acc.l + acc.t
+            return if (gp > 0) (acc.w + 0.5 * acc.t) / gp.toDouble() else 0.0
+        }
+
+        val sorted = map.values.sortedWith { x, y ->
+            val px = winPct(x)
+            val py = winPct(y)
+            if (abs(px - py) > 1e-6) {
+                py.compareTo(px)
+            } else {
+                // Direct head-to-head tiebreaker when two clubs have identical Win %
+                val xOverY = x.h2hWinsAgainst[y.key] ?: 0
+                val yOverX = y.h2hWinsAgainst[x.key] ?: 0
+                when {
+                    xOverY != yOverX -> yOverX.compareTo(xOverY)
+                    x.ra != y.ra -> x.ra.compareTo(y.ra) // Fewest runs allowed
+                    (x.rs - x.ra) != (y.rs - y.ra) -> (y.rs - y.ra).compareTo(x.rs - x.ra)
+                    else -> y.rs.compareTo(x.rs)
+                }
+            }
+        }
+
+        val leader = sorted.first()
+        return sorted.mapIndexed { idx, acc ->
+            val gp = acc.w + acc.l + acc.t
+            val pct = winPct(acc)
+            val pctTxt = if (gp > 0) fmtRate(acc.w + 0.5 * acc.t, gp.toDouble()) else "—"
+            val gbHalfSteps = (leader.w - acc.w) + (acc.l - leader.l)
+            val gbTxt = when {
+                idx == 0 || gbHalfSteps <= 0 -> "—"
+                gbHalfSteps % 2 == 0 -> "${gbHalfSteps / 2}.0"
+                else -> "${gbHalfSteps / 2}.5"
+            }
+            val h2hParts = acc.h2hWinsAgainst.keys.union(acc.h2hLossesAgainst.keys).mapNotNull { oppKey ->
+                val oppShort = map[oppKey]?.shortName ?: return@mapNotNull null
+                val hw = acc.h2hWinsAgainst[oppKey] ?: 0
+                val hl = acc.h2hLossesAgainst[oppKey] ?: 0
+                if (hw + hl > 0) "vs $oppShort $hw-$hl" else null
+            }
+            DivisionStandingLedgerRow(
+                rank = idx + 1,
+                teamName = acc.name,
+                shortName = acc.shortName,
+                colorHex = acc.colorHex,
+                wins = acc.w,
+                losses = acc.l,
+                ties = acc.t,
+                gamesPlayed = gp,
+                winPctVal = pct,
+                winPctText = pctTxt,
+                gamesBackText = gbTxt,
+                runsScored = acc.rs,
+                runsAllowed = acc.ra,
+                runDiff = acc.rs - acc.ra,
+                h2hSummaryText = h2hParts.joinToString(" • ").ifBlank { "—" },
+            )
+        }
+    }
+
+    /**
+     * Formats an authentic classic sports-page Newspaper Box Score (`AB R H BI`, line score,
+     * extra-base hits, stolen bases, fielding errors/DPs, pitching `IP H R ER BB SO P-S`, and umpires).
+     */
+    fun formatClassicNewspaperBoxScore(
+        game: GameModel,
+        st: DerivedGameState = deriveGameState(game),
+    ): String = buildString {
+        val statusTag = if (st.isOver) st.endReason.ifBlank { "FINAL" }.uppercase(Locale.US) else "LIVE (${if (st.half == "top") "TOP" else "BOT"} ${st.inning})"
+        appendLine("${st.away.name.uppercase(Locale.US)} AT ${st.home.name.uppercase(Locale.US)} — $statusTag")
+        val meta = listOfNotNull(
+            game.date.takeIf { it.isNotBlank() },
+            game.location.takeIf { it.isNotBlank() },
+            game.rules.weatherSummary.takeIf { it.isNotBlank() },
+        ).joinToString(" • ")
+        if (meta.isNotBlank()) appendLine(meta)
+        appendLine()
+
+        // Inning-by-inning line score
+        val maxInn = st.maxInning
+        val hdrInn = (1..maxInn).joinToString(" ") { String.format(Locale.US, "%2d", it) }
+        appendLine(String.format(Locale.US, "%-14s %s   R  H  E", "CLUB", hdrInn))
+        listOf("away" to st.away, "home" to st.home).forEach { (sideKey, side) ->
+            val innCells = (1..maxInn).joinToString(" ") { inn ->
+                val playedBottom = !(sideKey == "home" && st.isOver && inn == maxInn && !side.inningRuns.containsKey(inn) && st.home.runs > st.away.runs)
+                val cell = if (!playedBottom) "x" else (side.inningRuns[inn]?.toString() ?: if (inn <= st.inning) "0" else "-")
+                String.format(Locale.US, "%2s", cell)
+            }
+            appendLine(
+                String.format(
+                    Locale.US,
+                    "%-14s %s  %2d %2d %2d",
+                    side.shortName.take(14),
+                    innCells,
+                    side.runs,
+                    side.hits,
+                    side.errors,
+                )
+            )
+        }
+        appendLine()
+
+        // Batting tables for Visitor & Home
+        listOf(st.away, st.home).forEach { side ->
+            appendLine(String.format(Locale.US, "%-22s AB  R  H BI BB SO", side.name.take(22).uppercase(Locale.US)))
+            var totAb = 0; var totR = 0; var totH = 0; var totBi = 0; var totBb = 0; var totSo = 0
+            side.lineup.filter { !it.isFlexOnly || (side.batterStats[it.playerId]?.pa ?: 0) > 0 }.forEach { slot ->
+                val b = side.batterStats[slot.playerId]
+                val ab = b?.ab ?: 0; val r = b?.r ?: 0; val h = b?.h ?: 0
+                val bi = b?.rbi ?: 0; val bb = b?.bb ?: 0; val so = b?.k ?: 0
+                totAb += ab; totR += r; totH += h; totBi += bi; totBb += bb; totSo += so
+                val pos = slot.startPos.ifBlank { slot.primaryPos }.lowercase(Locale.US)
+                val label = "${slot.name.substringAfterLast(' ')} $pos".trim().take(22)
+                appendLine(String.format(Locale.US, "%-22s %2d %2d %2d %2d %2d %2d", label, ab, r, h, bi, bb, so))
+            }
+            appendLine(String.format(Locale.US, "%-22s %2d %2d %2d %2d %2d %2d", "TOTALS", totAb, totR, totH, totBi, totBb, totSo))
+            appendLine()
+        }
+
+        // Extra-base hits, RBI, SB Summary Notes
+        val allBatters = (st.away.batterStats.values + st.home.batterStats.values)
+        fun formatStatNote(title: String, countSelector: (BatterStats) -> Int): String? {
+            val entries = allBatters.mapNotNull { b ->
+                val c = countSelector(b)
+                if (c <= 0) null else if (c == 1) b.name.substringAfterLast(' ') else "${b.name.substringAfterLast(' ')} $c"
+            }
+            return if (entries.isNotEmpty()) "$title: ${entries.joinToString(", ")}." else null
+        }
+        listOfNotNull(
+            formatStatNote("2B") { it.doubles },
+            formatStatNote("3B") { it.triples },
+            formatStatNote("HR") { it.hr },
+            formatStatNote("RBI") { it.rbi },
+            formatStatNote("SB") { it.sb },
+            formatStatNote("CS") { it.cs },
+            formatStatNote("HBP") { it.hbp },
+        ).forEach { appendLine(it) }
+        appendLine()
+
+        // Pitching lines
+        listOf(st.away, st.home).forEach { side ->
+            val pitchers = side.pitcherOrder.mapNotNull { side.pitcherStats[it] }
+            if (pitchers.isNotEmpty()) {
+                appendLine(String.format(Locale.US, "%-20s   IP  H  R ER BB SO  P-S", "${side.shortName} PITCHING"))
+                pitchers.forEach { p ->
+                    appendLine(
+                        String.format(
+                            Locale.US,
+                            "%-20s %4s %2d %2d %2d %2d %2d %d-%d",
+                            p.name.take(20),
+                            formatIp(p.outsRecorded),
+                            p.h,
+                            p.r,
+                            p.er,
+                            p.bb,
+                            p.k,
+                            p.pitches,
+                            p.strikes,
+                        )
+                    )
+                }
+                appendLine()
+            }
+        }
+
+        if (game.rules.plateUmpire.isNotBlank() || game.rules.baseUmpires.isNotBlank()) {
+            val umpParts = buildList {
+                if (game.rules.plateUmpire.isNotBlank()) add("HP — ${game.rules.plateUmpire}")
+                if (game.rules.baseUmpires.isNotBlank()) add("Bases — ${game.rules.baseUmpires}")
+            }
+            appendLine("Umpires: ${umpParts.joinToString("; ")}.")
+        }
+    }.trim()
+
+    fun buildOfficialProtestSnapshotText(
+        game: GameModel,
+        st: DerivedGameState = deriveGameState(game),
+        protestingSideKey: String,
+        reasonNote: String,
+    ): String {
+        val protestingClub = if (protestingSideKey == "away") st.away.name else st.home.name
+        val halfLbl = if (st.half == "top") "Top" else "Bottom"
+        val runners = listOf(1 to "1B", 2 to "2B", 3 to "3B").mapNotNull { (b, lbl) ->
+            st.bases[b]?.let { occ ->
+                val pl = st.offense.findPlayer(occ.playerId)
+                "$lbl: #${pl?.number ?: "?"} ${pl?.name ?: "Runner"}"
+            }
+        }.joinToString(" • ").ifBlank { "Bases Empty" }
+        val umpLine = buildList {
+            if (game.rules.plateUmpire.isNotBlank()) add("Plate: ${game.rules.plateUmpire}")
+            if (game.rules.baseUmpires.isNotBlank()) add("Bases: ${game.rules.baseUmpires}")
+        }.joinToString(" | ").ifBlank { "Crew not listed" }
+
+        return buildString {
+            appendLine("⚑ OFFICIAL PROTEST RECORD (OBR 7.04 / LL 4.19 / NFHS)")
+            appendLine("Matchup: ${st.away.name} ${st.away.runs} @ ${st.home.name} ${st.home.runs} (${game.date} • ${game.location.ifBlank { "Ballpark" }})")
+            appendLine("Protesting Club: $protestingClub")
+            appendLine("Exact Situation: $halfLbl ${st.inning} • Count ${st.balls}-${st.strikes} • ${st.outs} ${if (st.outs == 1) "Out" else "Outs"}")
+            appendLine("Base Runners: $runners")
+            appendLine("At Bat: ${st.currentBatter?.let { "#${it.number} ${it.name}" } ?: "—"}")
+            appendLine("Pitcher: ${st.currentPitcher?.let { "#${it.number} ${it.name}" } ?: "—"} (${st.currentPitcherStats?.pitches ?: 0} Pitches)")
+            appendLine("Umpire Crew: $umpLine")
+            appendLine("Rule / Ruling Protested: ${reasonNote.trim().ifBlank { "Rule interpretation protested prior to next pitch." }}")
+        }.trim()
+    }
+
+    /**
+     * Press-Box PA Script & Between-Inning Announcement Cue Cards written in an authentic,
+     * grounded ballpark announcer voice aligned with the Scout Oath & Scout Law.
+     */
+    fun buildPressBoxPaCueCards(
+        game: GameModel,
+        st: DerivedGameState = deriveGameState(game),
+    ): List<PressBoxPaCueCard> {
+        val venue = game.location.ifBlank { "the ballpark" }
+        val dueUp123 = if (st.offense.lineup.isNotEmpty()) {
+            val activeOrder = st.offense.lineup.filter { !it.isFlexOnly }
+            val startIdx = activeOrder.indexOfFirst { it.playerId == st.currentBatter?.playerId }.coerceAtLeast(0)
+            (0 until min(3, activeOrder.size)).map { offset ->
+                val sl = activeOrder[(startIdx + offset) % activeOrder.size]
+                "number ${sl.number} ${sl.name}"
+            }.joinToString(", ")
+        } else "top of the order"
+
+        val umpWelcome = if (game.rules.plateUmpire.isNotBlank()) {
+            "Today's game officials are led behind the plate by ${game.rules.plateUmpire}${if (game.rules.baseUmpires.isNotBlank()) ", joined on the bases by ${game.rules.baseUmpires}" else ""}."
+        } else {
+            "Please join us in thanking today's umpires, volunteer coaches, and scorekeepers."
+        }
+
+        val halfWord = if (st.half == "top") "top" else "bottom"
+        val leaderLine = when {
+            st.away.runs > st.home.runs -> "${st.away.name} leads ${st.home.name}, ${st.away.runs} to ${st.home.runs}."
+            st.home.runs > st.away.runs -> "${st.home.name} leads ${st.away.name}, ${st.home.runs} to ${st.away.runs}."
+            else -> "We are tied up at ${st.away.runs} apiece between ${st.away.name} and ${st.home.name}."
+        }
+
+        return listOf(
+            PressBoxPaCueCard(
+                id = "pregame_sportsmanship",
+                category = "PRE-GAME",
+                title = "Welcome & Sportsmanship Pledge",
+                spokenScript = "Good day fans, and welcome to $venue for today's matchup between ${st.away.name} and ${st.home.name}! $umpWelcome Before we play ball, a quick reminder that youth sports are built on character, trust, and respect. Let's cheer hard for every great play on both sides, let the coaches coach, let the umpires officiate, and let these athletes play the game they love.",
+            ),
+            PressBoxPaCueCard(
+                id = "due_up_123",
+                category = "DUE UP",
+                title = "Due Up 1-2-3 (${st.offense.shortName})",
+                spokenScript = "Coming to bat in the $halfWord of inning ${st.inning} for ${st.offense.name}: due up are $dueUp123!",
+            ),
+            PressBoxPaCueCard(
+                id = "between_innings_score",
+                category = "SCOREBOARD",
+                title = "Between-Innings Score & Line Check",
+                spokenScript = "Heading to the $halfWord of inning ${st.inning}, $leaderLine ${st.away.shortName} has ${st.away.runs} runs on ${st.away.hits} hits, and ${st.home.shortName} has ${st.home.runs} runs on ${st.home.hits} hits.",
+            ),
+            PressBoxPaCueCard(
+                id = "foul_ball_cleanup",
+                category = "BALLPARK",
+                title = "Foul Balls & Bleacher Cleanup Reminder",
+                spokenScript = "Fans, a friendly ballpark reminder: please watch out for foul balls leaving play, and return any game balls to the press box or dugouts. Before you head out today, we appreciate everyone pitching in to leave our bleachers and dugouts cleaner than we found them!",
+            ),
+            PressBoxPaCueCard(
+                id = "postgame_closing",
+                category = "POST-GAME",
+                title = "Final Score & Safe Travels",
+                spokenScript = "That's your ballgame here at $venue! Final score: ${st.away.name} ${st.away.runs}, ${st.home.name} ${st.home.runs}. Great hustle and sportsmanship by both clubs today — thank you for coming out, and have a safe drive home!",
+            ),
+        )
+    }
+
+    /**
+     * 5-Second Scorebook Discrepancy Checker (`Home Book vs. Visitor Book`):
+     * Evaluates official Box-Score Proof (`PA == R + Outs + Total LOB + Active Runners On Base`)
+     * for both clubs and builds an inning-by-inning `R / H / Outs / LOB` reconciliation ledger!
+     */
+    fun buildScorebookDiscrepancyAudit(
+        game: GameModel,
+        st: DerivedGameState = deriveGameState(game),
+    ): ScorebookAuditReport {
+        val inningRows = mutableListOf<ScorebookInningAuditRow>()
+        var awayTotalLob = 0
+        var homeTotalLob = 0
+        var awayHalfOutsSum = 0
+        var homeHalfOutsSum = 0
+
+        // Walk chronologically through game.events to capture exact LOB & outs at the end of each half-inning
+        val running = mutableListOf<GameEvent>()
+        var curInn = 1
+        var curHalf = "top"
+        var halfStartRuns = 0
+        var halfStartHits = 0
+        var lastOutDesc = "—"
+
+        game.events.forEach { ev ->
+            val before = deriveGameState(game.copy(events = running.toList()))
+            running.add(ev)
+            val after = deriveGameState(game.copy(events = running.toList()))
+
+            if (after.outs > before.outs && after.inning == before.inning && after.half == before.half) {
+                lastOutDesc = after.playLog.lastOrNull()?.summary ?: "Out recorded"
+            }
+
+            val halfFlipped = after.inning != before.inning || after.half != before.half || (!before.isOver && after.isOver)
+            if (halfFlipped) {
+                val sideBefore = if (before.half == "top") before.away else before.home
+                val sideAfter = if (before.half == "top") after.away else after.home
+                // Compute how many outs & LOB existed right when this half-inning concluded
+                val outsInHalf = when {
+                    ev.type in setOf("END_HALF", "END_GAME") || (ev.type == "BOOTH_ADJUST" && ev.target == "NEXT_HALF") -> before.outs
+                    else -> min(3, max(before.outs, if (after.isOver && after.inning == before.inning && after.half == before.half) after.outs else 3))
+                }
+                // Reconstruct runners left on base at the exact moment the 3rd out / run-cap / walk-off occurred!
+                val lobInHalf = when {
+                    ev.type in setOf("END_HALF", "END_GAME") || (ev.type == "BOOTH_ADJUST" && ev.target == "NEXT_HALF") ->
+                        before.bases.values.count { it != null }
+                    after.isOver && after.inning == before.inning && after.half == before.half ->
+                        after.bases.values.count { it != null }
+                    ev.type == "PLAY" -> {
+                        // Count runners from `before.bases` + batter who ended on 1B..3B without scoring or being put out
+                        val movedMap = ev.runnerMoves.associateBy { it.from }
+                        var rem = 0
+                        for (b in 1..3) {
+                            val occ = before.bases[b] ?: continue
+                            val mv = movedMap[b]
+                            if (mv == null || (!mv.out && !mv.scored && mv.to in 1..3)) rem++
+                        }
+                        if (!ev.batterOut && ev.batterTo in 1..3) rem++
+                        rem
+                    }
+                    ev.type == "RUNNER_EVENT" -> {
+                        val movedMap = ev.runnerMoves.associateBy { it.from }
+                        var rem = 0
+                        for (b in 1..3) {
+                            val occ = before.bases[b] ?: continue
+                            val mv = movedMap[b]
+                            if (mv == null || (!mv.out && !mv.scored && mv.to in 1..3)) rem++
+                        }
+                        rem
+                    }
+                    else -> before.bases.values.count { it != null }
+                }
+
+                val halfRunsScored = (sideAfter.inningRuns[before.inning] ?: 0)
+                val halfHits = max(0, sideAfter.hits - halfStartHits)
+                if (before.half == "top") {
+                    awayTotalLob += lobInHalf
+                    awayHalfOutsSum += outsInHalf
+                } else {
+                    homeTotalLob += lobInHalf
+                    homeHalfOutsSum += outsInHalf
+                }
+                val finalOutNote = if (after.playLog.size > before.playLog.size && outsInHalf > before.outs) {
+                    after.playLog.last().summary
+                } else lastOutDesc
+
+                inningRows.add(
+                    ScorebookInningAuditRow(
+                        inning = before.inning,
+                        half = before.half,
+                        halfLabel = "${if (before.half == "top") "▲ Top" else "▼ Bot"} ${before.inning}",
+                        teamShort = sideBefore.shortName,
+                        runs = halfRunsScored,
+                        hits = halfHits,
+                        outsRecorded = outsInHalf,
+                        leftOnBase = lobInHalf,
+                        lastOutSummary = finalOutNote,
+                    )
+                )
+
+                curInn = after.inning
+                curHalf = after.half
+                val nextOff = if (after.half == "top") after.away else after.home
+                halfStartRuns = nextOff.runs
+                halfStartHits = nextOff.hits
+                lastOutDesc = "—"
+            }
+        }
+
+        // Also include the currently active in-progress half-inning if game is still live
+        val activeOnBaseAway = if (!st.isOver && st.half == "top") st.bases.values.count { it != null } else 0
+        val activeOnBaseHome = if (!st.isOver && st.half == "bottom") st.bases.values.count { it != null } else 0
+        val liveOutsAway = if (!st.isOver && st.half == "top") st.outs else 0
+        val liveOutsHome = if (!st.isOver && st.half == "bottom") st.outs else 0
+
+        fun buildProof(
+            side: SideDerivedState,
+            completedOuts: Int,
+            liveOuts: Int,
+            totalLob: Int,
+            activeOnBase: Int,
+        ): ScorebookSideProof {
+            val totalPa = side.batterStats.values.sumOf { it.pa }
+            val totalOuts = completedOuts + liveOuts
+            val expectedSum = side.runs + totalOuts + totalLob + activeOnBase
+            val balanced = totalPa == expectedSum
+            val nextSlotIdx = if (side.lineup.isNotEmpty()) side.batterIdx % side.lineup.size else 0
+            val nextSlotPl = side.lineup.getOrNull(nextSlotIdx)
+            val nextLbl = nextSlotPl?.let { "Slot #${nextSlotIdx + 1}: #${it.number} ${it.name}" } ?: "—"
+            val activeNote = if (activeOnBase > 0) " + $activeOnBase On Base" else ""
+            return ScorebookSideProof(
+                teamName = side.name,
+                teamShort = side.shortName,
+                plateAppearances = totalPa,
+                runsScored = side.runs,
+                outsRecorded = totalOuts,
+                totalLeftOnBase = totalLob,
+                activeOnBase = activeOnBase,
+                expectedPaSum = expectedSum,
+                isBalanced = balanced,
+                properNextSlotNumber = nextSlotIdx + 1,
+                properNextBatterLabel = nextLbl,
+                proofEquationText = "$totalPa PA = ${side.runs} R + $totalOuts Outs + $totalLob LOB$activeNote" +
+                    if (balanced) " (✓ BALANCED)" else " (Δ ${totalPa - expectedSum} — check manual overrides / ITB ghost runners)",
+            )
+        }
+
+        val awayProof = buildProof(st.away, awayHalfOutsSum, liveOutsAway, awayTotalLob, activeOnBaseAway)
+        val homeProof = buildProof(st.home, homeHalfOutsSum, liveOutsHome, homeTotalLob, activeOnBaseHome)
+        val protests = st.playLog.filter { it.playCode == "PROTEST" }.map { it.summary }
+
+        val shareText = buildString {
+            appendLine("📋 OFFICIAL SCOREBOOK RECONCILIATION (${st.away.shortName} ${st.away.runs} @ ${st.home.shortName} ${st.home.runs})")
+            appendLine("${st.away.shortName}: ${awayProof.proofEquationText} • Due Up: ${awayProof.properNextBatterLabel}")
+            appendLine("${st.home.shortName}: ${homeProof.proofEquationText} • Due Up: ${homeProof.properNextBatterLabel}")
+            if (inningRows.isNotEmpty()) {
+                appendLine("Half-Inning Ledger:")
+                inningRows.forEach { r ->
+                    appendLine("  ${r.halfLabel} (${r.teamShort}): ${r.runs}R, ${r.hits}H, ${r.outsRecorded} Outs, ${r.leftOnBase} LOB")
+                }
+            }
+        }.trim()
+
+        return ScorebookAuditReport(
+            awayProof = awayProof,
+            homeProof = homeProof,
+            inningRows = inningRows,
+            protestMarkers = protests,
+            shareableSummaryText = shareText,
         )
     }
 }

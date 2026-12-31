@@ -105,6 +105,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.DatePickerPillField
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.FieldOpsToolkitSheet
+import com.chadgeist.diamondscorekeeper.ui.components.LocalDivisionStandingsSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
 import com.chadgeist.diamondscorekeeper.ui.components.MultiTeamArmLoadSheet
 import com.chadgeist.diamondscorekeeper.ui.components.OpponentScoutingCardSheet
@@ -159,6 +160,7 @@ fun GamesHomeScreen(
     var showBoxPhotoImporter by remember { mutableStateOf(false) }
     var showTournamentSheet by remember { mutableStateOf(false) }
     var showMultiTeamArmSheet by remember { mutableStateOf(false) }
+    var showDivisionLedgerSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.requestOpenRulebookSheet) {
         if (state.requestOpenRulebookSheet) {
@@ -565,6 +567,24 @@ fun GamesHomeScreen(
 
             when (hubViewMode) {
                 "standings" -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Division & Pool Standings",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        SmallActionPill(
+                            text = "Division Score Ledger",
+                            icon = Icons.Rounded.EmojiEvents,
+                            containerColor = Gold400,
+                            contentColor = Turf950,
+                            onClick = { showDivisionLedgerSheet = true },
+                        )
+                    }
                     if (standingsRows.isEmpty()) {
                         EmptyVisualPlaceholder(
                             icon = Icons.Rounded.EmojiEvents,
@@ -1154,6 +1174,18 @@ fun GamesHomeScreen(
             TonalListTile(
                 onClick = {
                     actionSheetGame = null
+                    CsvStatsExporter.copyAndShareNewspaperBoxScore(context, g)
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.Share, contentDescription = null, tint = Gold400)
+                    Text("Classic Newspaper Box Score (Text)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+
+            TonalListTile(
+                onClick = {
+                    actionSheetGame = null
                     CsvStatsExporter.exportAndShareGameBoxCsv(context, g)
                         .onFailure { vm.showToast("CSV error: ${it.message}") }
                 },
@@ -1270,6 +1302,18 @@ fun GamesHomeScreen(
                 vm.savePitchRules(updated)
                 showPitchRulesSheet = false
             },
+        )
+    }
+
+    if (showDivisionLedgerSheet) {
+        LocalDivisionStandingsSheet(
+            games = state.games,
+            teams = state.teams,
+            reportedResults = state.localDivisionResults,
+            initialDivisionFilter = selectedSeasonTag,
+            onSaveDivisionResult = { vm.saveLocalDivisionResult(it) },
+            onDeleteDivisionResult = { vm.deleteLocalDivisionResult(it) },
+            onDismiss = { showDivisionLedgerSheet = false },
         )
     }
 

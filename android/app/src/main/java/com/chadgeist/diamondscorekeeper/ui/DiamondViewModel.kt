@@ -25,6 +25,7 @@ import com.chadgeist.diamondscorekeeper.domain.GameSideSetup
 import com.chadgeist.diamondscorekeeper.domain.GamedayScrapbookPhoto
 import com.chadgeist.diamondscorekeeper.domain.HighlightBookmarkEntry
 import com.chadgeist.diamondscorekeeper.domain.LineupSlot
+import com.chadgeist.diamondscorekeeper.domain.LocalDivisionGameResult
 import com.chadgeist.diamondscorekeeper.domain.PitchRulesConfig
 import com.chadgeist.diamondscorekeeper.domain.PitcherRestRow
 import com.chadgeist.diamondscorekeeper.domain.PlayerModel
@@ -199,6 +200,7 @@ data class DiamondUiState(
     val highlightBookmarks: List<HighlightBookmarkEntry> = emptyList(),
     val gameScrapbookPhotos: List<GamedayScrapbookPhoto> = emptyList(),
     val crossTeamAthleteLinks: List<Set<String>> = emptyList(),
+    val localDivisionResults: List<LocalDivisionGameResult> = emptyList(),
     val proAlertPrefs: ProAlertPrefs = ProAlertPrefs(),
     val coPilotHostCode: String = "",
     val coPilotJoinedCode: String = "",
@@ -306,6 +308,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                 val decodedBookmarks = decodeHighlightBookmarksJson(settingsMap["highlight_bookmarks_json"])
                 val decodedGamePhotos = decodeGameScrapbookJson(settingsMap["game_scrapbook_photos_json"])
                 val decodedAthleteLinks = decodeCrossTeamLinksJson(settingsMap["cross_team_athlete_links_json"])
+                val decodedDivisionResults = decodeLocalDivisionResultsJson(settingsMap["local_division_results_json"])
                 val decodedProAlerts = ProAlertPrefs.fromJson(settingsMap["pro_alert_prefs_json"])
 
                 _state.update { prev ->
@@ -339,6 +342,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         highlightBookmarks = decodedBookmarks,
                         gameScrapbookPhotos = decodedGamePhotos,
                         crossTeamAthleteLinks = decodedAthleteLinks,
+                        localDivisionResults = decodedDivisionResults,
                         proAlertPrefs = decodedProAlerts,
                         lastStarredAlertWorkerNote = settingsMap["pro_alerts_last_worker_check"]?.substringAfter("|", "").orEmpty(),
                         coPilotHostCode = settingsMap["copilot_host_code"].orEmpty(),
@@ -2589,6 +2593,50 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             dao.setSetting(SettingEntity("cross_team_athlete_links_json", json))
         }
         showToast("Removed manual cross-team athlete link")
+    }
+
+    // ---- v25.0.0 (Wave 8): Offline Local Division Standings Ledger & Umpire Crew Persistence ----
+
+    private fun decodeLocalDivisionResultsJson(raw: String?): List<LocalDivisionGameResult> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(LocalDivisionGameResult::fromJson) }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveLocalDivisionResult(entry: LocalDivisionGameResult) {
+        val next = listOf(entry) + _state.value.localDivisionResults.filterNot { it.id == entry.id }
+        _state.update { it.copy(localDivisionResults = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("local_division_results_json", json))
+        }
+        showToast("Added ${entry.awayTeamName} ${entry.awayRuns} @ ${entry.homeTeamName} ${entry.homeRuns} to ${entry.divisionName}!")
+    }
+
+    fun deleteLocalDivisionResult(entryId: String) {
+        val next = _state.value.localDivisionResults.filterNot { it.id == entryId }
+        _state.update { it.copy(localDivisionResults = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("local_division_results_json", json))
+        }
+        showToast("Removed division ledger score")
+    }
+
+    fun updateActiveGameUmpireCrew(plateUmpire: String, baseUmpires: String) {
+        val cur = _state.value.activeGame ?: return
+        val updated = cur.copy(
+            rules = cur.rules.copy(
+                plateUmpire = plateUmpire.trim(),
+                baseUmpires = baseUmpires.trim(),
+            ),
+            updatedAt = System.currentTimeMillis(),
+        )
+        val derived = ScoreEngine.deriveGameState(updated)
+        saveActiveGame(updated, derived)
+        showToast("Saved Umpire Crew on ${updated.away.shortName} @ ${updated.home.shortName}!")
     }
 
     fun assignGameTournamentTag(

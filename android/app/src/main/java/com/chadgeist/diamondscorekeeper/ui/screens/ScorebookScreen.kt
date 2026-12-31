@@ -83,6 +83,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
 import com.chadgeist.diamondscorekeeper.ui.components.RadialStatGauge
 import com.chadgeist.diamondscorekeeper.ui.components.SavantZoneHeatmapCard
+import com.chadgeist.diamondscorekeeper.ui.components.ScorebookDiscrepancySheet
 import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
 import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
 import com.chadgeist.diamondscorekeeper.ui.components.SpokenRadioRecapPlayerCard
@@ -117,6 +118,7 @@ fun ScorebookScreen(
     val scope = rememberCoroutineScope()
     var showExportsSheet by remember { mutableStateOf(false) }
     var showUmpireZoneSheet by remember { mutableStateOf(false) }
+    var showDiscrepancySheet by remember { mutableStateOf(false) }
     var exportingBookmarkId by remember { mutableStateOf("") }
 
     if (game == null || st == null) {
@@ -786,19 +788,76 @@ fun ScorebookScreen(
             TonalListTile(
                 onClick = {
                     showExportsSheet = false
+                    showDiscrepancySheet = true
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.Assignment, contentDescription = null, tint = BallEmerald)
+                    Column {
+                        Text("5-Second Scorebook Discrepancy Checker", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                        Text("Verify PA = R + Outs + LOB box-score proof & compare Home vs. Visitor books", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            TonalListTile(
+                onClick = {
+                    showExportsSheet = false
+                    CsvStatsExporter.copyAndShareNewspaperBoxScore(context, game)
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = Gold400)
+                    Column {
+                        Text("Classic Newspaper Box Score (Copy & Share Text)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                        Text("Formatted AB-R-H-BI tables, line score, 2B/HR/SB notes & pitching IP-H-R-ER-BB-SO", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            TonalListTile(
+                onClick = {
+                    showExportsSheet = false
                     CsvStatsExporter.exportAndShareGameBoxCsv(context, game)
                         .onFailure { vm.showToast("CSV export error: ${it.message}") }
                 },
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Rounded.TableChart, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column {
-                        Text("Spreadsheet Box Score (.CSV)", style = MaterialTheme.typography.titleSmall)
-                        Text("Full batting & pitching lines for Google Sheets or Excel", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.TableChart, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column {
+                            Text("Universal League Box Score (.CSV & .TSV)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Full batting, pitching, fielding & umpire lines for Sheets, Excel, or League portals", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
+                    SmallActionPill(
+                        text = ".TSV",
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                        onClick = {
+                            showExportsSheet = false
+                            CsvStatsExporter.exportAndShareGameBoxTsv(context, game)
+                                .onFailure { vm.showToast("TSV export error: ${it.message}") }
+                        },
+                    )
                 }
             }
         }
+    }
+
+    if (showDiscrepancySheet) {
+        ScorebookDiscrepancySheet(
+            game = game,
+            st = st,
+            onToast = { vm.showToast(it) },
+            onDismiss = { showDiscrepancySheet = false },
+        )
     }
 
     if (showUmpireZoneSheet) {

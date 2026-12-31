@@ -2523,4 +2523,126 @@ class ScoreEngineTest {
         assertTrue(cpSt.home.pitcherStats.isEmpty())
         assertTrue(cpSt.away.pitcherStats.isEmpty())
     }
+
+    @Test
+    fun wave8_divisionStandingsLedger_newspaperBoxScore_protestObr704_paCueCards_andBookDiscrepancyAudit() {
+        val llRules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules.copy(
+            seasonTag = "Frontier Majors",
+            plateUmpire = "Bill Miller",
+            baseUmpires = "Sam Carter",
+        )
+        val awaySide = sampleSide("Frontier Hawks", "FRN")
+        val homeSide = sampleSide("Valley Eagles", "VAL")
+
+        // 1. Score a real completed game with an OBR 7.04 Official Protest marker + LOB + Runs + Fielding
+        val game = GameModel(
+            id = "gm_w8_1",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = llRules,
+            date = "2026-05-16",
+            location = "Frontier Field 1",
+            status = "final",
+            away = awaySide,
+            home = homeSide,
+            events = listOf(
+                // Top 1: FRN scores 2 runs (2B, HR), leaves 1 runner on base (1B), then 3 outs -> 6 PA = 2 R + 3 Outs + 1 LOB
+                GameEvent(type = "PLAY", code = "2B", notation = "2B", batterTo = 2),
+                GameEvent(
+                    type = "PLAY",
+                    code = "HR",
+                    notation = "HR",
+                    batterTo = 4,
+                    runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(from = 2, to = 4, scored = true, rbi = true)),
+                ),
+                GameEvent(type = "PLAY", code = "1B", notation = "1B", batterTo = 1),
+                GameEvent(
+                    type = "PRO_EVENT",
+                    action = "OFFICIAL_PROTEST",
+                    side = "home",
+                    note = "Protesting runner obstruction award at 1B",
+                ),
+                GameEvent(type = "PLAY", code = "K", notation = "K", batterOut = true),
+                GameEvent(type = "PLAY", code = "FO", notation = "F8", batterOut = true),
+                GameEvent(type = "PLAY", code = "GO", notation = "6-3", batterOut = true),
+                // Bot 1: VAL scores 1 run (HR) + 3 outs -> 4 PA = 1 R + 3 Outs + 0 LOB
+                GameEvent(type = "PLAY", code = "HR", notation = "HR", batterTo = 4),
+                GameEvent(type = "PLAY", code = "GO", notation = "4-3", batterOut = true),
+                GameEvent(type = "PLAY", code = "FO", notation = "F7", batterOut = true),
+                GameEvent(type = "PLAY", code = "K", notation = "K", batterOut = true),
+                GameEvent(type = "END_GAME", note = "Final"),
+            ),
+        )
+        val st = ScoreEngine.deriveGameState(game)
+
+        // 2. Verify 5-Second Scorebook Discrepancy Audit (PA == R + Outs + Total LOB + ActiveOnBase)
+        val audit = ScoreEngine.buildScorebookDiscrepancyAudit(game, st)
+        assertTrue(audit.awayProof.isBalanced)
+        assertEquals(6, audit.awayProof.plateAppearances)
+        assertEquals(2, audit.awayProof.runsScored)
+        assertEquals(3, audit.awayProof.outsRecorded)
+        assertEquals(1, audit.awayProof.totalLeftOnBase)
+        assertTrue(audit.homeProof.isBalanced)
+        assertEquals(4, audit.homeProof.plateAppearances)
+        assertEquals(1, audit.homeProof.runsScored)
+        assertEquals(3, audit.homeProof.outsRecorded)
+        assertEquals(0, audit.homeProof.totalLeftOnBase)
+        assertEquals(1, audit.protestMarkers.size)
+        assertTrue(audit.protestMarkers.first().contains("OBR 7.04"))
+
+        // 3. Verify Classic Newspaper Box Score, .TSV Game Box & Official OBR 7.04 Protest Snapshot
+        val newspaper = ScoreEngine.formatClassicNewspaperBoxScore(game, st)
+        assertTrue(newspaper.contains("FRONTIER HAWKS AT VALLEY EAGLES"))
+        assertTrue(newspaper.contains("HR:"))
+        assertTrue(newspaper.contains("Umpires: HP — Bill Miller; Bases — Sam Carter."))
+        val tsvBox = com.chadgeist.diamondscorekeeper.util.CsvStatsExporter.buildGameBoxDelimitedText(game, sep = "\t")
+        assertTrue(tsvBox.contains("PlateUmpire\tBill Miller"))
+        assertTrue(tsvBox.contains("FIELDING"))
+        val protestSnap = ScoreEngine.buildOfficialProtestSnapshotText(game, st, "home", "Obstruction ruling")
+        assertTrue(protestSnap.contains("OBR 7.04"))
+        assertTrue(protestSnap.contains("Bill Miller"))
+
+        // 4. Verify Press-Box PA Cue Cards include Umpire Welcome, Sportsmanship, and Due-Up 1-2-3
+        val paCards = ScoreEngine.buildPressBoxPaCueCards(game, st)
+        assertEquals(5, paCards.size)
+        assertTrue(paCards.first().spokenScript.contains("Bill Miller"))
+        assertTrue(paCards.any { it.category == "DUE UP" })
+
+        // 5. Verify Offline Local Division Standings Ledger (Combines real scored games + external division scores with GB & H2H!)
+        val ext1 = com.chadgeist.diamondscorekeeper.domain.LocalDivisionGameResult.fromJson(
+            com.chadgeist.diamondscorekeeper.domain.LocalDivisionGameResult(
+                id = "div_1",
+                divisionName = "Frontier Majors",
+                date = "2026-05-18",
+                awayTeamName = "Frontier Hawks",
+                awayRuns = 7,
+                homeTeamName = "Ridge Timberwolves",
+                homeRuns = 3,
+            ).toJson()
+        )
+        val ext2 = com.chadgeist.diamondscorekeeper.domain.LocalDivisionGameResult(
+            id = "div_2",
+            divisionName = "Frontier Majors",
+            date = "2026-05-19",
+            awayTeamName = "Valley Eagles",
+            awayRuns = 5,
+            homeTeamName = "Ridge Timberwolves",
+            homeRuns = 2,
+        )
+        val standings = ScoreEngine.buildLocalDivisionStandings(
+            scoredGames = listOf(game),
+            reportedResults = listOf(ext1, ext2),
+            divisionFilter = "Frontier Majors",
+        )
+        assertEquals(3, standings.size)
+        // Frontier Hawks: 2-0 (1.000, GB "—"), Valley Eagles: 1-1 (.500, GB "1.0"), Ridge Timberwolves: 0-2 (.000, GB "2.0")
+        assertEquals("Frontier Hawks", standings[0].teamName)
+        assertEquals("1.000", standings[0].winPctText)
+        assertEquals("—", standings[0].gamesBackText)
+        assertEquals("Valley Eagles", standings[1].teamName)
+        assertEquals(".500", standings[1].winPctText)
+        assertEquals("1.0", standings[1].gamesBackText)
+        assertEquals("Ridge Timberwolves", standings[2].teamName)
+        assertEquals("2.0", standings[2].gamesBackText)
+    }
 }
