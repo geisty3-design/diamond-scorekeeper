@@ -123,6 +123,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
 import com.chadgeist.diamondscorekeeper.ui.components.TrophyMilestoneVaultSheet
 import com.chadgeist.diamondscorekeeper.ui.components.TryoutAndDraftSheet
 import com.chadgeist.diamondscorekeeper.ui.components.VolunteerAndGearInventorySheet
+import com.chadgeist.diamondscorekeeper.ui.components.Wave4WristbandAndFirstAidSheet
 import com.chadgeist.diamondscorekeeper.ui.components.YouthDiamondClinicSheet
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.ClayDirt
@@ -199,6 +200,8 @@ fun TeamsScreen(
     var trophyVaultInitialSearch by remember { mutableStateOf("") }
     var showHitterApproachLab by remember { mutableStateOf(false) }
     var hitterLabInitialPlayerId by remember { mutableStateOf("") }
+    var showWave4SuiteSheet by remember { mutableStateOf(false) }
+    var wave4InitialTab by remember { mutableStateOf("wristband") }
 
     val orgSections = remember(filteredTeams, state.favoriteMlbIds) {
         ScoreEngine.groupTeamsByOrganization(filteredTeams, state.favoriteMlbIds)
@@ -955,6 +958,36 @@ fun TeamsScreen(
                     TonalListTile(
                         onClick = {
                             showClubToolsDrawer = false
+                            wave4InitialTab = "wristband"
+                            showWave4SuiteSheet = true
+                        },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = Gold400)
+                            Column {
+                                Text("3-Window Catcher & Dugout Forearm Wristbands (.PDF)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("Cut-ready Youth (3.25\"×2.0\") & Varsity (4.75\"×2.75\") pitch/bunt/1st-3rd inserts.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    TonalListTile(
+                        onClick = {
+                            showClubToolsDrawer = false
+                            wave4InitialTab = "bleacher"
+                            showWave4SuiteSheet = true
+                        },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Rounded.PhotoCamera, contentDescription = null, tint = BallEmerald)
+                            Column {
+                                Text("Grandparent & Family Bleacher Spotter Card (.PNG / .PDF)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("Privacy-safe jersey numbers & First Name + Last Initial for family in the stands.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    TonalListTile(
+                        onClick = {
+                            showClubToolsDrawer = false
                             tradingCardInitialPlayerId = ""
                             showTradingCardStudio = true
                         },
@@ -1088,6 +1121,23 @@ fun TeamsScreen(
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.ExtraBold,
                 )
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
+                        wave4InitialTab = "firstaid"
+                        showWave4SuiteSheet = true
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.SportsBaseball, contentDescription = null, tint = OutCrimson)
+                        Column {
+                            val activeHolds = state.privateFirstAidLogs.count { it.isActiveHold }
+                            val holdTag = if (activeHolds > 0) " ($activeHolds Active Hold)" else ""
+                            Text("Private CCMA First-Aid, Hydration & Return-to-Play Log$holdTag", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("100% on-device HBP ice, heat breaks & concussion holds (zero cloud sync).", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
                 TonalListTile(
                     onClick = {
                         showClubToolsDrawer = false
@@ -1282,6 +1332,20 @@ fun TeamsScreen(
             },
             onToast = { vm.showToast(it) },
             onDismiss = { showHitterApproachLab = false },
+        )
+    }
+
+    if (showWave4SuiteSheet) {
+        Wave4WristbandAndFirstAidSheet(
+            teams = state.teams,
+            initialTeamId = selectedTeam?.id.orEmpty(),
+            initialTab = wave4InitialTab,
+            firstAidLogs = state.privateFirstAidLogs,
+            onSaveFirstAid = { vm.savePrivateFirstAidLog(it) },
+            onMarkFirstAidCleared = { id, dt -> vm.markPrivateFirstAidCleared(id, dt) },
+            onDeleteFirstAid = { vm.deletePrivateFirstAidLog(it) },
+            onToast = { vm.showToast(it) },
+            onDismiss = { showWave4SuiteSheet = false },
         )
     }
 

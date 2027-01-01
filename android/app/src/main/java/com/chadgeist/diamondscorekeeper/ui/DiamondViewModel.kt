@@ -13,6 +13,8 @@ import com.chadgeist.diamondscorekeeper.data.TeamEntity
 import com.chadgeist.diamondscorekeeper.domain.AgePitchMax
 import com.chadgeist.diamondscorekeeper.domain.BallparkDimensionsCatalog
 import com.chadgeist.diamondscorekeeper.domain.BallparkPassportVisit
+import com.chadgeist.diamondscorekeeper.domain.BroadcastScorebugSkin
+import com.chadgeist.diamondscorekeeper.domain.PrivateFirstAidIncidentEntry
 import com.chadgeist.diamondscorekeeper.domain.StarredProspectWatchEntry
 import com.chadgeist.diamondscorekeeper.domain.BracketMatchupNode
 import com.chadgeist.diamondscorekeeper.domain.BullpenSessionLog
@@ -237,6 +239,9 @@ data class DiamondUiState(
     val proPostseasonBracket: ProPostseasonBracket? = null,
     val isLoadingPostseasonBracket: Boolean = false,
     val pinnedOfflineProBoxes: List<PinnedOfflineProBoxScore> = emptyList(),
+    // v27.4.0 Phase II Wave 4: 4 Broadcast Scorebug Visual Themes & Private On-Device CCMA First-Aid Vault
+    val broadcastScorebugSkin: String = BroadcastScorebugSkin.EMERALD_CLASSIC,
+    val privateFirstAidLogs: List<PrivateFirstAidIncidentEntry> = emptyList(),
     val requestOpenRulebookSheet: Boolean = false,
     val connectedWatches: List<String> = emptyList(),
     val pairedWatchVersion: String = "",
@@ -353,6 +358,9 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                     .orEmpty()
                 val decodedProspectWatch = decodeStarredProspectsJson(settingsMap["starred_prospects_json"])
                 val decodedPinnedBoxes = decodePinnedOfflineProBoxesJson(settingsMap["pinned_offline_pro_boxes_json"])
+                val resolvedSkin = BroadcastScorebugSkin.normalize(settingsMap["broadcast_scorebug_skin"])
+                LocalStadiumTvServer.activeBroadcastSkin = resolvedSkin
+                val decodedFirstAid = decodePrivateFirstAidJson(settingsMap["private_first_aid_logs_json"])
 
                 _state.update { prev ->
                     prev.copy(
@@ -393,6 +401,8 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         quadBoxGamePks = decodedQuadPks,
                         starredProspectWatchlist = decodedProspectWatch,
                         pinnedOfflineProBoxes = decodedPinnedBoxes,
+                        broadcastScorebugSkin = resolvedSkin,
+                        privateFirstAidLogs = decodedFirstAid,
                         lastStarredAlertWorkerNote = settingsMap["pro_alerts_last_worker_check"]?.substringAfter("|", "").orEmpty(),
                         coPilotHostCode = settingsMap["copilot_host_code"].orEmpty(),
                         batterySaverMode = (settingsMap["battery_saver_mode"] ?: "false") == "true",
@@ -2483,7 +2493,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             GamedayCastPublisher.publishSnapshotAsync(updated, derived)
         }
         if (LocalStadiumTvServer.isRunning) {
-            LocalStadiumTvServer.updateLiveSnapshot(updated, derived)
+            LocalStadiumTvServer.updateLiveSnapshot(updated, derived, _state.value.broadcastScorebugSkin)
         }
         if (_state.value.commandCenterAutoBridge) {
             val pkt = CommandCenterBridge.buildLiveStatusBridge(
@@ -3784,6 +3794,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             val curGame = _state.value.activeGame
             val curDerived = _state.value.activeDerived
+            LocalStadiumTvServer.activeBroadcastSkin = _state.value.broadcastScorebugSkin
             LocalStadiumTvServer.start(curGame, curDerived, LocalStadiumTvServer.DEFAULT_PORT)
                 .onSuccess { port ->
                     val urls = LocalStadiumTvServer.detectLocalLanUrls(port)
@@ -3844,6 +3855,67 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                 showToast("Replay unavailable: ${err.message}")
             }
         }
+    }
+
+    // ---- v27.4.0 Phase II Wave 4: Broadcast Scorebug Skins & Private On-Device CCMA First-Aid Vault ----
+
+    private fun decodePrivateFirstAidJson(raw: String?): List<PrivateFirstAidIncidentEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length())
+                .mapNotNull { arr.optJSONObject(it)?.let(PrivateFirstAidIncidentEntry::fromJson) }
+                .sortedByDescending { it.dateIso }
+        }.getOrDefault(emptyList())
+    }
+
+    fun setBroadcastScorebugSkin(rawSkin: String) {
+        val clean = BroadcastScorebugSkin.normalize(rawSkin)
+        _state.update { it.copy(broadcastScorebugSkin = clean) }
+        LocalStadiumTvServer.activeBroadcastSkin = clean
+        val curGame = _state.value.activeGame
+        val curDerived = _state.value.activeDerived
+        if (LocalStadiumTvServer.isRunning && curGame != null && curDerived != null) {
+            LocalStadiumTvServer.updateLiveSnapshot(curGame, curDerived, clean)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("broadcast_scorebug_skin", clean))
+        }
+        val label = BroadcastScorebugSkin.ALL_SKINS.firstOrNull { it.first == clean }?.second ?: "Emerald Classic"
+        showToast("Broadcast Scorebug Theme: $label")
+    }
+
+    fun savePrivateFirstAidLog(entry: PrivateFirstAidIncidentEntry) {
+        val next = listOf(entry) + _state.value.privateFirstAidLogs.filterNot { it.id == entry.id }
+        _state.update { it.copy(privateFirstAidLogs = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("private_first_aid_logs_json", json))
+        }
+        showToast("Saved private on-device First-Aid log (${entry.playerName})")
+    }
+
+    fun markPrivateFirstAidCleared(incidentId: String, clearedDateIso: String) {
+        val resolvedDate = clearedDateIso.trim().ifBlank { ScoreEngine.todayIso() }
+        val next = _state.value.privateFirstAidLogs.map { item ->
+            if (item.id == incidentId) item.copy(clearedReturnDate = resolvedDate) else item
+        }
+        _state.update { it.copy(privateFirstAidLogs = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("private_first_aid_logs_json", json))
+        }
+        showToast("Marked cleared for return to play ($resolvedDate)")
+    }
+
+    fun deletePrivateFirstAidLog(incidentId: String) {
+        val next = _state.value.privateFirstAidLogs.filterNot { it.id == incidentId }
+        _state.update { it.copy(privateFirstAidLogs = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("private_first_aid_logs_json", json))
+        }
+        showToast("Removed private First-Aid entry")
     }
 
     override fun onCleared() {

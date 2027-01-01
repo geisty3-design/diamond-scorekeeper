@@ -38,8 +38,11 @@ object BallparkDjController {
 
     val WALKUP_OPTIONS: List<Pair<String, String>> = listOf(
         "" to "No Walk-Up",
-        "charge" to "🎺 Stadium Charge!",
-        "organ_rally" to "🎹 Organ Rally Clap",
+        "charge" to "🎺 Stadium Charge! (Organ)",
+        "lets_go_cadence" to "🎹 Let's-Go Cadence (Organ)",
+        "rally_chords" to "🎹 Rising Rally Chords (Organ)",
+        "walk_off_fanfare" to "🏆 Walk-Off Organ Fanfare",
+        "organ_rally" to "👏 Organ Rally Clap",
         "hype_beat" to "🔥 Hype Walk-Up Riff",
         "walkup_brass" to "🎷 Heavy Brass Fanfare",
         "power_chime" to "⚡ Electric Power Chord",
@@ -47,8 +50,11 @@ object BallparkDjController {
     )
 
     val STADIUM_SOUNDBOARD: List<Triple<String, String, String>> = listOf(
-        Triple("charge", "🎺 CHARGE!", "Classic 6-note ballpark organ rally"),
-        Triple("organ_rally", "🎹 Rally Clap", "Let's-Go rhythm organ riff"),
+        Triple("charge", "🎺 CHARGE!", "Classic 6-note ballpark organ triad rally"),
+        Triple("lets_go_cadence", "🎹 Let's Go!", "Da-Da, Da-Da-Da! 5-beat ballpark organ clap cadence"),
+        Triple("rally_chords", "🎹 Rally Chords", "Rising 4-bar Hammond drawbar rally chord progression"),
+        Triple("walk_off_fanfare", "🏆 Walk-Off!", "Triumphant stadium organ & brass walk-off celebration"),
+        Triple("organ_rally", "👏 Rally Clap", "Fast clapping ballpark organ groove"),
         Triple("hr_horn", "🚨 HR Foghorn", "Deep stadium home-run celebration horn"),
         Triple("strikeout_whistle", "🔔 Strikeout K", "Corner-paint strikeout stadium chime"),
         Triple("seventh_stretch", "⚾ 7th Stretch", "Take Me Out to the Ball Game organ intro"),
@@ -324,6 +330,51 @@ object BallparkDjController {
             NoteStep(659.25, 120, 329.63),
             NoteStep(783.99, 620, 523.25),
         )
+        // v27.4.0 Wave 4: Authentic "LET'S GO!" 5-Beat Stadium Organ Cadence (C-C ... C-C-C / F-F ... G-G-C!)
+        "lets_go_cadence" -> listOf(
+            NoteStep(523.25, 180, 261.63),
+            NoteStep(523.25, 220, 329.63),
+            NoteStep(0.0, 130),
+            NoteStep(523.25, 130, 261.63),
+            NoteStep(523.25, 130, 329.63),
+            NoteStep(523.25, 260, 392.00),
+            NoteStep(0.0, 150),
+            NoteStep(698.46, 180, 349.23),
+            NoteStep(698.46, 220, 440.00),
+            NoteStep(0.0, 120),
+            NoteStep(783.99, 135, 392.00),
+            NoteStep(783.99, 135, 493.88),
+            NoteStep(1046.50, 520, 523.25),
+        )
+        // v27.4.0 Wave 4: Rising 4-Step Hammond Drawbar Rally Chords (C -> Dm -> Em -> F -> G7 -> C!)
+        "rally_chords" -> listOf(
+            NoteStep(523.25, 230, 329.63),
+            NoteStep(0.0, 40),
+            NoteStep(587.33, 230, 349.23),
+            NoteStep(0.0, 40),
+            NoteStep(659.25, 230, 392.00),
+            NoteStep(0.0, 40),
+            NoteStep(698.46, 250, 440.00),
+            NoteStep(0.0, 45),
+            NoteStep(783.99, 280, 493.88),
+            NoteStep(0.0, 55),
+            NoteStep(783.99, 140, 493.88),
+            NoteStep(1046.50, 680, 659.25),
+        )
+        // v27.4.0 Wave 4: Triumphant Walk-Off Victory Fanfare (Organ + Stadium Brass Finale!)
+        "walk_off_fanfare" -> listOf(
+            NoteStep(523.25, 150, 261.63, brassMode = true),
+            NoteStep(659.25, 150, 329.63, brassMode = true),
+            NoteStep(783.99, 150, 392.00, brassMode = true),
+            NoteStep(1046.50, 340, 523.25, brassMode = true),
+            NoteStep(0.0, 60),
+            NoteStep(880.00, 180, 440.00),
+            NoteStep(987.77, 180, 493.88),
+            NoteStep(1046.50, 260, 523.25),
+            NoteStep(0.0, 50),
+            NoteStep(783.99, 140, 392.00, brassMode = true),
+            NoteStep(1046.50, 820, 659.25, brassMode = true),
+        )
         // Classic stadium organ clap-clap-clap-clap-clap riff
         "organ_rally" -> listOf(
             NoteStep(523.25, 150, 392.00),
@@ -455,4 +506,10 @@ object BallparkDjController {
         }
         return out
     }
+
+    /**
+     * Pure offline PCM waveform generator exposed for deterministic JUnit audio verification.
+     */
+    fun synthesizeRiffPcmSamples(stingerKey: String, sampleRate: Int = 22050): ShortArray =
+        synthesizeSequence(melodyForKey(stingerKey), sampleRate)
 }

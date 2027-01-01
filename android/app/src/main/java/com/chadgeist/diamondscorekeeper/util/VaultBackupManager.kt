@@ -34,12 +34,21 @@ object VaultBackupManager {
     const val VAULT_FORMAT_ID = "diamond-scorekeeper-full-vault"
     const val CURRENT_SCHEMA_VERSION = 18
 
+    // v27.4.0 CCMA Clinical Privacy Guardrail: Private athlete first-aid / concussion logs never export into shareable .dskbackup files by default!
+    val PRIVATE_ON_DEVICE_ONLY_SETTING_KEYS = setOf("private_first_aid_logs_json")
+
     fun encodeFullVaultJson(
         teams: List<TeamEntity>,
         games: List<GameEntity>,
         settings: List<SettingEntity>,
         exportedAtIso: String = Instant.now().toString(),
+        includePrivateFirstAid: Boolean = false,
     ): String {
+        val exportableSettings = if (includePrivateFirstAid) {
+            settings
+        } else {
+            settings.filterNot { it.key in PRIVATE_ON_DEVICE_ONLY_SETTING_KEYS }
+        }
         val root = JSONObject().apply {
             put("format", VAULT_FORMAT_ID)
             put("schemaVersion", CURRENT_SCHEMA_VERSION)
@@ -47,13 +56,13 @@ object VaultBackupManager {
             put("exportedAtIso", exportedAtIso)
             put("teamsCount", teams.size)
             put("gamesCount", games.size)
-            put("settingsCount", settings.size)
+            put("settingsCount", exportableSettings.size)
             put("teams", JSONArray().apply { teams.forEach { put(it.toBackupJson()) } })
             put("games", JSONArray().apply { games.forEach { put(it.toBackupJson()) } })
             put(
                 "settings",
                 JSONArray().apply {
-                    settings.forEach { s ->
+                    exportableSettings.forEach { s ->
                         put(
                             JSONObject().apply {
                                 put("key", s.key)

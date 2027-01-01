@@ -2908,3 +2908,136 @@ data class StarredProspectWatchEntry(
         )
     }
 }
+
+// =============================================================================
+// v27.4.0 PHASE II WAVE 4: FOREARM WRISTBAND INSERTS, CCMA PRIVATE FIRST-AID
+//                         VAULT, 4 BROADCAST SCOREBUG SKINS & ERROR-PITCH AUDIT
+// =============================================================================
+
+object BroadcastScorebugSkin {
+    const val EMERALD_CLASSIC = "emerald_classic"
+    const val RETRO_1980S_CABLE = "retro_1980s"
+    const val VARSITY_NETWORK = "varsity_network"
+    const val COMPACT_CORNER_PILL = "compact_pill"
+
+    val ALL_SKINS: List<Triple<String, String, String>> = listOf(
+        Triple(EMERALD_CLASSIC, "Emerald Classic", "Stadium dark-turf & gold ESPN/MLB Network overlay"),
+        Triple(RETRO_1980S_CABLE, "1980s Retro Cable", "Royal blue & bright amber CRT cable-TV sports box"),
+        Triple(VARSITY_NETWORK, "Varsity Network", "Clean crisp white/slate regional high-school bar"),
+        Triple(COMPACT_CORNER_PILL, "Compact Corner Pill", "Minimalist single-row pill maximizing field visibility"),
+    )
+
+    fun normalize(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        RETRO_1980S_CABLE -> RETRO_1980S_CABLE
+        VARSITY_NETWORK -> VARSITY_NETWORK
+        COMPACT_CORNER_PILL -> COMPACT_CORNER_PILL
+        else -> EMERALD_CLASSIC
+    }
+}
+
+data class PrivateFirstAidIncidentEntry(
+    val id: String,
+    val dateIso: String,
+    val teamId: String,
+    val teamShort: String,
+    val playerId: String,
+    val playerNumber: String,
+    val playerName: String,
+    val category: String, // "HBP Contusion" | "Heat / Hydration Break" | "Concussion-Symptom Removal" | "Sprain / Strain / Ice" | "Blister / Abrasion"
+    val inningOrContext: String = "",
+    val clinicalActionTaken: String = "",
+    val removedFromPlay: Boolean = false,
+    val concussionHoldActive: Boolean = false,
+    val parentNotified: Boolean = false,
+    val clearedReturnDate: String = "", // "" until cleared for full return to play
+    val privateNotes: String = "",
+) {
+    val isActiveHold: Boolean
+        get() = (removedFromPlay || concussionHoldActive) && clearedReturnDate.isBlank()
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("dateIso", dateIso)
+        put("teamId", teamId)
+        put("teamShort", teamShort)
+        put("playerId", playerId)
+        put("playerNumber", playerNumber)
+        put("playerName", playerName)
+        put("category", category)
+        put("inningOrContext", inningOrContext)
+        put("clinicalActionTaken", clinicalActionTaken)
+        put("removedFromPlay", removedFromPlay)
+        put("concussionHoldActive", concussionHoldActive)
+        put("parentNotified", parentNotified)
+        put("clearedReturnDate", clearedReturnDate)
+        put("privateNotes", privateNotes)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): PrivateFirstAidIncidentEntry = PrivateFirstAidIncidentEntry(
+            id = o.optString("id", "fa_${System.nanoTime()}"),
+            dateIso = o.optString("dateIso", ""),
+            teamId = o.optString("teamId", ""),
+            teamShort = o.optString("teamShort", ""),
+            playerId = o.optString("playerId", ""),
+            playerNumber = o.optString("playerNumber", ""),
+            playerName = o.optString("playerName", "Athlete"),
+            category = o.optString("category", "HBP Contusion"),
+            inningOrContext = o.optString("inningOrContext", ""),
+            clinicalActionTaken = o.optString("clinicalActionTaken", ""),
+            removedFromPlay = o.optBoolean("removedFromPlay", false),
+            concussionHoldActive = o.optBoolean("concussionHoldActive", false),
+            parentNotified = o.optBoolean("parentNotified", false),
+            clearedReturnDate = o.optString("clearedReturnDate", ""),
+            privateNotes = o.optString("privateNotes", ""),
+        )
+    }
+}
+
+data class WristbandCallEntry(
+    val codeNumber: String,
+    val columnBand: String, // "GREEN" | "GOLD" | "CRIMSON"
+    val callLabel: String,
+)
+
+data class WristbandWindowCard(
+    val windowNumber: Int, // 1..3
+    val windowTitle: String,
+    val colHeaders: List<String>, // 3 column titles
+    val rows: List<List<WristbandCallEntry>>, // Each row has 3 entries (1 per column)
+)
+
+data class ForearmWristbandSheetSpec(
+    val teamName: String,
+    val teamShort: String,
+    val sizePreset: String, // "YOUTH" (3.25" x 2.0") | "VARSITY" (4.75" x 2.75")
+    val widthPoints: Float,
+    val heightPoints: Float,
+    val seriesSeed: Int,
+    val windows: List<WristbandWindowCard>,
+)
+
+data class PitcherErrorExtraPitchRow(
+    val sideKey: String,
+    val teamShort: String,
+    val pitcherId: String,
+    val pitcherNumber: String,
+    val pitcherName: String,
+    val officialPitches: Int,
+    val extraPitchesAfterErrors: Int,
+    val cleanBaselinePitches: Int,
+    val errorExtendedInnings: Int,
+    val totalRuns: Int,
+    val earnedRuns: Int,
+    val unearnedRuns: Int,
+    val unearnedRunsAfterThirdCleanOut: Int,
+    val armProtectionNote: String,
+)
+
+data class GameErrorArmAuditReport(
+    val awayRows: List<PitcherErrorExtraPitchRow>,
+    val homeRows: List<PitcherErrorExtraPitchRow>,
+    val totalExtraPitchesInGame: Int,
+    val totalUnearnedRunsInGame: Int,
+    val headlineSummary: String,
+)

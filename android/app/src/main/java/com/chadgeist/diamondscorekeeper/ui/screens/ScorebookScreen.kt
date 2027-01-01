@@ -76,6 +76,7 @@ import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
 import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
 import com.chadgeist.diamondscorekeeper.ui.components.AnimatedScoreNumber
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
+import com.chadgeist.diamondscorekeeper.ui.components.ErrorExtraPitchesArmAuditCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.LocalPhotoScrapbookCard
@@ -296,8 +297,10 @@ fun ScorebookScreen(
             }
 
             "box" -> {
+                val errorArmAudit = remember(game) { ScoreEngine.computeErrorExtraPitchesAudit(game) }
                 SideBoxScoreCard(side = st.away, role = "VISITOR")
                 SideBoxScoreCard(side = st.home, role = "HOME")
+                ErrorExtraPitchesArmAuditCard(audit = errorArmAudit)
                 CatcherDefensiveCommandCard(
                     game = game,
                     teams = state.teams,

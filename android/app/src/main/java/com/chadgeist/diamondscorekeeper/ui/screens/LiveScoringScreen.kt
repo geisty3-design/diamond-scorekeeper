@@ -172,6 +172,8 @@ import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
 import com.chadgeist.diamondscorekeeper.ui.theme.ProSapphire
 import com.chadgeist.diamondscorekeeper.ui.theme.StrikeAmber
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
+import com.chadgeist.diamondscorekeeper.domain.BroadcastScorebugSkin
+import com.chadgeist.diamondscorekeeper.ui.components.Wave4WristbandAndFirstAidSheet
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf500
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf700
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf800
@@ -284,6 +286,8 @@ fun LiveScoringScreen(
     var showRe24AndMandatorySheet by remember { mutableStateOf(false) }
     var re24InitialTab by remember { mutableStateOf("re24") }
     var showDoubleheaderFlipSheet by remember { mutableStateOf(false) }
+    var showWave4DugoutSheet by remember { mutableStateOf(false) }
+    var wave4DugoutTab by remember { mutableStateOf("wristband") }
     var activeDefensiveAlignment by remember(game.id) { mutableStateOf("STANDARD") }
     var forceSingleColInLandscape by remember { mutableStateOf(false) }
     var liveClockTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -1219,6 +1223,16 @@ fun LiveScoringScreen(
                 showToolsDrawer = false
                 showDoubleheaderFlipSheet = true
             },
+            onOpenWristbandCallPad = {
+                showToolsDrawer = false
+                wave4DugoutTab = "wristband"
+                showWave4DugoutSheet = true
+            },
+            onOpenFirstAidVault = {
+                showToolsDrawer = false
+                wave4DugoutTab = "firstaid"
+                showWave4DugoutSheet = true
+            },
             onOpenBullpen = {
                 showToolsDrawer = false
                 showBullpenHorizonSheet = true
@@ -1346,6 +1360,8 @@ fun LiveScoringScreen(
         ScorebugCameraSheet(
             st = st,
             gameId = game.id,
+            broadcastSkin = state.broadcastScorebugSkin,
+            onSelectBroadcastSkin = { vm.setBroadcastScorebugSkin(it) },
             bookmarks = gameBookmarks,
             onAddBookmark = { vm.saveHighlightBookmark(it) },
             onDismiss = { showBroadcastCam = false },
@@ -1357,11 +1373,28 @@ fun LiveScoringScreen(
         )
     }
 
+    if (showWave4DugoutSheet) {
+        val activeDefTeamId = (if (st.defenseKey == "away") game.away.teamId else game.home.teamId).orEmpty()
+        Wave4WristbandAndFirstAidSheet(
+            teams = state.teams,
+            initialTeamId = activeDefTeamId,
+            initialTab = wave4DugoutTab,
+            firstAidLogs = state.privateFirstAidLogs,
+            onSaveFirstAid = { vm.savePrivateFirstAidLog(it) },
+            onMarkFirstAidCleared = { id, dt -> vm.markPrivateFirstAidCleared(id, dt) },
+            onDeleteFirstAid = { vm.deletePrivateFirstAidLog(it) },
+            onToast = { vm.showToast(it) },
+            onDismiss = { showWave4DugoutSheet = false },
+        )
+    }
+
     if (showCastQrSheet) {
         LiveGamedayCastSheet(
             game = game,
             st = st,
             liveCastEnabled = state.liveCastEnabled,
+            broadcastSkin = state.broadcastScorebugSkin,
+            onSelectBroadcastSkin = { vm.setBroadcastScorebugSkin(it) },
             coPilotHostCode = state.coPilotHostCode,
             coPilotStatusNote = state.coPilotLastSyncNote,
             localTvServerPort = state.localTvServerPort,
@@ -4040,6 +4073,8 @@ private fun LiveGameToolsSheet(
     onOpenRe24Matrix: () -> Unit = {},
     onOpenMandatoryPlay: () -> Unit = {},
     onOpenDoubleheaderFlip: () -> Unit = {},
+    onOpenWristbandCallPad: () -> Unit = {},
+    onOpenFirstAidVault: () -> Unit = {},
     onOpenBullpen: () -> Unit,
     onOpenCatcherPopTime: () -> Unit,
     onOpenRematchCard: () -> Unit,
@@ -4111,6 +4146,27 @@ private fun LiveGameToolsSheet(
                         containerColor = BallEmerald,
                         contentColor = Turf950,
                         onClick = onOpenMandatoryPlay,
+                    )
+                }
+            }
+            TonalListTile(onClick = onOpenWristbandCallPad) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.SportsBaseball, contentDescription = null, tint = Gold400)
+                        Column {
+                            Text("3-Window Wristband Call-Pad & Cut-Out .PDF", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Flash giant 3-digit pitch/bunt/1st-3rd codes or print inserts.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    SmallActionPill(
+                        text = "First-Aid",
+                        containerColor = OutCrimson.copy(alpha = 0.85f),
+                        contentColor = Color.White,
+                        onClick = onOpenFirstAidVault,
                     )
                 }
             }
@@ -5884,6 +5940,8 @@ private fun LiveGamedayCastSheet(
     game: GameModel,
     st: DerivedGameState,
     liveCastEnabled: Boolean,
+    broadcastSkin: String = BroadcastScorebugSkin.EMERALD_CLASSIC,
+    onSelectBroadcastSkin: (String) -> Unit = {},
     coPilotHostCode: String = "",
     coPilotStatusNote: String = "",
     localTvServerPort: Int = 0,
@@ -5945,6 +6003,28 @@ private fun LiveGamedayCastSheet(
             selected = qrMode,
             onSelect = { qrMode = it },
         )
+
+        if (qrMode == "tv" || qrMode == "fencecam") {
+            TonalListTile {
+                Text(
+                    text = "Broadcast Scorebug Visual Theme (CameraX, Fence Cam & Wi-Fi TV)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BroadcastScorebugSkin.ALL_SKINS.forEach { (code, title, _) ->
+                        FilterChip(
+                            selected = BroadcastScorebugSkin.normalize(broadcastSkin) == code,
+                            onClick = { onSelectBroadcastSkin(code) },
+                            label = { Text(title) },
+                        )
+                    }
+                }
+            }
+        }
 
         if (qrMode == "tv") {
             val tvRunning = localTvServerPort > 0

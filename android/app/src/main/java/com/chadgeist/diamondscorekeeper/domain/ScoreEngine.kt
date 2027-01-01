@@ -9665,4 +9665,248 @@ object ScoreEngine {
             encouragingFocusCues = cues.take(2),
         )
     }
+
+    // =========================================================================
+    // v27.4.0 PHASE II WAVE 4: BLEACHER PRIVACY FORMATTING, 3-WINDOW FOREARM
+    //                         WRISTBAND GENERATOR & ERROR EXTRA-PITCH ARM AUDIT
+    // =========================================================================
+
+    /**
+     * Privacy-safe bleacher spotter formatter: returns `FirstName L.` (zero full last name,
+     * zero middle name, zero sensitive PII) for Grandparent & Parent Bleacher Roster Cards.
+     */
+    fun formatBleacherSafePlayerName(fullName: String): String {
+        val tokens = fullName.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return "Player"
+        if (tokens.size == 1) return tokens[0]
+        val first = tokens.first()
+        val lastInitial = tokens.last().firstOrNull { it.isLetter() }?.uppercaseChar()
+        return if (lastInitial != null) "$first $lastInitial." else first
+    }
+
+    /**
+     * Generates a 3-Window Color-Coded Catcher & Dugout Forearm Wristband Insert Spec
+     * (`Window 1: Pitch Calls`, `Window 2: Bunt & Infield Defense`, `Window 3: 1st & 3rd + Offense`)
+     * sized strictly to standard physical 3-window athletic forearm wristbands:
+     * - `"YOUTH"`: `3.25" x 2.00"` (`234 x 144` PDF points at 72 DPI)
+     * - `"VARSITY"`: `4.75" x 2.75"` (`342 x 198` PDF points at 72 DPI)
+     */
+    fun buildForearmWristbandSpec(
+        team: TeamModel,
+        sizePreset: String = "YOUTH", // "YOUTH" | "VARSITY"
+        seriesSeed: Int = 1,
+    ): ForearmWristbandSheetSpec {
+        val normSize = if (sizePreset.equals("VARSITY", ignoreCase = true)) "VARSITY" else "YOUTH"
+        val (wPt, hPt) = if (normSize == "VARSITY") (342f to 198f) else (234f to 144f)
+        val offset = ((seriesSeed.coerceAtLeast(1) - 1) * 17) % 70
+
+        fun code(base: Int, step: Int): String = "%03d".format((base + offset + step * 11) % 900 + 100)
+
+        // Window 1: 3-Column Pitch Calls (Green = Fastball, Gold = Change/Off-Speed, Crimson = Breaker/Chase)
+        val pitchLocations = listOf("In / Jam", "Low-Away", "Middle-Down", "High Ladder", "0-2 Waste")
+        val w1Rows = pitchLocations.mapIndexed { idx, loc ->
+            listOf(
+                WristbandCallEntry(code(101, idx), "GREEN", "FB $loc"),
+                WristbandCallEntry(code(213, idx), "GOLD", "CH $loc"),
+                WristbandCallEntry(code(327, idx), "CRIMSON", "BRK $loc"),
+            )
+        }
+        val win1 = WristbandWindowCard(
+            windowNumber = 1,
+            windowTitle = "WINDOW 1 • PITCH CALLS (${team.shortName})",
+            colHeaders = listOf("FASTBALL (GRN)", "CHANGE (GLD)", "BREAKER (RED)"),
+            rows = w1Rows,
+        )
+
+        // Window 2: 3-Column Bunt Defense, Cutoffs & Situational Shifts
+        val buntRows = listOf(
+            listOf(
+                WristbandCallEntry(code(402, 0), "GREEN", "Corners Crash"),
+                WristbandCallEntry(code(440, 0), "GOLD", "Standard Depth"),
+                WristbandCallEntry(code(478, 0), "CRIMSON", "Infield In Home"),
+            ),
+            listOf(
+                WristbandCallEntry(code(402, 1), "GREEN", "Wheel Play 2B"),
+                WristbandCallEntry(code(440, 1), "GOLD", "Double-Play Depth"),
+                WristbandCallEntry(code(478, 1), "CRIMSON", "No-Doubles Deep"),
+            ),
+            listOf(
+                WristbandCallEntry(code(402, 2), "GREEN", "1B Charge / P Cover"),
+                WristbandCallEntry(code(440, 2), "GOLD", "Corners In / MI Back"),
+                WristbandCallEntry(code(478, 2), "CRIMSON", "Pickoff 1B Best"),
+            ),
+            listOf(
+                WristbandCallEntry(code(402, 3), "GREEN", "Get 1 Sure Out 1B"),
+                WristbandCallEntry(code(440, 3), "GOLD", "Guard Foul Lines"),
+                WristbandCallEntry(code(478, 3), "CRIMSON", "Daylight Pick 2B"),
+            ),
+        )
+        val win2 = WristbandWindowCard(
+            windowNumber = 2,
+            windowTitle = "WINDOW 2 • BUNT & FIELD DEFENSE",
+            colHeaders = listOf("BUNT COVERAGE", "ALIGNMENT", "PRESSURE / PICK"),
+            rows = buntRows,
+        )
+
+        // Window 3: 3-Column 1st & 3rd Defense + Offensive Basepath Plays
+        val firstThirdRows = listOf(
+            listOf(
+                WristbandCallEntry(code(505, 0), "GREEN", "Throw Thru 2B"),
+                WristbandCallEntry(code(543, 0), "GOLD", "Green-Light Steal"),
+                WristbandCallEntry(code(581, 0), "CRIMSON", "Take All the Way"),
+            ),
+            listOf(
+                WristbandCallEntry(code(505, 1), "GREEN", "SS Cut / Check R3"),
+                WristbandCallEntry(code(543, 1), "GOLD", "Delayed Steal"),
+                WristbandCallEntry(code(581, 1), "CRIMSON", "Sac Bunt Move Up"),
+            ),
+            listOf(
+                WristbandCallEntry(code(505, 2), "GREEN", "Fake 2B → Snap 3B"),
+                WristbandCallEntry(code(543, 2), "GOLD", "Hit & Run Ground"),
+                WristbandCallEntry(code(581, 2), "CRIMSON", "Fake Bunt / Slash"),
+            ),
+            listOf(
+                WristbandCallEntry(code(505, 3), "GREEN", "Pitcher Cut Home"),
+                WristbandCallEntry(code(543, 3), "GOLD", "Safety Squeeze"),
+                WristbandCallEntry(code(581, 3), "CRIMSON", "Tag Up Hard on Fly"),
+            ),
+        )
+        val win3 = WristbandWindowCard(
+            windowNumber = 3,
+            windowTitle = "WINDOW 3 • 1ST & 3RD + OFFENSE",
+            colHeaders = listOf("1ST & 3RD DEF", "RUN GAME", "BAT / BUNT"),
+            rows = firstThirdRows,
+        )
+
+        return ForearmWristbandSheetSpec(
+            teamName = team.name,
+            teamShort = team.shortName,
+            sizePreset = normSize,
+            widthPoints = wPt,
+            heightPoints = hPt,
+            seriesSeed = seriesSeed.coerceAtLeast(1),
+            windows = listOf(win1, win2, win3),
+        )
+    }
+
+    /**
+     * Unearned-Run & "Extra Pitches Cost by Errors" Arm-Protection Audit:
+     * Replays every half-inning of [game] tracking `cleanTheoreticalOuts` (`actualOuts` + defensive
+     * errors `ROE`, `CI`, and uncaught third strikes `D3K` where the batter reached safely, plus
+     * error-saved runner outs). Once `cleanTheoreticalOuts >= 3` while `actualOuts < 3`, every
+     * subsequent pitch thrown in that half-inning is credited as `extraPitchesAfterErrors` so
+     * coaches see the true arm load defensive miscues placed on a young pitcher!
+     */
+    fun computeErrorExtraPitchesAudit(game: GameModel): GameErrorArmAuditReport {
+        val finalState = deriveGameState(game)
+        val extraPitchesByPitcher = mutableMapOf<String, Int>()
+        val extendedInningsByPitcher = mutableMapOf<String, MutableSet<String>>()
+        val unearnedRunsAfter3OutsByPitcher = mutableMapOf<String, Int>()
+
+        var currentHalfTag = ""
+        var extraOutsFromErrorsInHalf = 0
+
+        val running = mutableListOf<GameEvent>()
+        game.events.forEach { ev ->
+            val before = deriveGameState(game.copy(events = running.toList()))
+            val halfTag = "${before.inning}_${before.half}"
+            if (halfTag != currentHalfTag) {
+                currentHalfTag = halfTag
+                extraOutsFromErrorsInHalf = 0
+            }
+
+            val pitcherId = before.currentPitcher?.playerId.orEmpty()
+            val cleanOutsBeforeThisEvent = before.outs + extraOutsFromErrorsInHalf
+            val inErrorExtendedWindow = cleanOutsBeforeThisEvent >= 3 && before.outs < 3 && !before.isOver
+
+            val pitchesOnThisEvent = when (ev.type) {
+                "PITCH" -> 1
+                "PLAY" -> {
+                    val zeroIbb = ev.code == "IBB" && game.rules.autoIBBZeroPitches
+                    if (zeroIbb) 0 else ev.pitchesAdded.coerceAtLeast(0)
+                }
+                else -> 0
+            }
+
+            running.add(ev)
+            val after = deriveGameState(game.copy(events = running.toList()))
+
+            if (inErrorExtendedWindow && pitcherId.isNotBlank() && pitchesOnThisEvent > 0) {
+                extraPitchesByPitcher[pitcherId] = (extraPitchesByPitcher[pitcherId] ?: 0) + pitchesOnThisEvent
+                extendedInningsByPitcher.getOrPut(pitcherId) { mutableSetOf() }.add(halfTag)
+            }
+
+            // Did this play score runs after 3 clean outs should have already retired the side?
+            val preOffRuns = if (before.offenseKey == "away") before.away.runs else before.home.runs
+            val postOffRuns = if (before.offenseKey == "away") after.away.runs else after.home.runs
+            val runsScoredOnEvent = (postOffRuns - preOffRuns).coerceAtLeast(0)
+
+            // Check if this event ITSELF was a defensive error / dropped 3rd strike that cost an out
+            val missedOutOnEvent = ev.type == "PLAY" &&
+                !ev.batterOut &&
+                ev.code in setOf("ROE", "D3K", "CI")
+            if (missedOutOnEvent) {
+                extraOutsFromErrorsInHalf += 1
+            }
+
+            val cleanOutsIncludingThisPlay = before.outs + extraOutsFromErrorsInHalf
+            if (runsScoredOnEvent > 0 && cleanOutsIncludingThisPlay >= 3 && pitcherId.isNotBlank()) {
+                unearnedRunsAfter3OutsByPitcher[pitcherId] =
+                    (unearnedRunsAfter3OutsByPitcher[pitcherId] ?: 0) + runsScoredOnEvent
+                extendedInningsByPitcher.getOrPut(pitcherId) { mutableSetOf() }.add(halfTag)
+            }
+        }
+
+        fun buildSideRows(sideKey: String, side: SideDerivedState): List<PitcherErrorExtraPitchRow> {
+            return side.pitcherOrder.mapNotNull { pid ->
+                val ps = side.pitcherStats[pid] ?: return@mapNotNull null
+                val extraP = extraPitchesByPitcher[pid] ?: 0
+                val extInns = extendedInningsByPitcher[pid]?.size ?: 0
+                val after3Uer = unearnedRunsAfter3OutsByPitcher[pid] ?: 0
+                val totalUer = maxOf((ps.r - ps.er).coerceAtLeast(0), after3Uer)
+                val adjustedEr = (ps.r - totalUer).coerceAtLeast(0)
+                val cleanBase = (ps.pitches - extraP).coerceAtLeast(0)
+                val note = when {
+                    extraP >= 15 -> "High error tax (+${extraP}P after 3rd clean out) — pull one tier early to protect arm."
+                    extraP > 0 -> "+${extraP} extra ${if (extraP == 1) "pitch" else "pitches"} thrown after defensive miscues extended $extInns ${if (extInns == 1) "inning" else "innings"}."
+                    else -> "0 extra pitches cost by errors — clean defensive support."
+                }
+                PitcherErrorExtraPitchRow(
+                    sideKey = sideKey,
+                    teamShort = side.shortName,
+                    pitcherId = pid,
+                    pitcherNumber = ps.number,
+                    pitcherName = ps.name,
+                    officialPitches = ps.pitches,
+                    extraPitchesAfterErrors = extraP,
+                    cleanBaselinePitches = cleanBase,
+                    errorExtendedInnings = extInns,
+                    totalRuns = ps.r,
+                    earnedRuns = adjustedEr,
+                    unearnedRuns = totalUer,
+                    unearnedRunsAfterThirdCleanOut = after3Uer,
+                    armProtectionNote = note,
+                )
+            }
+        }
+
+        val awayRows = buildSideRows("away", finalState.away)
+        val homeRows = buildSideRows("home", finalState.home)
+        val allRows = awayRows + homeRows
+        val totExtra = allRows.sumOf { it.extraPitchesAfterErrors }
+        val totUer = allRows.sumOf { it.unearnedRuns }
+        val headline = if (totExtra > 0) {
+            "$totExtra extra ${if (totExtra == 1) "pitch" else "pitches"} & $totUer unearned ${if (totUer == 1) "run" else "runs"} caused by extended error innings"
+        } else {
+            "0 extra pitches caused by 2-out errors or dropped 3rd strikes"
+        }
+
+        return GameErrorArmAuditReport(
+            awayRows = awayRows,
+            homeRows = homeRows,
+            totalExtraPitchesInGame = totExtra,
+            totalUnearnedRunsInGame = totUer,
+            headlineSummary = headline,
+        )
+    }
 }

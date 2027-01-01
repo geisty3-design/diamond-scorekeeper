@@ -3579,4 +3579,150 @@ class ScoreEngineTest {
             com.chadgeist.diamondscorekeeper.domain.BallparkPassportVisit.fromJson(visitWithPin.toJson()).pinnedGamePk,
         )
     }
+
+    @Test
+    fun phase2Wave4_forearmWristbandSpecs_bleacherPrivacyFormatter_organSynthWaveforms_ccmaFirstAidVaultExclusion_broadcastSkins_andErrorExtraPitchesAudit() {
+        val rules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules
+        val awaySide = sampleSide("Frontier Hawks", "FRN")
+        val homeSide = sampleSide("Valley Eagles", "VAL")
+
+        val sampleTeam = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_frn",
+            name = "Frontier Hawks",
+            shortName = "FRN",
+        )
+
+        // 1. 3-Window Catcher & Dugout Forearm Wristband Generator (Youth 234x144 pt & Varsity 342x198 pt + rotating cipher seed)
+        val youthWrist = ScoreEngine.buildForearmWristbandSpec(sampleTeam, sizePreset = "YOUTH", seriesSeed = 1)
+        val varsityWrist = ScoreEngine.buildForearmWristbandSpec(sampleTeam, sizePreset = "VARSITY", seriesSeed = 2)
+        assertEquals("YOUTH", youthWrist.sizePreset)
+        assertEquals(234f, youthWrist.widthPoints)
+        assertEquals(144f, youthWrist.heightPoints)
+        assertEquals(3, youthWrist.windows.size)
+        assertEquals(5, youthWrist.windows[0].rows.size) // 5 pitch locations x 3 pitch columns = 15 calls
+
+        assertEquals("VARSITY", varsityWrist.sizePreset)
+        assertEquals(342f, varsityWrist.widthPoints)
+        assertEquals(198f, varsityWrist.heightPoints)
+        // Rotating seriesSeed changes every 3-digit call number cleanly
+        assertNotEquals(
+            youthWrist.windows[0].rows[0][0].codeNumber,
+            varsityWrist.windows[0].rows[0][0].codeNumber,
+        )
+
+        // 2. Bleacher-Friendly Grandparent & Family Spotter Name Formatter (Zero Full Last Names)
+        assertEquals("Chase G.", ScoreEngine.formatBleacherSafePlayerName("Chase Michael Geist"))
+        assertEquals("Aubree G.", ScoreEngine.formatBleacherSafePlayerName("  Aubree   Geist "))
+        assertEquals("Ichiro", ScoreEngine.formatBleacherSafePlayerName("Ichiro"))
+
+        // 3. Procedural Ballpark Organ Synth Riffs (Deterministic Non-Zero PCM Audio Waveforms)
+        listOf("charge", "lets_go_cadence", "rally_chords", "walk_off_fanfare").forEach { riffKey ->
+            val pcm = com.chadgeist.diamondscorekeeper.util.BallparkDjController.synthesizeRiffPcmSamples(riffKey, sampleRate = 8000)
+            assertTrue("Expected >8000 samples for $riffKey", pcm.size > 8000)
+            assertTrue("Expected audible non-zero organ amplitude for $riffKey", pcm.any { kotlin.math.abs(it.toInt()) > 4000 })
+        }
+
+        // 4. CCMA Private First-Aid Log & Default Exclusion from Shareable .dskbackup Exports
+        val firstAid = com.chadgeist.diamondscorekeeper.domain.PrivateFirstAidIncidentEntry(
+            id = "fa_101",
+            dateIso = "2026-07-18",
+            teamId = "tm_frn",
+            teamShort = "FRN",
+            playerId = "FRN_p2",
+            playerNumber = "7",
+            playerName = "Player Two",
+            category = "Concussion-Symptom Removal",
+            inningOrContext = "Top 4 Foul Tip to Mask",
+            clinicalActionTaken = "Removed immediately, shaded bench evaluation, parent notified",
+            removedFromPlay = true,
+            concussionHoldActive = true,
+            parentNotified = true,
+            clearedReturnDate = "",
+        )
+        assertTrue(firstAid.isActiveHold)
+        val restoredFa = com.chadgeist.diamondscorekeeper.domain.PrivateFirstAidIncidentEntry.fromJson(firstAid.toJson())
+        assertTrue(restoredFa.isActiveHold)
+        assertFalse(restoredFa.copy(clearedReturnDate = "2026-07-25").isActiveHold)
+
+        val settingsWithFirstAid = listOf(
+            com.chadgeist.diamondscorekeeper.data.SettingEntity("theme_mode", "dark"),
+            com.chadgeist.diamondscorekeeper.data.SettingEntity(
+                "private_first_aid_logs_json",
+                org.json.JSONArray().put(firstAid.toJson()).toString(),
+            ),
+        )
+        val publicVaultJson = com.chadgeist.diamondscorekeeper.util.VaultBackupManager.encodeFullVaultJson(
+            teams = emptyList(),
+            games = emptyList(),
+            settings = settingsWithFirstAid, // includePrivateFirstAid defaults to false!
+        )
+        val decodedPublic = com.chadgeist.diamondscorekeeper.util.VaultBackupManager.decodeFullVaultJson(publicVaultJson).getOrThrow()
+        assertEquals(1, decodedPublic.settings.size)
+        assertTrue(decodedPublic.settings.none { it.key == "private_first_aid_logs_json" })
+
+        val explicitFullJson = com.chadgeist.diamondscorekeeper.util.VaultBackupManager.encodeFullVaultJson(
+            teams = emptyList(),
+            games = emptyList(),
+            settings = settingsWithFirstAid,
+            includePrivateFirstAid = true,
+        )
+        val decodedExplicit = com.chadgeist.diamondscorekeeper.util.VaultBackupManager.decodeFullVaultJson(explicitFullJson).getOrThrow()
+        assertEquals(2, decodedExplicit.settings.size)
+
+        // 5. 4 Broadcast Scorebug Visual Themes Normalization
+        assertEquals("emerald_classic", com.chadgeist.diamondscorekeeper.domain.BroadcastScorebugSkin.normalize(null))
+        assertEquals("retro_1980s", com.chadgeist.diamondscorekeeper.domain.BroadcastScorebugSkin.normalize("RETRO_1980S"))
+        assertEquals("varsity_network", com.chadgeist.diamondscorekeeper.domain.BroadcastScorebugSkin.normalize("varsity_network"))
+        assertEquals("compact_pill", com.chadgeist.diamondscorekeeper.domain.BroadcastScorebugSkin.normalize("compact_pill"))
+        assertEquals(4, com.chadgeist.diamondscorekeeper.domain.BroadcastScorebugSkin.ALL_SKINS.size)
+
+        // 6. Unearned-Run & "Extra Pitches Cost by Errors" Arm-Protection Audit
+        // Top 1: Home starter records 2 quick outs (2 pitches), then E6 (ROE) on 1 pitch (cleanTheoreticalOuts == 3!).
+        // Next two batters see 5 pitches (HR scoring 2 unearned runs!) + 4 pitches (strikeout ending the half-inning) = 9 extra pitches!
+        val errorTaxGame = GameModel(
+            id = "g_wave4_audit",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = rules,
+            date = "2026-07-18",
+            away = awaySide,
+            home = homeSide,
+            events = listOf(
+                // Out 1 (1 pitch)
+                GameEvent(type = "PLAY", code = "GO", notation = "6-3", batterOut = true, pitchesAdded = 1),
+                // Out 2 (1 pitch)
+                GameEvent(type = "PLAY", code = "FO", notation = "F8", batterOut = true, pitchesAdded = 1),
+                // Would-be Out 3 dropped/booted at SS (1 pitch -> cleanTheoreticalOuts reaches 3 while actual outs stay 2!)
+                GameEvent(type = "PLAY", code = "ROE", notation = "E6", batterTo = 1, pitchesAdded = 1),
+                // Batter 4: 4 pitches + 1 in-play HR pitch = 5 extra pitches, scoring R1 + Batter (2 unearned runs after 3rd clean out!)
+                GameEvent(type = "PITCH", call = "BALL"),
+                GameEvent(type = "PITCH", call = "CALLED_STRIKE"),
+                GameEvent(type = "PITCH", call = "FOUL"),
+                GameEvent(type = "PITCH", call = "BALL"),
+                GameEvent(
+                    type = "PLAY",
+                    code = "HR",
+                    notation = "HR",
+                    batterTo = 4,
+                    pitchesAdded = 1,
+                    runnerMoves = listOf(com.chadgeist.diamondscorekeeper.domain.RunnerMove(from = 1, to = 4, scored = true, rbi = true)),
+                ),
+                // Batter 5: 3 pitches + 3rd-strike K = 4 more extra pitches (total 9 extra pitches after 3rd clean out!)
+                GameEvent(type = "PITCH", call = "CALLED_STRIKE"),
+                GameEvent(type = "PITCH", call = "SWINGING_STRIKE"),
+                GameEvent(type = "PITCH", call = "BALL"),
+                GameEvent(type = "PLAY", code = "K", notation = "K", batterOut = true, pitchesAdded = 1),
+            ),
+        )
+        val armAudit = ScoreEngine.computeErrorExtraPitchesAudit(errorTaxGame)
+        val homePitcherAudit = armAudit.homeRows.first()
+        assertEquals(12, homePitcherAudit.officialPitches) // 3 clean pitches + 9 extra error-extended pitches
+        assertEquals(9, homePitcherAudit.extraPitchesAfterErrors)
+        assertEquals(3, homePitcherAudit.cleanBaselinePitches)
+        assertEquals(1, homePitcherAudit.errorExtendedInnings)
+        assertEquals(2, homePitcherAudit.unearnedRunsAfterThirdCleanOut)
+        assertEquals(2, homePitcherAudit.unearnedRuns)
+        assertEquals(0, homePitcherAudit.earnedRuns)
+        assertEquals(9, armAudit.totalExtraPitchesInGame)
+    }
 }

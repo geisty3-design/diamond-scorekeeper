@@ -1,5 +1,6 @@
 package com.chadgeist.diamondscorekeeper.util
 
+import com.chadgeist.diamondscorekeeper.domain.BroadcastScorebugSkin
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
 import com.chadgeist.diamondscorekeeper.domain.GameModel
 import org.json.JSONArray
@@ -35,6 +36,9 @@ object LocalStadiumTvServer {
     val isRunning: Boolean
         get() = serverSocket != null && serverSocket?.isClosed == false && boundPort > 0
 
+    @Volatile
+    var activeBroadcastSkin: String = BroadcastScorebugSkin.EMERALD_CLASSIC
+
     private val latestJsonRef = AtomicReference(buildIdleJson())
     private var acceptThread: Thread? = null
     private var workerPool = Executors.newCachedThreadPool()
@@ -64,9 +68,14 @@ object LocalStadiumTvServer {
         put("innings", JSONArray())
         put("log", JSONArray())
         put("fplays", JSONArray())
+        put("skin", activeBroadcastSkin)
     }.toString()
 
-    fun buildTvLiveJson(game: GameModel, st: DerivedGameState): String {
+    fun buildTvLiveJson(
+        game: GameModel,
+        st: DerivedGameState,
+        skin: String = activeBroadcastSkin,
+    ): String {
         val base = GamedayCastPublisher.buildFullCastJson(game, st)
         val totalCols = max(st.maxInning, st.regInnings)
         val innArr = JSONArray()
@@ -90,12 +99,18 @@ object LocalStadiumTvServer {
             )
         }
         base.put("innings", innArr)
+        base.put("skin", BroadcastScorebugSkin.normalize(skin))
         base.put("ok", true)
         return base.toString()
     }
 
-    fun updateLiveSnapshot(game: GameModel, st: DerivedGameState) {
-        latestJsonRef.set(buildTvLiveJson(game, st))
+    fun updateLiveSnapshot(
+        game: GameModel,
+        st: DerivedGameState,
+        skin: String = activeBroadcastSkin,
+    ) {
+        activeBroadcastSkin = BroadcastScorebugSkin.normalize(skin)
+        latestJsonRef.set(buildTvLiveJson(game, st, activeBroadcastSkin))
     }
 
     @Synchronized
@@ -308,6 +323,28 @@ object LocalStadiumTvServer {
   .bulb { display: inline-block; width: 16px; height: 16px; border-radius: 50%; margin-left: 5px; background: rgba(255,255,255,0.18); }
   .match-big { font-size: 1.45rem; font-weight: 800; margin-bottom: 8px; }
   .play-item { padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.1); font-size: 1.02rem; }
+  body[data-skin="retro_1980s"] {
+    font-family: "Courier New", Consolas, monospace;
+    background: linear-gradient(180deg, #06133B 0%, #030920 100%);
+  }
+  body[data-skin="retro_1980s"] .board, body[data-skin="retro_1980s"] .panel {
+    background: #0B1E5B; border: 3px solid #FFE600; border-radius: 4px;
+  }
+  body[data-skin="retro_1980s"] .pill { background: #FFE600; color: #06133B; border-radius: 4px; }
+  body[data-skin="retro_1980s"] .big-runs, body[data-skin="retro_1980s"] .rhe, body[data-skin="retro_1980s"] .panel-title { color: #FFE600; }
+  body[data-skin="varsity_network"] {
+    background: linear-gradient(180deg, #E2E8F0 0%, #CBD5E1 100%); color: #0F172A;
+  }
+  body[data-skin="varsity_network"] .board, body[data-skin="varsity_network"] .panel {
+    background: #FFFFFF; border: 2px solid #1E293B; color: #0F172A; border-radius: 14px;
+  }
+  body[data-skin="varsity_network"] .meta, body[data-skin="varsity_network"] .team-sub, body[data-skin="varsity_network"] table.linescore th { color: #334155; }
+  body[data-skin="varsity_network"] .big-runs, body[data-skin="varsity_network"] .rhe, body[data-skin="varsity_network"] .panel-title { color: #B91C1C; }
+  body[data-skin="varsity_network"] .crest { color: #FFFFFF; }
+  body[data-skin="varsity_network"] .fs-btn { background: #0F172A; color: #FFFFFF; }
+  body[data-skin="compact_pill"] .lower { display: none; }
+  body[data-skin="compact_pill"] .board { border-radius: 999px; padding: 16px 34px; }
+  body[data-skin="compact_pill"] table.linescore { display: none; }
 </style>
 </head>
 <body>
@@ -316,7 +353,16 @@ object LocalStadiumTvServer {
       <span class="pill" id="tv-status">▲ TOP 1</span>
       <span class="meta" id="tv-meta">Diamond Local Wi-Fi Stadium TV • Offline Ready</span>
     </div>
-    <button class="fs-btn" onclick="document.documentElement.requestFullscreen?.()">⛶ Fullscreen TV</button>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <select id="skin-override" class="fs-btn" onchange="applySkin()">
+        <option value="auto">🎨 Sync Phone Skin</option>
+        <option value="emerald_classic">Emerald Classic</option>
+        <option value="retro_1980s">1980s Retro Cable</option>
+        <option value="varsity_network">Varsity Network</option>
+        <option value="compact_pill">Compact Corner Pill</option>
+      </select>
+      <button class="fs-btn" onclick="document.documentElement.requestFullscreen?.()">⛶ Fullscreen TV</button>
+    </div>
   </div>
 
   <div class="board">
@@ -365,11 +411,18 @@ object LocalStadiumTvServer {
 <script>
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function bulbs(n,tot,col){let h='';for(let i=0;i<tot;i++)h+='<span class="bulb" style="background:'+(i<n?col:'rgba(255,255,255,0.18)')+'"></span>';return h;}
+let serverSkin='emerald_classic';
+function applySkin(){
+  const sel=document.getElementById('skin-override').value;
+  document.body.setAttribute('data-skin', sel==='auto'?(serverSkin||'emerald_classic'):sel);
+}
 async function poll(){
   try{
     const res=await fetch('/api/live',{cache:'no-store'});
     if(!res.ok)return;
     const s=await res.json();
+    serverSkin=s.skin||'emerald_classic';
+    applySkin();
     document.getElementById('tv-status').textContent=s.over?(s.rsn||'FINAL').toUpperCase():((s.hlf==='top'?'▲ TOP ':'▼ BOT ')+(s.inn||1));
     const meta=[s.loc,s.tag,s.wx].filter(Boolean).join(' • ');
     document.getElementById('tv-meta').textContent=meta||'Diamond Local Wi-Fi Stadium TV • Live';

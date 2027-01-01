@@ -90,6 +90,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.chadgeist.diamondscorekeeper.domain.BroadcastScorebugSkin
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
@@ -142,6 +143,8 @@ private data class RemoteFenceScoreSnap(
 fun ScorebugCameraSheet(
     st: DerivedGameState,
     gameId: String = "",
+    broadcastSkin: String = BroadcastScorebugSkin.EMERALD_CLASSIC,
+    onSelectBroadcastSkin: (String) -> Unit = {},
     bookmarks: List<HighlightBookmarkEntry> = emptyList(),
     onAddBookmark: (HighlightBookmarkEntry) -> Unit = {},
     onDismiss: () -> Unit,
@@ -318,12 +321,49 @@ fun ScorebugCameraSheet(
                     verticalAlignment = Alignment.Top,
                 ) {
                     // Authentic TV Broadcast Scorebug Box (Local or Linked Dugout Channel)
-                    TvBroadcastScorebugOverlay(st = st, remote = remoteSnap)
+                    val normSkin = BroadcastScorebugSkin.normalize(broadcastSkin)
+                    val cycleNextSkin = {
+                        val codes = BroadcastScorebugSkin.ALL_SKINS.map { it.first }
+                        val idx = codes.indexOf(normSkin).coerceAtLeast(0)
+                        val nextCode = codes[(idx + 1) % codes.size]
+                        onSelectBroadcastSkin(nextCode)
+                        val nextTitle = BroadcastScorebugSkin.ALL_SKINS.first { it.first == nextCode }.second
+                        onToast("Scorebug Theme: $nextTitle")
+                    }
+                    TvBroadcastScorebugOverlay(
+                        st = st,
+                        remote = remoteSnap,
+                        skin = normSkin,
+                        onCycleSkin = cycleNextSkin,
+                    )
 
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    tap()
+                                    cycleNextSkin()
+                                },
+                        ) {
+                            Text(
+                                text = when (normSkin) {
+                                    BroadcastScorebugSkin.RETRO_1980S_CABLE -> "📺 '80s Retro"
+                                    BroadcastScorebugSkin.VARSITY_NETWORK -> "🏟 Varsity"
+                                    BroadcastScorebugSkin.COMPACT_CORNER_PILL -> "💊 Compact"
+                                    else -> "🎨 Emerald"
+                                },
+                                color = Gold400,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
                         if (isRecording) {
                             Surface(
                                 shape = CircleShape,
@@ -623,7 +663,13 @@ fun ScorebugCameraSheet(
                                 tap()
                                 val frame = previewView.bitmap
                                 if (frame != null) {
-                                    captureAndShareCompositeScorebugPhoto(context, frame, st, onToast)
+                                    captureAndShareCompositeScorebugPhoto(
+                                        context = context,
+                                        cameraFrame = frame,
+                                        st = st,
+                                        skin = BroadcastScorebugSkin.normalize(broadcastSkin),
+                                        onToast = onToast,
+                                    )
                                 } else {
                                     onToast("Camera preview warming up — tap again in a moment")
                                 }
@@ -763,6 +809,8 @@ fun ScorebugCameraSheet(
 private fun TvBroadcastScorebugOverlay(
     st: DerivedGameState,
     remote: RemoteFenceScoreSnap? = null,
+    skin: String = BroadcastScorebugSkin.EMERALD_CLASSIC,
+    onCycleSkin: () -> Unit = {},
 ) {
     val awayShort = remote?.awayShort ?: st.away.shortName
     val homeShort = remote?.homeShort ?: st.home.shortName
@@ -780,13 +828,101 @@ private fun TvBroadcastScorebugOverlay(
     val occ2 = remote?.b2 ?: (st.bases[2] != null)
     val occ3 = remote?.b3 ?: (st.bases[3] != null)
 
+    if (skin == BroadcastScorebugSkin.COMPACT_CORNER_PILL) {
+        Surface(
+            shape = CircleShape,
+            color = Color(0xE6081510),
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .border(1.2.dp, Gold400.copy(alpha = 0.75f), CircleShape)
+                .clip(CircleShape)
+                .clickable { onCycleSkin() },
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("$awayShort $awayRuns", color = Color.White, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                Text("•", color = Gold400, fontWeight = FontWeight.Bold)
+                Text("$homeShort $homeRuns", color = Color.White, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                Text(
+                    text = if (isOver) "FINAL" else "${if (half == "top") "▲" else "▼"}$inning",
+                    color = Gold400,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 12.sp,
+                )
+                ComposeCanvas(modifier = Modifier.size(22.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    listOf(
+                        occ1 to Offset(w * 0.78f, h * 0.54f),
+                        occ2 to Offset(w * 0.50f, h * 0.22f),
+                        occ3 to Offset(w * 0.22f, h * 0.54f),
+                    ).forEach { (occ, pt) ->
+                        rotate(45f, pt) {
+                            drawRect(
+                                color = if (occ) Gold400 else Color.White.copy(alpha = 0.30f),
+                                topLeft = Offset(pt.x - 3.5f, pt.y - 3.5f),
+                                size = Size(7f, 7f),
+                            )
+                        }
+                    }
+                }
+                Text("$balls-$strikes • ${outs}O", color = Turf100, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+            }
+        }
+        return
+    }
+
+    val isRetro = skin == BroadcastScorebugSkin.RETRO_1980S_CABLE
+    val isVarsity = skin == BroadcastScorebugSkin.VARSITY_NETWORK
+    val shape = when {
+        isRetro -> RoundedCornerShape(3.dp)
+        isVarsity -> RoundedCornerShape(10.dp)
+        else -> RoundedCornerShape(16.dp)
+    }
+    val cardBg = when {
+        isRetro -> Color(0xF00B1E5B)
+        isVarsity -> Color(0xF5F8FAFC)
+        else -> Turf950.copy(alpha = 0.88f)
+    }
+    val borderCol = when {
+        isRetro -> Color(0xFFFFE600)
+        isVarsity -> Color(0xFF1E293B)
+        else -> Gold400.copy(alpha = 0.55f)
+    }
+    val mainTextCol = if (isVarsity) Color(0xFF0F172A) else Color.White
+    val accentCol = when {
+        isRetro -> Color(0xFFFFE600)
+        isVarsity -> Color(0xFFB91C1C)
+        else -> Gold400
+    }
+    val subTextCol = when {
+        isRetro -> Color(0xFFBAE6FD)
+        isVarsity -> Color(0xFF334155)
+        else -> Turf100
+    }
+    val emptyBaseCol = if (isVarsity) Color(0xFF94A3B8) else Color.White.copy(alpha = 0.28f)
+
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Turf950.copy(alpha = 0.88f),
+        shape = shape,
+        color = cardBg,
         shadowElevation = 8.dp,
-        modifier = Modifier.border(1.dp, Gold400.copy(alpha = 0.55f), RoundedCornerShape(16.dp)),
+        modifier = Modifier
+            .border(if (isRetro) 2.dp else 1.2.dp, borderCol, shape)
+            .clip(shape)
+            .clickable { onCycleSkin() },
     ) {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (isRetro) {
+                Text(
+                    text = "CABLE SPORTSVISION • LIVE",
+                    color = Color(0xFFFFE600),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Black,
+                )
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -797,12 +933,14 @@ private fun TvBroadcastScorebugOverlay(
                         runs = awayRuns,
                         teamColor = awayCol,
                         isBatting = !isOver && half == "top",
+                        runTextColor = if (!isOver && half == "top") accentCol else mainTextCol,
                     )
                     ScorebugTeamStrip(
                         shortName = homeShort,
                         runs = homeRuns,
                         teamColor = homeCol,
                         isBatting = !isOver && half != "top",
+                        runTextColor = if (!isOver && half != "top") accentCol else mainTextCol,
                     )
                 }
 
@@ -817,7 +955,7 @@ private fun TvBroadcastScorebugOverlay(
                     pts.forEach { (occ, pt) ->
                         rotate(45f, pt) {
                             drawRect(
-                                color = if (occ) Gold400 else Color.White.copy(alpha = 0.28f),
+                                color = if (occ) accentCol else emptyBaseCol,
                                 topLeft = Offset(pt.x - 5.5f, pt.y - 5.5f),
                                 size = Size(11f, 11f),
                             )
@@ -828,19 +966,19 @@ private fun TvBroadcastScorebugOverlay(
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = if (isOver) "FINAL" else "${if (half == "top") "▲" else "▼"} $inning",
-                        color = Gold400,
+                        color = accentCol,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 13.sp,
                     )
                     Text(
                         text = "$balls-$strikes • $outs OUT",
-                        color = Color.White,
+                        color = mainTextCol,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp,
                     )
                     if (remote == null) {
                         val pCnt = st.currentPitcherStats?.pitches ?: 0
-                        Text(text = "P: $pCnt", color = Turf100, fontSize = 10.sp)
+                        Text(text = "P: $pCnt", color = subTextCol, fontSize = 10.sp)
                     }
                 }
             }
@@ -858,7 +996,7 @@ private fun TvBroadcastScorebugOverlay(
             if (batTxt.isNotBlank() || pitTxt.isNotBlank()) {
                 Text(
                     text = listOf(batTxt, pitTxt).filter { it.isNotBlank() }.joinToString("  •  "),
-                    color = Turf100,
+                    color = subTextCol,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -890,6 +1028,7 @@ private fun ScorebugTeamStrip(
     runs: Int,
     teamColor: Color,
     isBatting: Boolean,
+    runTextColor: Color = if (isBatting) Gold400 else Color.White,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -912,7 +1051,7 @@ private fun ScorebugTeamStrip(
         }
         Text(
             text = runs.toString(),
-            color = if (isBatting) Gold400 else Color.White,
+            color = runTextColor,
             fontSize = 14.sp,
             fontWeight = FontWeight.ExtraBold,
             modifier = Modifier.width(22.dp),
@@ -951,81 +1090,111 @@ private fun captureAndShareCompositeScorebugPhoto(
     context: Context,
     cameraFrame: Bitmap,
     st: DerivedGameState,
+    skin: String = BroadcastScorebugSkin.EMERALD_CLASSIC,
     onToast: (String) -> Unit,
 ) {
     runCatching {
         val outBmp = cameraFrame.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(outBmp)
         val scale = (outBmp.width / 1080f).coerceAtLeast(0.65f)
+        val isRetro = skin == BroadcastScorebugSkin.RETRO_1980S_CABLE
+        val isVarsity = skin == BroadcastScorebugSkin.VARSITY_NETWORK
+        val isCompact = skin == BroadcastScorebugSkin.COMPACT_CORNER_PILL
 
         val pad = 34f * scale
-        val bugW = 470f * scale
-        val bugH = 165f * scale
+        val bugW = (if (isCompact) 540f else 470f) * scale
+        val bugH = (if (isCompact) 76f else 165f) * scale
         val rect = RectF(pad, pad, pad + bugW, pad + bugH)
+        val corner = when {
+            isRetro -> 6f * scale
+            isCompact -> 38f * scale
+            else -> 24f * scale
+        }
 
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.argb(232, 7, 22, 16)
+            color = when {
+                isRetro -> android.graphics.Color.argb(242, 11, 30, 91)
+                isVarsity -> android.graphics.Color.argb(245, 248, 250, 252)
+                else -> android.graphics.Color.argb(232, 7, 22, 16)
+            }
+        }
+        val accentInt = when {
+            isRetro -> android.graphics.Color.rgb(255, 230, 0)
+            isVarsity -> android.graphics.Color.rgb(185, 28, 28)
+            else -> Gold400.toArgb()
         }
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Gold400.toArgb()
+            color = if (isVarsity) android.graphics.Color.rgb(30, 41, 59) else accentInt
             style = Paint.Style.STROKE
-            strokeWidth = 3f * scale
+            strokeWidth = (if (isRetro) 4.5f else 3f) * scale
         }
-        canvas.drawRoundRect(rect, 26f * scale, 26f * scale, bgPaint)
-        canvas.drawRoundRect(rect, 26f * scale, 26f * scale, borderPaint)
+        canvas.drawRoundRect(rect, corner, corner, bgPaint)
+        canvas.drawRoundRect(rect, corner, corner, borderPaint)
 
         val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            color = if (isVarsity) android.graphics.Color.rgb(15, 23, 42) else android.graphics.Color.WHITE
+            typeface = Typeface.create(if (isRetro) Typeface.MONOSPACE else Typeface.DEFAULT, Typeface.BOLD)
             textSize = 30f * scale
         }
         val goldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Gold400.toArgb()
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            color = accentInt
+            typeface = Typeface.create(if (isRetro) Typeface.MONOSPACE else Typeface.DEFAULT, Typeface.BOLD)
             textSize = 28f * scale
         }
-
-        canvas.drawText("${st.away.shortName}  ${st.away.runs}", pad + 24f * scale, pad + 54f * scale, txtPaint)
-        canvas.drawText("${st.home.shortName}  ${st.home.runs}", pad + 24f * scale, pad + 102f * scale, txtPaint)
-
         val innStr = if (st.isOver) "FINAL" else "${if (st.half == "top") "TOP" else "BOT"} ${st.inning}"
-        canvas.drawText(innStr, pad + 235f * scale, pad + 54f * scale, goldPaint)
-        txtPaint.textSize = 24f * scale
-        canvas.drawText("${st.balls}-${st.strikes} • ${st.outs} OUT", pad + 235f * scale, pad + 98f * scale, txtPaint)
-
-        // Base cushions mini graphic
-        val cx = pad + 185f * scale
-        val cy = pad + 72f * scale
-        val d = 14f * scale
-        listOf(
-            1 to (cx + d to cy),
-            2 to (cx to cy - d),
-            3 to (cx - d to cy),
-        ).forEach { (bNum, pt) ->
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (st.bases[bNum] != null) Gold400.toArgb() else android.graphics.Color.argb(90, 255, 255, 255)
-            }
-            val diamond = Path().apply {
-                moveTo(pt.first, pt.second - 8f * scale)
-                lineTo(pt.first + 8f * scale, pt.second)
-                lineTo(pt.first, pt.second + 8f * scale)
-                lineTo(pt.first - 8f * scale, pt.second)
-                close()
-            }
-            canvas.drawPath(diamond, p)
+        if (isCompact) {
+            txtPaint.textSize = 25f * scale
+            canvas.drawText(
+                "${st.away.shortName} ${st.away.runs}  •  ${st.home.shortName} ${st.home.runs}   |   $innStr   |   ${st.balls}-${st.strikes} • ${st.outs} OUT",
+                pad + 24f * scale,
+                pad + 47f * scale,
+                txtPaint,
+            )
+        } else {
+            canvas.drawText("${st.away.shortName}  ${st.away.runs}", pad + 24f * scale, pad + 54f * scale, txtPaint)
+            canvas.drawText("${st.home.shortName}  ${st.home.runs}", pad + 24f * scale, pad + 102f * scale, txtPaint)
+            canvas.drawText(innStr, pad + 235f * scale, pad + 54f * scale, goldPaint)
+            txtPaint.textSize = 24f * scale
+            canvas.drawText("${st.balls}-${st.strikes} • ${st.outs} OUT", pad + 235f * scale, pad + 98f * scale, txtPaint)
         }
 
-        // Batter / Pitcher ticker
-        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Turf100.toArgb()
-            textSize = 20f * scale
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        if (!isCompact) {
+            // Base cushions mini graphic
+            val cx = pad + 185f * scale
+            val cy = pad + 72f * scale
+            val d = 14f * scale
+            listOf(
+                1 to (cx + d to cy),
+                2 to (cx to cy - d),
+                3 to (cx - d to cy),
+            ).forEach { (bNum, pt) ->
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = if (st.bases[bNum] != null) accentInt
+                    else if (isVarsity) android.graphics.Color.rgb(148, 163, 184)
+                    else android.graphics.Color.argb(90, 255, 255, 255)
+                }
+                val diamond = Path().apply {
+                    moveTo(pt.first, pt.second - 8f * scale)
+                    lineTo(pt.first + 8f * scale, pt.second)
+                    lineTo(pt.first, pt.second + 8f * scale)
+                    lineTo(pt.first - 8f * scale, pt.second)
+                    close()
+                }
+                canvas.drawPath(diamond, p)
+            }
+
+            // Batter / Pitcher ticker
+            val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (isVarsity) android.graphics.Color.rgb(51, 65, 85) else Turf100.toArgb()
+                textSize = 20f * scale
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+            }
+            val ticker = buildString {
+                st.currentBatter?.let { append("AB: #${it.number} ${it.name.substringAfterLast(' ')}   ") }
+                st.currentPitcher?.let { append("P: #${it.number} ${it.name.substringAfterLast(' ')} (${st.currentPitcherStats?.pitches ?: 0}P)") }
+            }
+            canvas.drawText(ticker, pad + 24f * scale, pad + 144f * scale, subPaint)
         }
-        val ticker = buildString {
-            st.currentBatter?.let { append("AB: #${it.number} ${it.name.substringAfterLast(' ')}   ") }
-            st.currentPitcher?.let { append("P: #${it.number} ${it.name.substringAfterLast(' ')} (${st.currentPitcherStats?.pitches ?: 0}P)") }
-        }
-        canvas.drawText(ticker, pad + 24f * scale, pad + 144f * scale, subPaint)
 
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val file = File(dir, "Diamond_BroadcastCam_${System.currentTimeMillis()}.png")
