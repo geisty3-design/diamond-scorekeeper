@@ -10170,14 +10170,14 @@ object ScoreEngine {
                 }
             }
             meritRecords.forEach { mb ->
-                val mHay = "${mb.scoutFirstName} ${mb.badgeName} ${mb.troopOrUnit} merit badge scout frontier"
+                val mHay = "${mb.scoutName} ${mb.badgeType} ${mb.unitLabel} ${mb.counselorNotes} merit badge scout frontier"
                 if (matchesTokens(mHay)) {
                     results.add(
                         81 to QuickJumpResultItem(
                             id = "merit_${mb.id}",
                             category = "MERIT",
-                            title = "⚜ ${mb.badgeName} Merit Badge — ${mb.scoutFirstName}",
-                            subtitle = "Frontier District • ${mb.troopOrUnit.ifBlank { "Unit" }}",
+                            title = "⚜ ${mb.badgeType} Merit Badge — ${mb.scoutName}",
+                            subtitle = "Frontier District • ${mb.unitLabel.ifBlank { "Unit" }}",
                             actionKey = "OPEN_TAB:TEAMS",
                             targetId = mb.id,
                         )
@@ -10231,7 +10231,6 @@ object ScoreEngine {
                     colorHex = if (shortCode == awayShort) "#1E3A8A" else "#183829",
                     roster = slots,
                     lineup = slots,
-                    startingPitcherId = "${shortCode}_w1",
                     defense = defMap,
                 )
             }
@@ -10325,20 +10324,18 @@ object ScoreEngine {
                     val defSide = if (prevDerived.defenseKey == "away") working.away else working.home
                     val curPid = prevDerived.currentPitcher?.playerId
                     val nextArm = defSide.roster.firstOrNull { it.playerId != curPid && it.playerId !in prevDerived.defense.pitcherOrder }
-                        ?: LineupSlot(
-                            playerId = "${defSide.shortName}_rel_${appliedCount + 1}",
-                            number = "${90 + appliedCount}",
-                            name = "${defSide.shortName} Reliever",
-                            age = 12,
-                            startPos = "P",
-                            primaryPos = "P",
+                        ?: defSide.roster.firstOrNull { it.playerId != curPid }
+                    if (nextArm != null) {
+                        val nextDefMap = prevDerived.defense.defense.toMutableMap().apply {
+                            put("P", nextArm.playerId)
+                        }
+                        GameEvent(
+                            type = "DEF_SUB",
+                            side = prevDerived.defenseKey,
+                            defenseMap = nextDefMap,
+                            note = widTag,
                         )
-                    GameEvent(
-                        type = "PITCHER_CHANGE",
-                        side = prevDerived.defenseKey,
-                        pitcher = nextArm,
-                        note = widTag,
-                    )
+                    } else null
                 }
                 "BOOTH" -> GameEvent(
                     type = "BOOTH_ADJUST",

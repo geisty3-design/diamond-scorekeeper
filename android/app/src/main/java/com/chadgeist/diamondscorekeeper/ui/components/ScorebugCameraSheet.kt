@@ -184,7 +184,7 @@ fun ScorebugCameraSheet(
     var cam2Bitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var cam2Live by remember { mutableStateOf(false) }
     var cam2PairUrls by remember {
-        mutableStateOf(
+        mutableStateOf<List<String>>(
             if (LocalStadiumTvServer.isRunning) {
                 LocalStadiumTvServer.detectLocalLanUrls().map { "$it/cam2" }
             } else emptyList()
