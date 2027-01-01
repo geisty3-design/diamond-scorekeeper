@@ -11,7 +11,9 @@ import com.chadgeist.diamondscorekeeper.data.SeedData
 import com.chadgeist.diamondscorekeeper.data.SettingEntity
 import com.chadgeist.diamondscorekeeper.data.TeamEntity
 import com.chadgeist.diamondscorekeeper.domain.AgePitchMax
+import com.chadgeist.diamondscorekeeper.domain.BallparkDimensionsCatalog
 import com.chadgeist.diamondscorekeeper.domain.BallparkPassportVisit
+import com.chadgeist.diamondscorekeeper.domain.StarredProspectWatchEntry
 import com.chadgeist.diamondscorekeeper.domain.BracketMatchupNode
 import com.chadgeist.diamondscorekeeper.domain.BullpenSessionLog
 import com.chadgeist.diamondscorekeeper.domain.CageHittingSessionLog
@@ -47,13 +49,16 @@ import com.chadgeist.diamondscorekeeper.network.BallparkWeatherClient
 import com.chadgeist.diamondscorekeeper.network.BallparkWeatherSnapshot
 import com.chadgeist.diamondscorekeeper.network.MlbDirectoryClub
 import com.chadgeist.diamondscorekeeper.network.MlbStatsClient
+import com.chadgeist.diamondscorekeeper.network.PinnedOfflineProBoxScore
 import com.chadgeist.diamondscorekeeper.network.ProClubRosterStatusReport
 import com.chadgeist.diamondscorekeeper.network.ProDivisionStandings
 import com.chadgeist.diamondscorekeeper.network.ProFarmStandoutPlayer
 import com.chadgeist.diamondscorekeeper.network.ProGameCenterDetail
 import com.chadgeist.diamondscorekeeper.network.ProOrgUnifiedLeaders
 import com.chadgeist.diamondscorekeeper.network.ProPlayerProfileDetail
+import com.chadgeist.diamondscorekeeper.network.ProPostseasonBracket
 import com.chadgeist.diamondscorekeeper.network.ProProbableMatchupPreview
+import com.chadgeist.diamondscorekeeper.network.ProProspectWatchLiveLine
 import com.chadgeist.diamondscorekeeper.network.ProStatLeaderCategory
 import com.chadgeist.diamondscorekeeper.network.ProTransactionItem
 import com.chadgeist.diamondscorekeeper.network.ReleaseUpdateInfo
@@ -223,6 +228,15 @@ data class DiamondUiState(
     val lastVaultCompactionNote: String = "",
     val activeClassicReplay: ClassicMlbReplayGame? = null,
     val isLoadingClassicReplay: Boolean = false,
+    // v27.3.0 Phase II Wave 3: Quad-Box 2x2 Live Scoreboard, Starred Prospect Watchlist, Postseason Bracket & Offline Pinned Pro Box Scores
+    val quadBoxGamePks: List<Long> = emptyList(),
+    val quadBoxLiveDetails: Map<Long, ProGameCenterDetail> = emptyMap(),
+    val starredProspectWatchlist: List<StarredProspectWatchEntry> = emptyList(),
+    val prospectWatchLiveLines: List<ProProspectWatchLiveLine> = emptyList(),
+    val isLoadingProspectWatch: Boolean = false,
+    val proPostseasonBracket: ProPostseasonBracket? = null,
+    val isLoadingPostseasonBracket: Boolean = false,
+    val pinnedOfflineProBoxes: List<PinnedOfflineProBoxScore> = emptyList(),
     val requestOpenRulebookSheet: Boolean = false,
     val connectedWatches: List<String> = emptyList(),
     val pairedWatchVersion: String = "",
@@ -331,6 +345,14 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                 val decodedVolunteerRosters = decodeVolunteerRostersJson(settingsMap["volunteer_rosters_json"])
                 val decodedEquipmentItems = decodeEquipmentItemsJson(settingsMap["equipment_inventory_json"])
                 val decodedProAlerts = ProAlertPrefs.fromJson(settingsMap["pro_alert_prefs_json"])
+                val decodedQuadPks = settingsMap["quad_box_game_pks"]
+                    ?.split(",")
+                    ?.mapNotNull { it.trim().toLongOrNull()?.takeIf { pk -> pk > 0L } }
+                    ?.distinct()
+                    ?.take(4)
+                    .orEmpty()
+                val decodedProspectWatch = decodeStarredProspectsJson(settingsMap["starred_prospects_json"])
+                val decodedPinnedBoxes = decodePinnedOfflineProBoxesJson(settingsMap["pinned_offline_pro_boxes_json"])
 
                 _state.update { prev ->
                     prev.copy(
@@ -368,6 +390,9 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         volunteerRosters = decodedVolunteerRosters,
                         equipmentItems = decodedEquipmentItems,
                         proAlertPrefs = decodedProAlerts,
+                        quadBoxGamePks = decodedQuadPks,
+                        starredProspectWatchlist = decodedProspectWatch,
+                        pinnedOfflineProBoxes = decodedPinnedBoxes,
                         lastStarredAlertWorkerNote = settingsMap["pro_alerts_last_worker_check"]?.substringAfter("|", "").orEmpty(),
                         coPilotHostCode = settingsMap["copilot_host_code"].orEmpty(),
                         batterySaverMode = (settingsMap["battery_saver_mode"] ?: "false") == "true",
@@ -790,6 +815,9 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 WearSyncBridge.updateCachedProSlate(list, _state.value.favoriteMlbIds)
                 WearSyncBridge.pushGameStateToWatch(getApplication(), _state.value.activeDerived, _state.value.pitchRules, _state.value.games)
+                if (_state.value.quadBoxGamePks.isNotEmpty()) {
+                    refreshQuadBoxLiveDetails()
+                }
             }.onFailure { err ->
                 _state.update {
                     it.copy(
@@ -815,9 +843,10 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val (standings, leaders, tx) = withContext(Dispatchers.IO) {
                 val s = MlbStatsClient.fetchMlbStandings().getOrDefault(emptyList())
-                val l = MlbStatsClient.fetchMlbStatLeaders().getOrDefault(emptyList())
+                val awardLeaders = MlbStatsClient.fetchMlbAwardRaceLeaderboards().getOrDefault(emptyList())
+                val rawLeaders = MlbStatsClient.fetchMlbStatLeaders().getOrDefault(emptyList())
                 val t = MlbStatsClient.fetchRecentTransactions().getOrDefault(emptyList())
-                Triple(s, l, t)
+                Triple(s, awardLeaders + rawLeaders, t)
             }
             _state.update {
                 it.copy(
@@ -882,6 +911,9 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                     isLoadingFarmStandouts = false,
                 )
             }
+            if (_state.value.starredProspectWatchlist.isNotEmpty()) {
+                loadStarredProspectWatchlist(force = force)
+            }
         }
     }
 
@@ -921,16 +953,275 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openProGameCenter(gamePk: Long) {
         if (gamePk <= 0L) return
-        _state.update { it.copy(isLoadingProGameCenter = true) }
+        val savedOffline = _state.value.pinnedOfflineProBoxes.find { it.gamePk == gamePk }?.detail
+        _state.update {
+            it.copy(
+                activeProGameCenter = savedOffline ?: it.activeProGameCenter,
+                isLoadingProGameCenter = true,
+            )
+        }
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) { MlbStatsClient.fetchProGameCenter(gamePk) }
             res.onSuccess { detail ->
                 _state.update { it.copy(activeProGameCenter = detail, isLoadingProGameCenter = false) }
             }.onFailure { err ->
                 _state.update { it.copy(isLoadingProGameCenter = false) }
-                showToast("Game Center: ${err.message}")
+                if (savedOffline != null) {
+                    showToast("Opened Offline Vault Box Score (${savedOffline.awayAbbr} @ ${savedOffline.homeAbbr})")
+                } else {
+                    showToast("Game Center: ${err.message}")
+                }
             }
         }
+    }
+
+    // ---- v27.3.0 Phase II Wave 3: Quad-Box 2x2 Live Scoreboard, Prospect Watchlist, Postseason Bracket & Offline Pinned Pro Box Scores ----
+
+    fun toggleQuadBoxGame(gamePk: Long) {
+        if (gamePk <= 0L) return
+        val cur = _state.value.quadBoxGamePks
+        val next = if (gamePk in cur) {
+            cur.filterNot { it == gamePk }
+        } else {
+            (cur + gamePk).distinct().takeLast(4)
+        }
+        _state.update { it.copy(quadBoxGamePks = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("quad_box_game_pks", next.joinToString(",")))
+        }
+        if (gamePk !in cur) {
+            refreshQuadBoxLiveDetails()
+            showToast("Pinned to 2×2 Quad-Box Live Scoreboard (${next.size}/4)")
+        }
+    }
+
+    fun autoFillQuadBoxWithBestFour() {
+        val slate = _state.value.scheduledProGames
+        if (slate.isEmpty()) {
+            showToast("Load a gameday slate first to populate Quad-Box")
+            return
+        }
+        val favs = _state.value.favoriteMlbIds
+        val picked = slate
+            .sortedWith(
+                compareByDescending<ScheduledProGame> { it.isLive && MlbStatsClient.isKeystoneStateProGame(it) }
+                    .thenByDescending { it.isLive && (it.awayMlbId in favs || it.homeMlbId in favs) }
+                    .thenByDescending { it.isLive }
+                    .thenByDescending { MlbStatsClient.isKeystoneStateProGame(it) }
+                    .thenByDescending { it.awayMlbId in favs || it.homeMlbId in favs }
+            )
+            .take(4)
+            .map { it.gamePk }
+        _state.update { it.copy(quadBoxGamePks = picked) }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("quad_box_game_pks", picked.joinToString(",")))
+        }
+        refreshQuadBoxLiveDetails()
+        showToast("Loaded ${picked.size} games into 2×2 Quad-Box Live Scoreboard!")
+    }
+
+    fun clearQuadBox() {
+        _state.update { it.copy(quadBoxGamePks = emptyList(), quadBoxLiveDetails = emptyMap()) }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("quad_box_game_pks", ""))
+        }
+    }
+
+    fun refreshQuadBoxLiveDetails() {
+        val pks = _state.value.quadBoxGamePks.take(4)
+        if (pks.isEmpty()) return
+        viewModelScope.launch {
+            val fetched = withContext(Dispatchers.IO) {
+                pks.mapNotNull { pk ->
+                    MlbStatsClient.fetchProGameCenter(pk).getOrNull()?.let { pk to it }
+                }.toMap()
+            }
+            if (fetched.isNotEmpty()) {
+                _state.update { prev ->
+                    prev.copy(quadBoxLiveDetails = prev.quadBoxLiveDetails + fetched)
+                }
+            }
+        }
+    }
+
+    private fun decodeStarredProspectsJson(raw: String?): List<StarredProspectWatchEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(StarredProspectWatchEntry::fromJson) }
+        }.getOrDefault(emptyList())
+    }
+
+    fun toggleStarredProspect(
+        prospect: ProFarmStandoutPlayer,
+        parentOrgId: Int = _state.value.selectedFarmOrgId,
+    ) {
+        if (prospect.mlbPersonId <= 0) return
+        val cur = _state.value.starredProspectWatchlist
+        val exists = cur.any { it.mlbPersonId == prospect.mlbPersonId }
+        val next = if (exists) {
+            cur.filterNot { it.mlbPersonId == prospect.mlbPersonId }
+        } else {
+            listOf(
+                StarredProspectWatchEntry(
+                    mlbPersonId = prospect.mlbPersonId,
+                    fullName = prospect.fullName,
+                    pos = prospect.pos,
+                    levelCode = prospect.levelCode,
+                    affiliateAbbr = prospect.affiliateAbbr,
+                    affiliateName = prospect.affiliateName,
+                    parentOrgId = parentOrgId,
+                    colorHex = prospect.colorHex,
+                    addedDate = ScoreEngine.todayIso(),
+                )
+            ) + cur
+        }
+        _state.update {
+            it.copy(
+                starredProspectWatchlist = next,
+                prospectWatchLiveLines = if (exists) it.prospectWatchLiveLines.filterNot { l -> l.entry.mlbPersonId == prospect.mlbPersonId } else it.prospectWatchLiveLines,
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("starred_prospects_json", json))
+        }
+        if (!exists) {
+            loadStarredProspectWatchlist(force = true)
+            showToast("★ Added ${prospect.fullName} (${prospect.affiliateAbbr}) to Prospect Call-Up Watchlist!")
+        } else {
+            showToast("Removed ${prospect.fullName} from Prospect Watchlist")
+        }
+    }
+
+    fun loadStarredProspectWatchlist(force: Boolean = false) {
+        val watch = _state.value.starredProspectWatchlist
+        if (watch.isEmpty()) {
+            _state.update { it.copy(prospectWatchLiveLines = emptyList(), isLoadingProspectWatch = false) }
+            return
+        }
+        if (_state.value.isLoadingProspectWatch && !force) return
+        _state.update { it.copy(isLoadingProspectWatch = true) }
+        val targetDate = _state.value.scheduleDate
+        viewModelScope.launch {
+            val lines = withContext(Dispatchers.IO) {
+                MlbStatsClient.fetchStarredProspectWatchlistLines(watch, targetDate).getOrDefault(emptyList())
+            }
+            _state.update {
+                it.copy(
+                    prospectWatchLiveLines = lines,
+                    isLoadingProspectWatch = false,
+                )
+            }
+        }
+    }
+
+    fun loadPostseasonBracket(force: Boolean = false) {
+        val st = _state.value
+        if (st.isLoadingPostseasonBracket) return
+        if (!force && st.proPostseasonBracket != null) return
+        _state.update { it.copy(isLoadingPostseasonBracket = true) }
+        val targetYear = st.scheduleDate.take(4).toIntOrNull() ?: java.time.LocalDate.now().year
+        viewModelScope.launch {
+            val bracket = withContext(Dispatchers.IO) {
+                MlbStatsClient.fetchMlbPostseasonBracket(targetYear).getOrNull()
+            }
+            _state.update {
+                it.copy(
+                    proPostseasonBracket = bracket,
+                    isLoadingPostseasonBracket = false,
+                )
+            }
+        }
+    }
+
+    private fun decodePinnedOfflineProBoxesJson(raw: String?): List<PinnedOfflineProBoxScore> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(PinnedOfflineProBoxScore::fromJson) }
+        }.getOrDefault(emptyList())
+    }
+
+    fun pinProGameBoxScoreOfflineForever(
+        detail: ProGameCenterDetail,
+        alsoStampPassport: Boolean = true,
+    ) {
+        val existing = _state.value.pinnedOfflineProBoxes.any { it.gamePk == detail.gamePk }
+        if (existing) {
+            unpinOfflineProBoxScore(detail.gamePk)
+            return
+        }
+        val dateStr = detail.dateIso.ifBlank { _state.value.scheduleDate.ifBlank { ScoreEngine.todayIso() } }
+        val scoreSummary = "${detail.awayAbbr} ${detail.awayRuns}, ${detail.homeAbbr} ${detail.homeRuns} (${detail.statusLabel})"
+        val entry = PinnedOfflineProBoxScore(
+            gamePk = detail.gamePk,
+            dateIso = dateStr,
+            venueName = detail.venue,
+            awayAbbr = detail.awayAbbr,
+            homeAbbr = detail.homeAbbr,
+            headlineScore = scoreSummary,
+            pinnedAtIso = ScoreEngine.todayIso(),
+            detail = detail.copy(dateIso = dateStr),
+        )
+        val nextPinned = listOf(entry) + _state.value.pinnedOfflineProBoxes.filterNot { it.gamePk == detail.gamePk }
+        _state.update { it.copy(pinnedOfflineProBoxes = nextPinned) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { nextPinned.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("pinned_offline_pro_boxes_json", json))
+        }
+
+        if (alsoStampPassport) {
+            val matchedWall = BallparkDimensionsCatalog.lookupByVenueOrClub(detail.venue, detail.homeMlbId)
+            val curVisits = _state.value.ballparkPassportVisits
+            val matchedVisit = curVisits.firstOrNull { v ->
+                (matchedWall != null && v.venueId == matchedWall.venueId) ||
+                    (detail.venue.isNotBlank() && v.ballparkName.equals(detail.venue, ignoreCase = true))
+            }
+            if (matchedVisit != null) {
+                val updatedVisit = matchedVisit.copy(
+                    visitedDate = matchedVisit.visitedDate.ifBlank { dateStr },
+                    matchupAndScore = matchedVisit.matchupAndScore.ifBlank { scoreSummary },
+                    pinnedGamePk = detail.gamePk,
+                )
+                val nextVisits = listOf(updatedVisit) + curVisits.filterNot { it.venueId == matchedVisit.venueId }
+                _state.update { it.copy(ballparkPassportVisits = nextVisits) }
+                viewModelScope.launch(Dispatchers.IO) {
+                    val vJson = JSONArray().apply { nextVisits.forEach { put(it.toJson()) } }.toString()
+                    dao.setSetting(SettingEntity("ballpark_passport_json", vJson))
+                }
+            } else if (matchedWall != null) {
+                val levelTag = if (matchedWall.venueId.startsWith("milb_")) "PA MiLB" else "MLB"
+                val newVisit = BallparkPassportVisit(
+                    venueId = matchedWall.venueId,
+                    levelBadge = levelTag,
+                    clubName = matchedWall.clubName,
+                    ballparkName = matchedWall.ballparkName,
+                    cityState = matchedWall.cityState,
+                    visitedDate = dateStr,
+                    matchupAndScore = scoreSummary,
+                    memoryNotes = "Pinned official box score offline forever",
+                    pinnedGamePk = detail.gamePk,
+                )
+                val nextVisits = listOf(newVisit) + curVisits
+                _state.update { it.copy(ballparkPassportVisits = nextVisits) }
+                viewModelScope.launch(Dispatchers.IO) {
+                    val vJson = JSONArray().apply { nextVisits.forEach { put(it.toJson()) } }.toString()
+                    dao.setSetting(SettingEntity("ballpark_passport_json", vJson))
+                }
+            }
+        }
+        showToast("📌 Pinned ${detail.awayAbbr} @ ${detail.homeAbbr} Box Score offline forever in Room SQLite!")
+    }
+
+    fun unpinOfflineProBoxScore(gamePk: Long) {
+        val next = _state.value.pinnedOfflineProBoxes.filterNot { it.gamePk == gamePk }
+        _state.update { it.copy(pinnedOfflineProBoxes = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("pinned_offline_pro_boxes_json", json))
+        }
+        showToast("Removed pinned offline box score")
     }
 
     fun closeProGameCenter() {

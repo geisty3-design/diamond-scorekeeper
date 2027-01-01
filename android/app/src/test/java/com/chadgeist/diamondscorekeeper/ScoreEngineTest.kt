@@ -3328,4 +3328,255 @@ class ScoreEngineTest {
         assertEquals("67%", cageZ6.valueLabel) // 4/6 LD
         assertEquals(2, report.encouragingFocusCues.size)
     }
+
+    @Test
+    fun phase2Wave3_keystoneStateFilter_ballparkWallDimensions_postseasonBracket_awardRaces_prospectWatch_andPinnedOfflineBoxScore() {
+        // 1. Keystone State PA Filter & 3-Tier Grouping (Phillies, Pirates, IronPigs, Curve, Reading, Scranton/WB, Harrisburg, Erie)
+        fun stubProGame(
+            pk: Long,
+            lvl: String,
+            awId: Int,
+            awName: String,
+            awAbbr: String,
+            hmId: Int,
+            hmName: String,
+            hmAbbr: String,
+        ) = com.chadgeist.diamondscorekeeper.network.ScheduledProGame(
+            gamePk = pk,
+            dateIso = "2026-07-04",
+            sportId = when (lvl) {
+                "MLB" -> 1
+                "AAA" -> 11
+                else -> 12
+            },
+            levelCode = lvl,
+            gameType = "R",
+            scheduledInnings = 9,
+            statusText = "In Progress",
+            venueName = "Ballpark",
+            awayMlbId = awId,
+            awayName = awName,
+            awayAbbr = awAbbr,
+            awayProbablePitcherMlbId = 0,
+            awayProbablePitcherName = "",
+            awayPostedLineup = emptyList(),
+            homeMlbId = hmId,
+            homeName = hmName,
+            homeAbbr = hmAbbr,
+            homeProbablePitcherMlbId = 0,
+            homeProbablePitcherName = "",
+            homePostedLineup = emptyList(),
+            abstractState = "Live",
+        )
+
+        val phiPit = stubProGame(901L, "MLB", 143, "Philadelphia Phillies", "PHI", 134, "Pittsburgh Pirates", "PIT")
+        val lhvSwb = stubProGame(902L, "AAA", 1410, "Lehigh Valley IronPigs", "LHV", 531, "Scranton/WB RailRiders", "SWB")
+        val altRea = stubProGame(903L, "AA", 452, "Altoona Curve", "ALT", 527, "Reading Fightin Phils", "REA")
+        val hbgEri = stubProGame(904L, "AA", 547, "Harrisburg Senators", "HBG", 522, "Erie SeaWolves", "ERI")
+        val nyyBos = stubProGame(905L, "MLB", 147, "New York Yankees", "NYY", 111, "Boston Red Sox", "BOS")
+
+        assertTrue(com.chadgeist.diamondscorekeeper.network.MlbStatsClient.isKeystoneStateProGame(phiPit))
+        assertTrue(com.chadgeist.diamondscorekeeper.network.MlbStatsClient.isKeystoneStateProGame(lhvSwb))
+        assertTrue(com.chadgeist.diamondscorekeeper.network.MlbStatsClient.isKeystoneStateProGame(altRea))
+        assertTrue(com.chadgeist.diamondscorekeeper.network.MlbStatsClient.isKeystoneStateProGame(hbgEri))
+        assertFalse(com.chadgeist.diamondscorekeeper.network.MlbStatsClient.isKeystoneStateProGame(nyyBos))
+
+        val paSections = com.chadgeist.diamondscorekeeper.network.MlbStatsClient.groupKeystoneStateGames(
+            listOf(phiPit, lhvSwb, altRea, hbgEri, nyyBos)
+        )
+        assertEquals(3, paSections.size) // Keystone MLB, PA Triple-A, PA Double-A
+        assertEquals(1, paSections[0].games.size)
+        assertEquals(1, paSections[1].games.size)
+        assertEquals(2, paSections[2].games.size)
+
+        // 2. Outfield Wall Dimensions & Park-Factor Lookup (30 MLB + PA MiLB + Williamsport LLWS)
+        val cbp = com.chadgeist.diamondscorekeeper.domain.BallparkDimensionsCatalog.lookupByVenueOrClub("Citizens Bank Park", 143)
+        assertNotNull(cbp)
+        assertEquals(329, cbp!!.lfFt)
+        assertEquals(401, cbp.cfFt)
+        assertEquals(330, cbp.rfFt)
+        assertEquals(13, cbp.rfWallHeightFt)
+        assertTrue(cbp.parkFactorBadgeText.contains("HR 114"))
+
+        val pnc = com.chadgeist.diamondscorekeeper.domain.BallparkDimensionsCatalog.lookupByVenueOrClub("PNC Park", 134)
+        assertNotNull(pnc)
+        assertEquals(21, pnc!!.rfWallHeightFt) // 21-ft Roberto Clemente Wall!
+        assertEquals(320, pnc.rfFt)
+
+        val curvePark = com.chadgeist.diamondscorekeeper.domain.BallparkDimensionsCatalog.lookupByVenueOrClub("milb_alt")
+        assertNotNull(curvePark)
+        assertNull(curvePark!!.parkFactorBasic) // Zero invented MiLB park factors!
+        assertTrue(curvePark.parkFactorBadgeText.startsWith("—"))
+
+        val lamade = com.chadgeist.diamondscorekeeper.domain.BallparkDimensionsCatalog.lookupByVenueOrClub("Howard J. Lamade Stadium")
+        assertNotNull(lamade)
+        assertEquals(225, lamade!!.cfFt)
+
+        // 3. Official MLB Postseason Bracket Parser (WC -> DS -> CS -> WS)
+        val postseasonJson = org.json.JSONObject(
+            """
+            {
+              "series": [
+                {
+                  "series": { "id": "WS_1", "gameType": "W" },
+                  "games": [
+                    { "gamePk": 775101, "gameType": "W", "gamesInSeries": 7, "seriesDescription": "World Series",
+                      "status": { "abstractGameState": "Final" },
+                      "teams": {
+                        "away": { "score": 5, "isWinner": true, "team": { "id": 143, "name": "Philadelphia Phillies", "abbreviation": "PHI" } },
+                        "home": { "score": 2, "isWinner": false, "team": { "id": 147, "name": "New York Yankees", "abbreviation": "NYY" } }
+                      }
+                    },
+                    { "gamePk": 775102, "gameType": "W", "gamesInSeries": 7, "seriesDescription": "World Series",
+                      "status": { "abstractGameState": "Final" },
+                      "teams": {
+                        "away": { "score": 4, "isWinner": true, "team": { "id": 143, "name": "Philadelphia Phillies", "abbreviation": "PHI" } },
+                        "home": { "score": 3, "isWinner": false, "team": { "id": 147, "name": "New York Yankees", "abbreviation": "NYY" } }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val bracket = com.chadgeist.diamondscorekeeper.network.MlbStatsClient.parsePostseasonSeriesJson(postseasonJson, 2026, true)
+        assertEquals(1, bracket.seriesList.size)
+        val wsNode = bracket.seriesList.first()
+        assertEquals("WS", wsNode.roundCode)
+        assertEquals(2, wsNode.topWins)
+        assertEquals(0, wsNode.bottomWins)
+        assertEquals("PHI LEADS 2-0", wsNode.statusBadge)
+        assertEquals(775102L, wsNode.latestGamePk)
+
+        // 4. Real-Stat Award-Race Leaderboard Parser & Starred Prospect Daily Call-Up Parser
+        val mvpJson = org.json.JSONObject(
+            """
+            {
+              "stats": [{
+                "splits": [{
+                  "rank": 1,
+                  "player": { "id": 547180, "fullName": "Bryce Harper" },
+                  "team": { "id": 143, "abbreviation": "PHI" },
+                  "stat": { "ops": ".978", "homeRuns": 38 }
+                }]
+              }]
+            }
+            """.trimIndent()
+        )
+        val nlMvp = com.chadgeist.diamondscorekeeper.network.MlbStatsClient.parseAwardRaceStatsJson(mvpJson, "mvp_nl", "NL MVP Race", false)
+        assertEquals(1, nlMvp.leaders.size)
+        assertEquals("Bryce Harper", nlMvp.leaders.first().playerName)
+        assertEquals(".978 OPS • 38 HR", nlMvp.leaders.first().value)
+
+        val watchEntry = com.chadgeist.diamondscorekeeper.domain.StarredProspectWatchEntry(
+            mlbPersonId = 800123,
+            fullName = "Aidan Miller",
+            pos = "SS",
+            levelCode = "AA",
+            affiliateAbbr = "REA",
+            affiliateName = "Reading Fightin Phils",
+            parentOrgId = 143,
+            colorHex = "#E81828",
+            addedDate = "2026-07-01",
+        )
+        val prospectJson = org.json.JSONObject(
+            """
+            {
+              "currentTeam": { "abbreviation": "PHI", "sport": { "id": 1 } },
+              "stats": [
+                {
+                  "group": { "displayName": "hitting" },
+                  "type": { "displayName": "season" },
+                  "splits": [{ "stat": { "atBats": 180, "avg": ".306", "ops": ".924", "homeRuns": 14, "rbi": 49 } }]
+                },
+                {
+                  "group": { "displayName": "hitting" },
+                  "type": { "displayName": "gameLog" },
+                  "splits": [{
+                    "date": "2026-07-04",
+                    "isHome": true,
+                    "opponent": { "abbreviation": "PIT" },
+                    "stat": { "plateAppearances": 4, "atBats": 4, "hits": 2, "homeRuns": 1, "rbi": 3 }
+                  }]
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val liveWatch = com.chadgeist.diamondscorekeeper.network.MlbStatsClient.parseProspectDailyWatchJson(
+            prospectJson,
+            watchEntry,
+            "2026-07-04",
+        )
+        assertTrue(liveWatch.isCalledUpToMlb)
+        assertTrue(liveWatch.playedOnTargetDate)
+        assertTrue(liveWatch.latestGameLine.contains("2-for-4"))
+        assertTrue(liveWatch.latestGameLine.contains("1HR"))
+
+        // 5. Lossless Offline Forever Pro Box-Score & Passport Link Round-Trip
+        val sampleDetail = com.chadgeist.diamondscorekeeper.network.ProGameCenterDetail(
+            gamePk = 990143L,
+            statusLabel = "Final",
+            isLive = false,
+            isFinal = true,
+            venue = "Citizens Bank Park",
+            weatherLine = "79°F • Clear",
+            awayMlbId = 134,
+            awayName = "Pittsburgh Pirates",
+            awayAbbr = "PIT",
+            awayColorHex = "#27251F",
+            awayRuns = 3,
+            awayHits = 7,
+            awayErrors = 0,
+            homeMlbId = 143,
+            homeName = "Philadelphia Phillies",
+            homeAbbr = "PHI",
+            homeColorHex = "#E81828",
+            homeRuns = 6,
+            homeHits = 10,
+            homeErrors = 0,
+            innings = listOf(com.chadgeist.diamondscorekeeper.network.ProInningScore(1, "0", "2")),
+            liveMatchup = null,
+            scoringPlays = listOf(
+                com.chadgeist.diamondscorekeeper.network.ProScoringPlayRow("Bot 1", "PHI 2, PIT 0", 547180, "Bryce Harper", "Bryce Harper homers (22) to RF.", "109.2 mph EV • 418 ft", true)
+            ),
+            awayBatters = listOf(com.chadgeist.diamondscorekeeper.network.ProBoxBatterRow(665833, "Oneil Cruz", "15", "CF", 4, 1, 2, 1, 0, 1, ".274", ".845")),
+            homeBatters = listOf(com.chadgeist.diamondscorekeeper.network.ProBoxBatterRow(547180, "Bryce Harper", "3", "1B", 4, 2, 2, 3, 0, 0, ".301", ".965")),
+            awayPitchers = listOf(com.chadgeist.diamondscorekeeper.network.ProBoxPitcherRow(694973, "Paul Skenes", "30", "(L)", "6.0", 5, 3, 3, 1, 9, 98, 67, "2.25")),
+            homePitchers = listOf(com.chadgeist.diamondscorekeeper.network.ProBoxPitcherRow(554430, "Zack Wheeler", "45", "(W)", "7.0", 4, 1, 1, 1, 10, 101, 70, "2.41")),
+            dateIso = "2026-07-04",
+        )
+        val pinnedBox = com.chadgeist.diamondscorekeeper.network.PinnedOfflineProBoxScore(
+            gamePk = 990143L,
+            dateIso = "2026-07-04",
+            venueName = "Citizens Bank Park",
+            awayAbbr = "PIT",
+            homeAbbr = "PHI",
+            headlineScore = "PIT 3, PHI 6 (Final)",
+            pinnedAtIso = "2026-07-04",
+            detail = sampleDetail,
+        )
+        val restoredBox = com.chadgeist.diamondscorekeeper.network.PinnedOfflineProBoxScore.fromJson(pinnedBox.toJson())
+        assertNotNull(restoredBox)
+        assertEquals(990143L, restoredBox!!.gamePk)
+        assertEquals("Citizens Bank Park", restoredBox.detail.venue)
+        assertEquals("Bryce Harper", restoredBox.detail.homeBatters.first().name)
+        assertEquals("Paul Skenes", restoredBox.detail.awayPitchers.first().name)
+
+        val visitWithPin = com.chadgeist.diamondscorekeeper.domain.BallparkPassportVisit(
+            venueId = "mlb_phi",
+            levelBadge = "MLB",
+            clubName = "Philadelphia Phillies",
+            ballparkName = "Citizens Bank Park",
+            cityState = "Philadelphia, PA",
+            visitedDate = "2026-07-04",
+            matchupAndScore = "PIT 3, PHI 6",
+            pinnedGamePk = 990143L,
+        )
+        assertEquals(
+            990143L,
+            com.chadgeist.diamondscorekeeper.domain.BallparkPassportVisit.fromJson(visitWithPin.toJson()).pinnedGamePk,
+        )
+    }
 }

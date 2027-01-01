@@ -34,8 +34,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.chadgeist.diamondscorekeeper.domain.BallparkDimensionsCatalog
 import com.chadgeist.diamondscorekeeper.domain.BallparkPassportVisit
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
+import com.chadgeist.diamondscorekeeper.network.PinnedOfflineProBoxScore
 import com.chadgeist.diamondscorekeeper.ui.theme.BallEmerald
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
@@ -103,12 +105,15 @@ object BallparkPassportCatalog {
 @Composable
 fun BallparkPassportSheet(
     visits: List<BallparkPassportVisit>,
+    pinnedOfflineBoxes: List<PinnedOfflineProBoxScore> = emptyList(),
     onSaveVisit: (BallparkPassportVisit) -> Unit,
     onDeleteVisit: (String) -> Unit,
     onOpenOfficialSlateForDate: ((String) -> Unit)? = null,
+    onOpenPinnedOfflineBox: ((Long) -> Unit)? = null,
+    onDeletePinnedOfflineBox: ((Long) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-    var filterTab by remember { mutableStateOf("MLB") } // "MLB" | "PA" | "VISITED" | "CUSTOM"
+    var filterTab by remember { mutableStateOf("MLB") } // "MLB" | "PA" | "VISITED" | "OFFLINE_BOXES" | "CUSTOM"
     var searchQuery by remember { mutableStateOf("") }
     var activeVenueToStamp by remember { mutableStateOf<OfficialBallparkVenue?>(null) }
 
@@ -165,6 +170,7 @@ fun BallparkPassportSheet(
                 "MLB" to "30 MLB Parks ($mlbVisitedCount/30)",
                 "PA" to "PA MiLB & Williamsport",
                 "VISITED" to "Stamped (${visits.size})",
+                "OFFLINE_BOXES" to "📌 Offline Box Scores (${pinnedOfflineBoxes.size})",
                 "CUSTOM" to "+ Custom Park",
             ).forEach { (code, lbl) ->
                 FilterChip(
@@ -191,6 +197,9 @@ fun BallparkPassportSheet(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.ExtraBold,
                 )
+                BallparkDimensionsCatalog.lookupByVenueOrClub(venue.venueId)?.let { dims ->
+                    BallparkWallOverlayCard(dims = dims)
+                }
                 DatePickerPillField(
                     label = "Visit Date",
                     dateIso = visitDate,
@@ -235,6 +244,7 @@ fun BallparkPassportSheet(
                                     matchupAndScore = matchup.trim(),
                                     memoryNotes = notes.trim(),
                                     photoUris = stampPhotos,
+                                    pinnedGamePk = existing?.pinnedGamePk ?: 0L,
                                 )
                             )
                             activeVenueToStamp = null
@@ -303,6 +313,66 @@ fun BallparkPassportSheet(
                 }
             }
 
+            "OFFLINE_BOXES" -> {
+                if (pinnedOfflineBoxes.isEmpty()) {
+                    TonalListTile {
+                        Text(
+                            text = "No attended pro box scores pinned offline yet — open any Phillies, Pirates, IronPigs, Curve, or MLB game in Pro Hub -> Game Center and tap '📌 Pin Box Score Offline Forever'!",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    pinnedOfflineBoxes.forEach { box ->
+                        TonalListTile(
+                            onClick = if (onOpenPinnedOfflineBox != null) ({ onOpenPinnedOfflineBox(box.gamePk) }) else null,
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    StatusCapsule(
+                                        text = "📌 OFFLINE FOREVER • ${box.dateIso.ifBlank { "SAVED" }}",
+                                        containerColor = Gold400,
+                                        contentColor = Turf950,
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = box.headlineScore,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                    )
+                                    Text(
+                                        text = "${box.venueName} • ${box.detail.awayBatters.size + box.detail.homeBatters.size} batters & ${box.detail.scoringPlays.size} scoring plays stored in Room SQLite",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (onOpenPinnedOfflineBox != null) {
+                                        SmallActionPill(
+                                            text = "Open",
+                                            containerColor = BallEmerald,
+                                            contentColor = Turf950,
+                                            onClick = { onOpenPinnedOfflineBox(box.gamePk) },
+                                        )
+                                    }
+                                    if (onDeletePinnedOfflineBox != null) {
+                                        SmallActionPill(
+                                            text = "Del",
+                                            icon = Icons.Rounded.Delete,
+                                            onClick = { onDeletePinnedOfflineBox(box.gamePk) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             "VISITED" -> {
                 if (visits.isEmpty()) {
                     TonalListTile {
@@ -352,6 +422,16 @@ fun BallparkPassportSheet(
                                             }
                                         }
                                     }
+                                    if (v.pinnedGamePk > 0L && onOpenPinnedOfflineBox != null) {
+                                        Spacer(Modifier.height(5.dp))
+                                        SmallActionPill(
+                                            text = "📌 Open Offline Saved Box Score →",
+                                            icon = Icons.Rounded.SportsBaseball,
+                                            containerColor = BallEmerald,
+                                            contentColor = Turf950,
+                                            onClick = { onOpenPinnedOfflineBox(v.pinnedGamePk) },
+                                        )
+                                    }
                                     if (onOpenOfficialSlateForDate != null && v.visitedDate.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) && v.levelBadge in setOf("MLB", "PA MiLB", "AAA", "AA", "A+")) {
                                         Spacer(Modifier.height(5.dp))
                                         SmallActionPill(
@@ -400,6 +480,14 @@ fun BallparkPassportSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(venue.ballparkName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
                                 Text("${venue.clubName} • ${venue.cityState}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                BallparkDimensionsCatalog.lookupByVenueOrClub(venue.venueId)?.let { dims ->
+                                    Text(
+                                        text = "${dims.dimensionsStripText}  •  ${dims.wallHeightsStripText}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
                                 if (visit != null) {
                                     val detail = listOf(visit.visitedDate, visit.matchupAndScore, visit.memoryNotes).filter { it.isNotBlank() }.joinToString(" • ")
                                     Text("✓ Visited: $detail", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)

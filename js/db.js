@@ -276,7 +276,7 @@ export async function importBackupJSON(jsonText, options = {}) {
   const seasons = Array.from(new Set(normalizedGames.map(g => (g.rules?.seasonTag || (g.date || '').slice(0, 4) || '').trim()).filter(Boolean)));
   const summary = {
     format: data.format || 'json-backup',
-    appVersion: data.appVersion || String(data.version || '27.2.0'),
+    appVersion: data.appVersion || String(data.version || '27.3.0'),
     exportedAtIso: data.exportedAtIso || data.exportedAt || new Date().toISOString(),
     teams: normalizedTeams.length,
     games: normalizedGames.length,

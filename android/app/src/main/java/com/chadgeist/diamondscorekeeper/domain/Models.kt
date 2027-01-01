@@ -1579,6 +1579,8 @@ data class BallparkPassportVisit(
     val matchupAndScore: String = "",
     val memoryNotes: String = "",
     val photoUris: List<String> = emptyList(),
+    // v27.3.0 Phase II Wave 3: Optional Linked Offline-Pinned Official Pro Box Score gamePk
+    val pinnedGamePk: Long = 0L,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("venueId", venueId)
@@ -1590,6 +1592,7 @@ data class BallparkPassportVisit(
         put("matchupAndScore", matchupAndScore)
         put("memoryNotes", memoryNotes)
         put("photoUris", JSONArray().apply { photoUris.forEach { put(it) } })
+        if (pinnedGamePk > 0L) put("pinnedGamePk", pinnedGamePk)
     }
 
     companion object {
@@ -1607,6 +1610,7 @@ data class BallparkPassportVisit(
                 matchupAndScore = o.optString("matchupAndScore", ""),
                 memoryNotes = o.optString("memoryNotes", ""),
                 photoUris = photos,
+                pinnedGamePk = o.optLong("pinnedGamePk", 0L),
             )
         }
     }
@@ -2741,3 +2745,166 @@ data class HitterApproachLabReport(
     val chasePctText: String,
     val encouragingFocusCues: List<String>,
 )
+
+// =============================================================================
+// v27.3.0 PHASE II WAVE 3: KEYSTONE STATE PRO CENTRAL, BALLPARK OUTFIELD WALL
+//                         DIMENSIONS & PARK FACTORS, AND PROSPECT WATCHLIST
+// =============================================================================
+
+data class BallparkWallDimensions(
+    val venueId: String,
+    val homeMlbId: Int,
+    val ballparkName: String,
+    val clubName: String,
+    val cityState: String,
+    val lfFt: Int,
+    val lcfFt: Int,
+    val cfFt: Int,
+    val rcfFt: Int,
+    val rfFt: Int,
+    val lfWallHeightFt: Int,
+    val cfWallHeightFt: Int,
+    val rfWallHeightFt: Int,
+    val roofType: String, // "Open Air" | "Retractable Roof" | "Fixed Dome"
+    val parkFactorBasic: Int? = null, // Statcast 3-Yr Park Factor (100 = MLB Avg; null for MiLB/Historic -> "—")
+    val parkFactorHr: Int? = null,
+    val signatureWallNote: String = "",
+) {
+    val dimensionsStripText: String
+        get() = "LF ${lfFt}' • LCF ${lcfFt}' • CF ${cfFt}' • RCF ${rcfFt}' • RF ${rfFt}'"
+
+    val wallHeightsStripText: String
+        get() = if (lfWallHeightFt == cfWallHeightFt && cfWallHeightFt == rfWallHeightFt) {
+            "Wall Height: ${cfWallHeightFt}' uniform"
+        } else {
+            "Walls: LF ${lfWallHeightFt}' • CF ${cfWallHeightFt}' • RF ${rfWallHeightFt}'"
+        }
+
+    val parkFactorBadgeText: String
+        get() = if (parkFactorBasic != null && parkFactorHr != null) {
+            val slant = when {
+                parkFactorBasic >= 103 -> "Hitter-Friendly"
+                parkFactorBasic <= 97 -> "Pitcher-Friendly"
+                else -> "Neutral"
+            }
+            "PF $parkFactorBasic • HR $parkFactorHr ($slant)"
+        } else {
+            "— (Official Dimensions Verified)"
+        }
+}
+
+object BallparkDimensionsCatalog {
+
+    val ALL_BALLPARK_DIMENSIONS: List<BallparkWallDimensions> = listOf(
+        // Keystone State MLB Parks
+        BallparkWallDimensions("mlb_phi", 143, "Citizens Bank Park", "Philadelphia Phillies", "Philadelphia, PA", 329, 374, 401, 369, 330, 10, 6, 13, "Open Air", 101, 114, "13-ft Out-of-Town Scoreboard RF Wall & angled Ashburn Alley power alleys"),
+        BallparkWallDimensions("mlb_pit", 134, "PNC Park", "Pittsburgh Pirates", "Pittsburgh, PA", 325, 389, 399, 375, 320, 6, 10, 21, "Open Air", 99, 85, "21-ft Roberto Clemente Wall in RF & 410-ft North Side Notch in deep LCF"),
+        // Remaining 28 MLB Parks
+        BallparkWallDimensions("mlb_az", 109, "Chase Field", "Arizona Diamondbacks", "Phoenix, AZ", 330, 376, 407, 376, 335, 7, 25, 7, "Retractable Roof", 101, 88, "25-ft center-field batters-eye wall & deep 413-ft LCF/RCF corners"),
+        BallparkWallDimensions("mlb_atl", 144, "Truist Park", "Atlanta Braves", "Atlanta, GA", 335, 385, 400, 375, 325, 6, 8, 16, "Open Air", 101, 106, "16-ft brick right-field wall"),
+        BallparkWallDimensions("mlb_bal", 110, "Oriole Park at Camden Yards", "Baltimore Orioles", "Baltimore, MD", 333, 384, 400, 373, 318, 12, 7, 21, "Open Air", 99, 98, "21-ft Eutaw Street RF Scoreboard Wall & restructured LF wall"),
+        BallparkWallDimensions("mlb_bos", 111, "Fenway Park", "Boston Red Sox", "Boston, MA", 310, 379, 390, 380, 302, 37, 17, 3, "Open Air", 104, 98, "37'2\" Green Monster in LF, 420-ft CF Triangle & 3-ft Pesky's Pole RF wall"),
+        BallparkWallDimensions("mlb_chc", 112, "Wrigley Field", "Chicago Cubs", "Chicago, IL", 355, 368, 400, 368, 353, 15, 11, 15, "Open Air", 100, 99, "11.5–15-ft brick ivy walls & Lake Michigan wind-shift tunnel"),
+        BallparkWallDimensions("mlb_cws", 145, "Rate Field", "Chicago White Sox", "Chicago, IL", 330, 375, 400, 375, 335, 8, 8, 8, "Open Air", 100, 107, "Symmetrical 8-ft padded power alleys"),
+        BallparkWallDimensions("mlb_cin", 113, "Great American Ball Park", "Cincinnati Reds", "Cincinnati, OH", 328, 379, 404, 370, 325, 12, 8, 8, "Open Air", 105, 123, "Ohio River launchpad with MLB-high HR carry"),
+        BallparkWallDimensions("mlb_cle", 114, "Progressive Field", "Cleveland Guardians", "Cleveland, OH", 325, 370, 400, 375, 325, 19, 9, 9, "Open Air", 98, 91, "19-ft Home Run Porch wall spanning LF to LCF"),
+        BallparkWallDimensions("mlb_col", 115, "Coors Field", "Colorado Rockies", "Denver, CO", 347, 390, 415, 375, 350, 8, 8, 17, "Open Air", 112, 107, "5,280-ft altitude expansive outfield & 17-ft manual RF out-of-town wall"),
+        BallparkWallDimensions("mlb_det", 116, "Comerica Park", "Detroit Tigers", "Detroit, MI", 345, 370, 412, 365, 330, 7, 8, 7, "Open Air", 99, 90, "Spacious 412-ft Straightaway CF alley"),
+        BallparkWallDimensions("mlb_hou", 117, "Daikin Park", "Houston Astros", "Houston, TX", 315, 362, 409, 373, 326, 19, 9, 7, "Retractable Roof", 100, 105, "315-ft / 19-ft Crawford Boxes in LF"),
+        BallparkWallDimensions("mlb_kc", 118, "Kauffman Stadium", "Kansas City Royals", "Kansas City, MO", 330, 387, 410, 387, 330, 9, 9, 9, "Open Air", 102, 87, "Deep 387-ft symmetrical alleys favoring doubles & triples"),
+        BallparkWallDimensions("mlb_laa", 108, "Angel Stadium", "Los Angeles Angels", "Anaheim, CA", 347, 390, 396, 370, 350, 5, 8, 8, "Open Air", 101, 113, "8-ft RF home-run line above out-of-town board"),
+        BallparkWallDimensions("mlb_lad", 119, "Dodger Stadium", "Los Angeles Dodgers", "Los Angeles, CA", 330, 385, 395, 385, 330, 4, 8, 4, "Open Air", 100, 115, "Classic symmetrical Chavez Ravine geometry"),
+        BallparkWallDimensions("mlb_mia", 146, "loanDepot park", "Miami Marlins", "Miami, FL", 344, 386, 400, 387, 335, 11, 13, 11, "Retractable Roof", 100, 90, "Deep 386/387-ft gaps suppressing cheap homers"),
+        BallparkWallDimensions("mlb_mil", 158, "American Family Field", "Milwaukee Brewers", "Milwaukee, WI", 344, 371, 400, 374, 345, 8, 8, 8, "Retractable Roof", 99, 108, "371/374-ft power alleys"),
+        BallparkWallDimensions("mlb_min", 142, "Target Field", "Minnesota Twins", "Minneapolis, MN", 339, 377, 403, 367, 328, 8, 8, 23, "Open Air", 100, 103, "23-ft limestone overhang wall in RF"),
+        BallparkWallDimensions("mlb_nym", 121, "Citi Field", "New York Mets", "Queens, NY", 335, 358, 408, 375, 330, 8, 8, 8, "Open Air", 97, 96, "408-ft CF & reshaped RCF porch"),
+        BallparkWallDimensions("mlb_nyy", 147, "Yankee Stadium", "New York Yankees", "Bronx, NY", 318, 399, 408, 385, 314, 8, 8, 8, "Open Air", 99, 115, "314-ft Short Porch in RF & 399-ft Death Valley in LCF"),
+        BallparkWallDimensions("mlb_ath", 133, "Sutter Health Park", "Athletics", "West Sacramento, CA", 330, 380, 403, 380, 325, 8, 8, 8, "Open Air", 102, 104, "Sacramento River Valley warm evening carry"),
+        BallparkWallDimensions("mlb_sd", 135, "Petco Park", "San Diego Padres", "San Diego, CA", 334, 357, 396, 391, 322, 4, 8, 8, "Open Air", 96, 97, "Western Metal Supply brick corner & marine-layer evenings"),
+        BallparkWallDimensions("mlb_sf", 137, "Oracle Park", "San Francisco Giants", "San Francisco, CA", 339, 399, 391, 415, 309, 8, 8, 24, "Open Air", 97, 82, "24-ft Brick Archway Wall onto McCovey Cove & 415-ft Triples Alley"),
+        BallparkWallDimensions("mlb_sea", 136, "T-Mobile Park", "Seattle Mariners", "Seattle, WA", 331, 378, 401, 381, 326, 8, 8, 8, "Retractable Roof", 92, 91, "Cool Puget Sound marine air — MLB's toughest hitting backdrop"),
+        BallparkWallDimensions("mlb_stl", 138, "Busch Stadium", "St. Louis Cardinals", "St. Louis, MO", 336, 375, 400, 375, 335, 8, 8, 8, "Open Air", 99, 91, "Balanced 375-ft symmetrical gaps"),
+        BallparkWallDimensions("mlb_tb", 139, "Tropicana Field", "Tampa Bay Rays", "St. Petersburg, FL", 315, 370, 404, 370, 322, 11, 9, 11, "Fixed Dome", 97, 95, "315-ft LF corner & climate-controlled dome"),
+        BallparkWallDimensions("mlb_tex", 140, "Globe Life Field", "Texas Rangers", "Arlington, TX", 329, 372, 407, 374, 326, 8, 8, 8, "Retractable Roof", 99, 102, "407-ft CF gap & angled brick-arch outfield"),
+        BallparkWallDimensions("mlb_tor", 141, "Rogers Centre", "Toronto Blue Jays", "Toronto, ON", 328, 368, 400, 359, 328, 12, 10, 14, "Retractable Roof", 99, 101, "Renovated variable-height bullpen & outfield walls"),
+        BallparkWallDimensions("mlb_wsh", 120, "Nationals Park", "Washington Nationals", "Washington, DC", 336, 377, 402, 370, 335, 8, 12, 14, "Open Air", 99, 98, "14-ft out-of-town RF scoreboard wall"),
+
+        // Keystone State PA MiLB & Williamsport Stadiums
+        BallparkWallDimensions("milb_lhv", 1410, "Coca-Cola Park", "Lehigh Valley IronPigs (AAA)", "Allentown, PA", 336, 375, 400, 370, 325, 8, 10, 15, "Open Air", null, null, "15-ft Bacon Strip / RF Bullpen Wall — Phillies Triple-A home"),
+        BallparkWallDimensions("milb_alt", 452, "PeoplesNatural Gas Field", "Altoona Curve (AA)", "Altoona, PA", 325, 375, 400, 365, 320, 8, 8, 12, "Open Air", null, null, "Skyliner wooden roller-coaster beyond the 12-ft RF wall — Pirates Double-A"),
+        BallparkWallDimensions("milb_rea", 527, "FirstEnergy Stadium", "Reading Fightin Phils (AA)", "Reading, PA", 330, 375, 400, 375, 330, 12, 16, 12, "Open Air", null, null, "Historic 1951 Baseballtown brick & wooden billboard walls — Phillies Double-A"),
+        BallparkWallDimensions("milb_hbg", 547, "FNB Field", "Harrisburg Senators (AA)", "Harrisburg, PA", 325, 380, 400, 380, 325, 8, 12, 8, "Open Air", null, null, "City Island ballpark in the middle of the Susquehanna River — Nationals Double-A"),
+        BallparkWallDimensions("milb_swb", 531, "PNC Field", "Scranton/WB RailRiders (AAA)", "Moosic, PA", 330, 371, 408, 371, 330, 8, 10, 8, "Open Air", null, null, "Deep 408-ft CF & Montage Mountain backdrop — Yankees Triple-A"),
+        BallparkWallDimensions("milb_eri", 522, "UPMC Park", "Erie SeaWolves (AA)", "Erie, PA", 312, 368, 400, 365, 328, 25, 10, 10, "Open Air", null, null, "25-ft Left-Field Arena Wall at 312 ft — Tigers Double-A"),
+        BallparkWallDimensions("milb_lan", 0, "Penn Medicine Park", "Lancaster Stormers", "Lancaster, PA", 325, 375, 400, 370, 305, 8, 8, 18, "Open Air", null, null, "305-ft RF with 18-ft Lancaster Barn Wall"),
+        BallparkWallDimensions("ll_wms", 0, "Howard J. Lamade Stadium", "Little League World Series", "South Williamsport, PA", 225, 225, 225, 225, 225, 8, 8, 8, "Open Air", null, null, "Official 225-ft symmetrical LLWS fence beneath the South Williamsport hill"),
+    )
+
+    fun lookupByVenueOrClub(
+        venueIdOrName: String,
+        homeMlbId: Int = 0,
+    ): BallparkWallDimensions? {
+        val clean = venueIdOrName.trim()
+        if (clean.isNotEmpty()) {
+            ALL_BALLPARK_DIMENSIONS.firstOrNull { it.venueId.equals(clean, ignoreCase = true) }?.let { return it }
+            ALL_BALLPARK_DIMENSIONS.firstOrNull { it.ballparkName.equals(clean, ignoreCase = true) }?.let { return it }
+        }
+        if (homeMlbId > 0) {
+            ALL_BALLPARK_DIMENSIONS.firstOrNull { it.homeMlbId == homeMlbId }?.let { return it }
+        }
+        if (clean.isNotEmpty()) {
+            val low = clean.lowercase()
+            ALL_BALLPARK_DIMENSIONS.firstOrNull { d ->
+                val pLow = d.ballparkName.lowercase()
+                low.contains(pLow) || pLow.contains(low) ||
+                    (low.contains("peoples") && d.venueId == "milb_alt") ||
+                    (low.contains("coca-cola") && d.venueId == "milb_lhv") ||
+                    (low.contains("firstenergy") && d.venueId == "milb_rea") ||
+                    (low.contains("fnb") && d.venueId == "milb_hbg") ||
+                    (low.contains("upmc") && d.venueId == "milb_eri") ||
+                    (low.contains("lamade") && d.venueId == "ll_wms") ||
+                    (low.contains("minute maid") && d.venueId == "mlb_hou") ||
+                    (low.contains("guaranteed rate") && d.venueId == "mlb_cws")
+            }?.let { return it }
+        }
+        return null
+    }
+}
+
+data class StarredProspectWatchEntry(
+    val mlbPersonId: Int,
+    val fullName: String,
+    val pos: String,
+    val levelCode: String,
+    val affiliateAbbr: String,
+    val affiliateName: String,
+    val parentOrgId: Int,
+    val colorHex: String,
+    val addedDate: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("mlbPersonId", mlbPersonId)
+        put("fullName", fullName)
+        put("pos", pos)
+        put("levelCode", levelCode)
+        put("affiliateAbbr", affiliateAbbr)
+        put("affiliateName", affiliateName)
+        put("parentOrgId", parentOrgId)
+        put("colorHex", colorHex)
+        put("addedDate", addedDate)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): StarredProspectWatchEntry = StarredProspectWatchEntry(
+            mlbPersonId = o.optInt("mlbPersonId", 0),
+            fullName = o.optString("fullName", "Prospect"),
+            pos = o.optString("pos", ""),
+            levelCode = o.optString("levelCode", "AA"),
+            affiliateAbbr = o.optString("affiliateAbbr", ""),
+            affiliateName = o.optString("affiliateName", ""),
+            parentOrgId = o.optInt("parentOrgId", 0),
+            colorHex = o.optString("colorHex", "#183829"),
+            addedDate = o.optString("addedDate", ""),
+        )
+    }
+}

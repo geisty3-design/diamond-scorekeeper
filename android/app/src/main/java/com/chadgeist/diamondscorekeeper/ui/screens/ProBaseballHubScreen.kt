@@ -35,11 +35,13 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.SportsBaseball
@@ -82,6 +84,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.chadgeist.diamondscorekeeper.R
+import com.chadgeist.diamondscorekeeper.domain.BallparkDimensionsCatalog
 import com.chadgeist.diamondscorekeeper.domain.BallparkPassportVisit
 import com.chadgeist.diamondscorekeeper.domain.PaPitchDot
 import com.chadgeist.diamondscorekeeper.domain.ProAlertPrefs
@@ -103,6 +106,7 @@ import com.chadgeist.diamondscorekeeper.ui.DiamondUiState
 import com.chadgeist.diamondscorekeeper.ui.DiamondViewModel
 import com.chadgeist.diamondscorekeeper.ui.components.AnimatedScoreNumber
 import com.chadgeist.diamondscorekeeper.ui.components.BallparkPassportSheet
+import com.chadgeist.diamondscorekeeper.ui.components.BallparkWallOverlayCard
 import com.chadgeist.diamondscorekeeper.ui.components.BentoCard
 import com.chadgeist.diamondscorekeeper.ui.components.ClassicMlbGameReplayerSheet
 import com.chadgeist.diamondscorekeeper.ui.components.DatePickerPillField
@@ -112,7 +116,9 @@ import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ProClubRosterStatusSheet
+import com.chadgeist.diamondscorekeeper.ui.components.ProPostseasonBracketPanel
 import com.chadgeist.diamondscorekeeper.ui.components.ProProbableMatchupSheet
+import com.chadgeist.diamondscorekeeper.ui.components.ProQuadBoxScoreboardCard
 import com.chadgeist.diamondscorekeeper.ui.components.ProStatcastPhysicsPanel
 import com.chadgeist.diamondscorekeeper.ui.components.ProWinProbLeverageStrip
 import com.chadgeist.diamondscorekeeper.ui.components.RadialStatGauge
@@ -194,6 +200,7 @@ fun ProBaseballHubScreen(
                     g.awayMlbId in state.favoriteMlbIds || g.homeMlbId in state.favoriteMlbIds ||
                         awayOrg in starredRootOrgs || homeOrg in starredRootOrgs
                 }
+                "PA" -> MlbStatsClient.isKeystoneStateProGame(g)
                 "MLB" -> g.levelCode == "MLB"
                 "AAA" -> g.levelCode == "AAA"
                 "AA" -> g.levelCode == "AA"
@@ -342,15 +349,21 @@ fun ProBaseballHubScreen(
             "standings" -> ProStandingsTabBody(
                 standings = state.proStandings,
                 milbStandingsByLevel = state.milbStandingsByLevel,
+                postseasonBracket = state.proPostseasonBracket,
+                isLoadingBracket = state.isLoadingPostseasonBracket,
                 favoriteIds = state.favoriteMlbIds,
                 isLoading = state.isLoadingProHubExtras || state.isLoadingMiLbStandings,
                 filter = standingsFilter,
                 onSelectFilter = { nextFilter ->
                     standingsFilter = nextFilter
-                    if (nextFilter in setOf("AAA", "AA", "A+")) {
+                    if (nextFilter == "BRACKET") {
+                        vm.loadPostseasonBracket(force = false)
+                    } else if (nextFilter in setOf("AAA", "AA", "A+")) {
                         vm.loadMiLbStandingsForLevel(nextFilter, force = false)
                     }
                 },
+                onRefreshBracket = { vm.loadPostseasonBracket(force = true) },
+                onOpenSeriesGamePk = { pk -> vm.openProGameCenter(pk) },
             )
 
             "farm" -> ProFarmSystemRadarBody(
@@ -380,12 +393,15 @@ fun ProBaseballHubScreen(
         Spacer(Modifier.height(88.dp))
     }
 
-    // Live Game Center Full-Detail Sheet (Statcast + Box Score + Line Score)
+    // Live Game Center Full-Detail Sheet (Statcast + Box Score + Line Score + Wall Dimensions + Offline Pin)
     state.activeProGameCenter?.let { detail ->
+        val isPinnedOffline = state.pinnedOfflineProBoxes.any { it.gamePk == detail.gamePk }
         ProGameCenterSheet(
             detail = detail,
             isRefreshing = state.isLoadingProGameCenter,
+            isPinnedOfflineForever = isPinnedOffline,
             onRefresh = { vm.openProGameCenter(detail.gamePk) },
+            onTogglePinOfflineForever = { vm.pinProGameBoxScoreOfflineForever(detail, alsoStampPassport = true) },
             onScoreAlong = {
                 vm.closeProGameCenter()
                 state.scheduledProGames.find { it.gamePk == detail.gamePk }?.let { sched ->
@@ -436,6 +452,7 @@ fun ProBaseballHubScreen(
     if (showBallparkPassport) {
         BallparkPassportSheet(
             visits = state.ballparkPassportVisits,
+            pinnedOfflineBoxes = state.pinnedOfflineProBoxes,
             onSaveVisit = { vm.saveBallparkPassportVisit(it) },
             onDeleteVisit = { vm.deleteBallparkPassportVisit(it) },
             onOpenOfficialSlateForDate = { dateIso ->
@@ -444,6 +461,11 @@ fun ProBaseballHubScreen(
                 levelFilter = "ALL"
                 vm.loadProSchedule(dateIso)
             },
+            onOpenPinnedOfflineBox = { pk ->
+                showBallparkPassport = false
+                vm.openProGameCenter(pk)
+            },
+            onDeletePinnedOfflineBox = { pk -> vm.unpinOfflineProBoxScore(pk) },
             onDismiss = { showBallparkPassport = false },
         )
     }
@@ -547,8 +569,12 @@ private fun ProScoresTabBody(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val paCount = remember(state.scheduledProGames) {
+                state.scheduledProGames.count { MlbStatsClient.isKeystoneStateProGame(it) }
+            }
             listOf(
                 "ALL" to "All (${state.scheduledProGames.size})",
+                "PA" to "🔔 Keystone PA ($paCount)",
                 "STAR" to "★ Starred",
                 "BY_ORG" to "30 MLB Orgs",
                 "MLB" to "MLB",
@@ -563,6 +589,20 @@ private fun ProScoresTabBody(
                 )
             }
         }
+    }
+
+    // v27.3.0 Phase II Wave 3: 4-Game "Quad-Box" Simultaneous Live Pro Scoreboard
+    if (state.scheduledProGames.isNotEmpty() || state.quadBoxGamePks.isNotEmpty()) {
+        ProQuadBoxScoreboardCard(
+            pinnedGamePks = state.quadBoxGamePks,
+            allScheduledGames = state.scheduledProGames,
+            liveDetails = state.quadBoxLiveDetails,
+            onAutoFillFour = { vm.autoFillQuadBoxWithBestFour() },
+            onRefreshDetails = { vm.refreshQuadBoxLiveDetails() },
+            onClearAll = { vm.clearQuadBox() },
+            onUnpinGame = { pk -> vm.toggleQuadBoxGame(pk) },
+            onOpenGameCenter = { pk -> vm.openProGameCenter(pk) },
+        )
     }
 
     if (state.isLoadingSchedule) {
@@ -623,12 +663,16 @@ private fun ProScoresTabBody(
         }
     } else {
         val sections = remember(games, state.mlbDirectory, state.favoriteMlbIds, levelFilter) {
-            MlbStatsClient.groupScheduledGamesIntoSections(
-                games = games,
-                directory = state.mlbDirectory,
-                favoriteMlbIds = state.favoriteMlbIds,
-                groupAllByOrg = levelFilter == "BY_ORG" || levelFilter == "STAR",
-            )
+            if (levelFilter == "PA") {
+                MlbStatsClient.groupKeystoneStateGames(games)
+            } else {
+                MlbStatsClient.groupScheduledGamesIntoSections(
+                    games = games,
+                    directory = state.mlbDirectory,
+                    favoriteMlbIds = state.favoriteMlbIds,
+                    groupAllByOrg = levelFilter == "BY_ORG" || levelFilter == "STAR",
+                )
+            }
         }
         var collapsedKeys by remember(state.scheduleDate, levelFilter) {
             mutableStateOf(emptySet<String>())
@@ -698,12 +742,15 @@ private fun ProScoresTabBody(
                             sec.games.forEach { g ->
                                 val isStarred = g.awayMlbId in state.favoriteMlbIds || g.homeMlbId in state.favoriteMlbIds || sec.isStarredOrg
                                 val isPinned = state.pinnedProGamePk == g.gamePk
+                                val isInQuadBox = g.gamePk in state.quadBoxGamePks
                                 ProScoreboardGameCard(
                                     game = g,
                                     isStarred = isStarred,
                                     isPinned = isPinned,
+                                    isInQuadBox = isInQuadBox,
                                     onOpenGameCenter = { vm.openProGameCenter(g.gamePk) },
                                     onOpenProbablePitchers = { vm.openProbablePitcherMatchup(g) },
+                                    onToggleQuadBox = { vm.toggleQuadBoxGame(g.gamePk) },
                                     onTogglePin = { vm.togglePinProGameToLockScreen(g) },
                                     onScoreAlong = { vm.autoSetupAndLaunchProGame(g) },
                                 )
@@ -721,8 +768,10 @@ private fun ProScoreboardGameCard(
     game: ScheduledProGame,
     isStarred: Boolean,
     isPinned: Boolean,
+    isInQuadBox: Boolean = false,
     onOpenGameCenter: () -> Unit,
     onOpenProbablePitchers: () -> Unit,
+    onToggleQuadBox: () -> Unit = {},
     onTogglePin: () -> Unit,
     onScoreAlong: () -> Unit,
 ) {
@@ -822,6 +871,12 @@ private fun ProScoreboardGameCard(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        SmallActionPill(
+                            text = if (isInQuadBox) "✓ Quad" else "⊞ Quad",
+                            containerColor = if (isInQuadBox) Gold400 else Color.White.copy(alpha = if (isStarred) 0.16f else 0.08f),
+                            contentColor = if (isInQuadBox) Turf950 else primaryTextCol,
+                            onClick = onToggleQuadBox,
+                        )
                         IconButton(
                             onClick = onTogglePin,
                             modifier = Modifier.size(30.dp),
@@ -1052,10 +1107,14 @@ private fun MiniBasesDiamond(
 private fun ProStandingsTabBody(
     standings: List<ProDivisionStandings>,
     milbStandingsByLevel: Map<String, List<ProDivisionStandings>>,
+    postseasonBracket: com.chadgeist.diamondscorekeeper.network.ProPostseasonBracket? = null,
+    isLoadingBracket: Boolean = false,
     favoriteIds: Set<Int>,
     isLoading: Boolean,
     filter: String,
     onSelectFilter: (String) -> Unit,
+    onRefreshBracket: () -> Unit = {},
+    onOpenSeriesGamePk: (Long) -> Unit = {},
 ) {
     Row(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -1063,6 +1122,7 @@ private fun ProStandingsTabBody(
     ) {
         listOf(
             "ALL" to "MLB Divisions",
+            "BRACKET" to "🏆 Postseason Bracket",
             "NL" to "National League",
             "AL" to "American League",
             "WC" to "Wild Card & Magic #",
@@ -1076,6 +1136,17 @@ private fun ProStandingsTabBody(
                 label = { Text(lbl) },
             )
         }
+    }
+
+    if (filter == "BRACKET") {
+        ProPostseasonBracketPanel(
+            bracket = postseasonBracket,
+            favoriteIds = favoriteIds,
+            isLoading = isLoadingBracket,
+            onRefresh = onRefreshBracket,
+            onOpenSeriesGamePk = onOpenSeriesGamePk,
+        )
+        return
     }
 
     val activeDivs = when (filter) {
@@ -1901,6 +1972,122 @@ private fun ProFarmSystemRadarBody(
         if (state.mlbDirectory.size <= 30 || (state.farmStandouts.isEmpty() && !state.isLoadingFarmStandouts)) {
             vm.loadFarmSystemRadar(state.selectedFarmOrgId, force = false)
         }
+        if (state.starredProspectWatchlist.isNotEmpty() && state.prospectWatchLiveLines.isEmpty()) {
+            vm.loadStarredProspectWatchlist(force = false)
+        }
+    }
+
+    // 0. v27.3.0 Phase II Wave 3: Starred Minor-League Prospect Call-Up Watchlist (Bubbles straight to the top!)
+    if (state.starredProspectWatchlist.isNotEmpty()) {
+        BentoCard(contentPadding = PaddingValues(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "★ STARRED PROSPECT CALL-UP WATCHLIST (${state.starredProspectWatchlist.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Text(
+                        text = "Daily affiliate box lines & MLB call-up tracker",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                SmallActionPill(
+                    text = if (state.isLoadingProspectWatch) "..." else "↻ Daily",
+                    onClick = { vm.loadStarredProspectWatchlist(force = true) },
+                )
+            }
+
+            if (state.isLoadingProspectWatch && state.prospectWatchLiveLines.isEmpty()) {
+                Box(modifier = Modifier.fillMaxWidth().padding(14.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else {
+                val linesById = state.prospectWatchLiveLines.associateBy { it.entry.mlbPersonId }
+                state.starredProspectWatchlist.forEach { entry ->
+                    val live = linesById[entry.mlbPersonId]
+                    TonalListTile(onClick = { vm.openProPlayerProfile(entry.mlbPersonId) }) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            PlayerPortraitAvatar(
+                                playerId = "mlb_pl_${entry.mlbPersonId}",
+                                number = "",
+                                teamColorHex = entry.colorHex,
+                                size = 46.dp,
+                                cornerRadius = 13.dp,
+                                showNumberPill = false,
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    StatusCapsule(
+                                        text = if (live?.isCalledUpToMlb == true) {
+                                            "🚨 CALLED UP • ${live.currentTeamAbbr}"
+                                        } else {
+                                            "${live?.currentTeamAbbr ?: entry.affiliateAbbr} • ${live?.currentLevelCode ?: entry.levelCode}"
+                                        },
+                                        containerColor = if (live?.isCalledUpToMlb == true || live?.playedOnTargetDate == true) Gold400 else BallEmerald,
+                                        contentColor = Turf950,
+                                    )
+                                    Text(
+                                        text = "${entry.fullName} (${entry.pos})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (live != null && live.latestGameLine != "—") {
+                                    val datePrefix = if (live.playedOnTargetDate) "● ${state.scheduleDate}" else live.latestGameDate
+                                    Text(
+                                        text = "$datePrefix: ${live.latestGameLine}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                Text(
+                                    text = "Season: ${live?.seasonLine ?: "Tap ↻ Daily when online"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    vm.toggleStarredProspect(
+                                        ProFarmStandoutPlayer(
+                                            mlbPersonId = entry.mlbPersonId,
+                                            fullName = entry.fullName,
+                                            pos = entry.pos,
+                                            levelCode = entry.levelCode,
+                                            affiliateName = entry.affiliateName,
+                                            affiliateAbbr = entry.affiliateAbbr,
+                                            colorHex = entry.colorHex,
+                                            statLine = "",
+                                            impactScore = 0.0,
+                                        ),
+                                        parentOrgId = entry.parentOrgId,
+                                    )
+                                },
+                            ) {
+                                Icon(Icons.Rounded.Star, contentDescription = "Unstar Prospect", tint = Gold400)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     val mlbParents = remember(state.mlbDirectory, state.favoriteMlbIds) {
@@ -2123,6 +2310,9 @@ private fun ProFarmSystemRadarBody(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else if (orgLeaderView == "levels" && unified != null && unified.byLevel.isNotEmpty()) {
+            val watchedIds = remember(state.starredProspectWatchlist) {
+                state.starredProspectWatchlist.map { it.mlbPersonId }.toSet()
+            }
             unified.byLevel.forEach { (lvl, rows) ->
                 Text(
                     text = "$lvl TOP PERFORMERS",
@@ -2131,17 +2321,30 @@ private fun ProFarmSystemRadarBody(
                     fontWeight = FontWeight.ExtraBold,
                 )
                 rows.forEach { prospect ->
-                    OrgLeaderPlayerRow(prospect = prospect, onTap = { vm.openProPlayerProfile(prospect.mlbPersonId) })
+                    OrgLeaderPlayerRow(
+                        prospect = prospect,
+                        isStarredProspect = prospect.mlbPersonId in watchedIds,
+                        onToggleStar = { vm.toggleStarredProspect(prospect, state.selectedFarmOrgId) },
+                        onTap = { vm.openProPlayerProfile(prospect.mlbPersonId) },
+                    )
                 }
             }
         } else {
+            val watchedIds = remember(state.starredProspectWatchlist) {
+                state.starredProspectWatchlist.map { it.mlbPersonId }.toSet()
+            }
             val activeRows = when {
                 orgLeaderView == "pitching" && unified != null -> unified.pitchingLeaders
                 unified != null -> unified.battingLeaders
                 else -> state.farmStandouts
             }
             activeRows.forEach { prospect ->
-                OrgLeaderPlayerRow(prospect = prospect, onTap = { vm.openProPlayerProfile(prospect.mlbPersonId) })
+                OrgLeaderPlayerRow(
+                    prospect = prospect,
+                    isStarredProspect = prospect.mlbPersonId in watchedIds,
+                    onToggleStar = { vm.toggleStarredProspect(prospect, state.selectedFarmOrgId) },
+                    onTap = { vm.openProPlayerProfile(prospect.mlbPersonId) },
+                )
             }
         }
     }
@@ -2150,6 +2353,8 @@ private fun ProFarmSystemRadarBody(
 @Composable
 private fun OrgLeaderPlayerRow(
     prospect: ProFarmStandoutPlayer,
+    isStarredProspect: Boolean = false,
+    onToggleStar: (() -> Unit)? = null,
     onTap: () -> Unit,
 ) {
     TonalListTile(onClick = onTap) {
@@ -2191,6 +2396,15 @@ private fun OrgLeaderPlayerRow(
                     fontWeight = FontWeight.Bold,
                 )
             }
+            if (onToggleStar != null && prospect.levelCode != "MLB") {
+                IconButton(onClick = onToggleStar) {
+                    Icon(
+                        imageVector = if (isStarredProspect) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                        contentDescription = "Star Prospect for Call-Up Watchlist",
+                        tint = if (isStarredProspect) Gold400 else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }
@@ -2199,13 +2413,18 @@ private fun OrgLeaderPlayerRow(
 private fun ProGameCenterSheet(
     detail: ProGameCenterDetail,
     isRefreshing: Boolean,
+    isPinnedOfflineForever: Boolean = false,
     onRefresh: () -> Unit,
+    onTogglePinOfflineForever: () -> Unit = {},
     onScoreAlong: () -> Unit,
     onOpenPlayByPlayReplayer: () -> Unit = {},
     onTapPlayer: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var subTab by remember { mutableStateOf("plays") } // "plays" | "videos" | "zones" | "away" | "home"
+    var subTab by remember { mutableStateOf("plays") } // "plays" | "park" | "videos" | "zones" | "away" | "home"
+    val ballparkDims = remember(detail.venue, detail.homeMlbId) {
+        BallparkDimensionsCatalog.lookupByVenueOrClub(detail.venue, detail.homeMlbId)
+    }
     var activeVideo by remember(detail.gamePk, detail.highlights) {
         mutableStateOf(detail.highlights.firstOrNull { it.isCondensedOrRecap } ?: detail.highlights.firstOrNull())
     }
@@ -2418,6 +2637,9 @@ private fun ProGameCenterSheet(
         val tabOptions = buildList {
             add("plays" to "Plays (${detail.scoringPlays.size})")
             add("statcast" to "Statcast (${detail.statcastBattedBalls.size})")
+            if (ballparkDims != null) {
+                add("park" to "Walls & Park")
+            }
             if (detail.highlights.isNotEmpty()) {
                 add("videos" to "HD Video (${detail.highlights.size})")
             }
@@ -2437,6 +2659,15 @@ private fun ProGameCenterSheet(
         )
 
         when (subTab) {
+            "park" -> {
+                ballparkDims?.let { dims ->
+                    BallparkWallOverlayCard(
+                        dims = dims,
+                        battedBalls = detail.statcastBattedBalls,
+                    )
+                }
+            }
+
             "statcast" -> {
                 ProStatcastPhysicsPanel(
                     battedBalls = detail.statcastBattedBalls,
@@ -2634,6 +2865,19 @@ private fun ProGameCenterSheet(
                 }
             }
         }
+
+        ExpressivePrimaryButton(
+            text = if (isPinnedOfflineForever) {
+                "✓ Pinned Offline Forever in Passport (Tap to Unpin)"
+            } else {
+                "Pin Attended Box Score Offline Forever (+ Stamp Passport)"
+            },
+            icon = Icons.Rounded.PushPin,
+            containerColor = if (isPinnedOfflineForever) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
+            contentColor = if (isPinnedOfflineForever) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onTogglePinOfflineForever,
+        )
 
         ExpressivePrimaryButton(
             text = "Interactive Play-by-Play Diamond Replayer",
