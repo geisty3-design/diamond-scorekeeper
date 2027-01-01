@@ -8992,4 +8992,677 @@ object ScoreEngine {
             )
         }
     }
+
+    // =========================================================================
+    // v27.2.0 PHASE II WAVE 2: HITTER APPROACH LAB, GRANULAR QAB BREAKDOWN,
+    //                         COUNT-LEVERAGE SPLITS, TRAJECTORY & 9-ZONE GRIDS
+    // =========================================================================
+
+    val STRIKE_ZONE_9_LABELS: Map<Int, String> = mapOf(
+        1 to "Up-L",
+        2 to "Up-Mid",
+        3 to "Up-R",
+        4 to "Mid-L",
+        5 to "Heart",
+        6 to "Mid-R",
+        7 to "Low-L",
+        8 to "Low-Mid",
+        9 to "Low-R",
+    )
+
+    private fun matchesTargetAthlete(slot: LineupSlot?, playerId: String, normName: String): Boolean {
+        if (slot == null) return false
+        if (playerId.isNotBlank() && slot.playerId == playerId) return true
+        return normName.isNotBlank() && slot.name.trim().lowercase(Locale.US) == normName
+    }
+
+    /**
+     * 1. Granular Quality At-Bat (`QAB`) Reason Breakdown (100% real scored PAs; `"—"` when `0 PA`).
+     * Credits and explains every productive reason a young hitter helped the team win:
+     * - Hard Contact (`1B/BUNT1B/2B/3B/HR`, `LO`, or tagged `BARREL`/`LINER`)
+     * - 6+ Pitch Battle (wearing down opposing pitch count)
+     * - Productive Runner-Advancing Out (`<2` outs before play and `>=1` runner advanced cleanly)
+     * - Walk / Hit-By-Pitch (`BB`, `IBB`, `HBP`)
+     * - Two-Out RBI Clutch Play (`2` outs before play and `>=1` RBI driven in)
+     * - Sacrifice Bunt / Sac Fly (`SAC`, `SF`)
+     */
+    fun computeGranularQabBreakdown(
+        player: PlayerModel,
+        team: TeamModel? = null,
+        allGames: List<GameModel>,
+    ): GranularQabBreakdown {
+        val normName = player.name.trim().lowercase(Locale.US)
+        var totalPa = 0
+        var totalQab = 0
+        var hardCnt = 0
+        var battle6Cnt = 0
+        var runnerAdvOutCnt = 0
+        var bbHbpCnt = 0
+        var twoOutRbiCnt = 0
+        var sacCnt = 0
+
+        val scopedGames = if (team != null) {
+            allGames.filter { it.away.teamId == team.id || it.home.teamId == team.id }
+        } else allGames
+
+        scopedGames.forEach { g ->
+            val running = mutableListOf<GameEvent>()
+            g.events.forEach { ev ->
+                val before = deriveGameState(g.copy(events = running.toList()))
+                running.add(ev)
+                val after = deriveGameState(g.copy(events = running.toList()))
+
+                val curBatter = before.currentBatter
+                if (matchesTargetAthlete(curBatter, player.id, normName)) {
+                    val beforePa = curBatter?.let { before.offense.batterStats[it.playerId]?.pa ?: 0 } ?: 0
+                    val afterSide = if (before.offenseKey == "away") after.away else after.home
+                    val afterBs = curBatter?.let { afterSide.batterStats[it.playerId] }
+                    val afterPa = afterBs?.pa ?: beforePa
+
+                    if (afterPa > beforePa) {
+                        totalPa += 1
+                        val preRbi = curBatter?.let { before.offense.batterStats[it.playerId]?.rbi ?: 0 } ?: 0
+                        val postRbi = afterBs?.rbi ?: preRbi
+                        val rbiEarned = (postRbi - preRbi).coerceAtLeast(0)
+
+                        val pitchesInPa = if (ev.type == "PITCH") {
+                            before.paPitches + 1
+                        } else {
+                            val zeroIbb = ev.code == "IBB" && g.rules.autoIBBZeroPitches
+                            before.paPitches + (if (zeroIbb) 0 else ev.pitchesAdded)
+                        }
+
+                        val resolvedCode = when {
+                            ev.type == "PLAY" -> ev.code
+                            ev.type == "PITCH" && ev.call == "BALL" -> "BB"
+                            ev.type == "PITCH" -> if (ev.call == "CALLED_STRIKE") "KC" else "K"
+                            ev.type == "PRO_EVENT" && ev.action == "PITCH_CLOCK_VIOLATION" -> {
+                                if (ev.violator == "pitcher") "BB" else "KC"
+                            }
+                            ev.type == "PRO_EVENT" && ev.action == "ILLEGAL_PITCH" -> "BB"
+                            else -> ev.code
+                        }
+
+                        val isHit = resolvedCode in setOf("1B", "BUNT1B", "2B", "3B", "HR")
+                        val isHard = isHit || resolvedCode == "LO" || ev.contactQuality in setOf("BARREL", "LINER")
+                        val isBattle6 = pitchesInPa >= 6
+                        val isWalkHbp = resolvedCode in setOf("BB", "IBB", "HBP")
+                        val isSac = resolvedCode in setOf("SAC", "SF")
+                        val isTwoOutRbi = before.outs == 2 && rbiEarned > 0
+                        val advancedRunnerOnOut = ev.type == "PLAY" &&
+                            !isHit &&
+                            !isWalkHbp &&
+                            before.outs < 2 &&
+                            ev.runnerMoves.any { !it.out && (it.scored || it.to > it.from) }
+
+                        if (isHard) hardCnt += 1
+                        if (isBattle6) battle6Cnt += 1
+                        if (isWalkHbp) bbHbpCnt += 1
+                        if (isSac) sacCnt += 1
+                        if (isTwoOutRbi) twoOutRbiCnt += 1
+                        if (advancedRunnerOnOut) runnerAdvOutCnt += 1
+
+                        if (isHard || isBattle6 || isWalkHbp || isSac || isTwoOutRbi || advancedRunnerOnOut) {
+                            totalQab += 1
+                        }
+                    }
+                }
+            }
+        }
+
+        val pctTxt = if (totalPa > 0) "${((totalQab * 100.0) / totalPa).roundToInt()}%" else "—"
+        val note = when {
+            totalPa == 0 -> "No plate appearances logged yet — QAB reasons populate automatically from real scored games."
+            totalQab == 0 -> "Keep hunting pitches in the heart of the zone — hard lineouts, 6-pitch battles, and moving runners all earn QABs!"
+            else -> {
+                val drivers = buildList {
+                    if (hardCnt > 0) add("$hardCnt hard-hit/hit PA")
+                    if (battle6Cnt > 0) add("$battle6Cnt deep 6+ pitch battle(s)")
+                    if (bbHbpCnt > 0) add("$bbHbpCnt walk/HBP")
+                    if (runnerAdvOutCnt > 0) add("$runnerAdvOutCnt team runner-advancing out(s)")
+                    if (twoOutRbiCnt > 0) add("$twoOutRbiCnt clutch 2-out RBI")
+                }.joinToString(", ")
+                "Earned $totalQab Quality At-Bats ($pctTxt) powered by $drivers."
+            }
+        }
+
+        return GranularQabBreakdown(
+            totalPa = totalPa,
+            totalQab = totalQab,
+            qabPctText = pctTxt,
+            hardContactCount = hardCnt,
+            sixPlusPitchBattles = battle6Cnt,
+            runnerAdvancedOuts = runnerAdvOutCnt,
+            walksAndHbp = bbHbpCnt,
+            twoOutRbiPlays = twoOutRbiCnt,
+            sacBuntsAndFlies = sacCnt,
+            encouragingSummaryNote = note,
+        )
+    }
+
+    /**
+     * 2. Count-Leverage Batting Splits (`First Pitch 0-0`, `Hitter Ahead`, `Even Count`,
+     * `Pitcher Ahead`, and `All Two-Strike Finishes`). Untracked buckets render `"—"`.
+     */
+    fun computeCountLeverageSplits(
+        player: PlayerModel,
+        team: TeamModel? = null,
+        allGames: List<GameModel>,
+    ): List<CountLeverageSplitRow> {
+        class CountAcc(
+            val code: String,
+            val label: String,
+            var pa: Int = 0,
+            var ab: Int = 0,
+            var hits: Int = 0,
+            var singles: Int = 0,
+            var doubles: Int = 0,
+            var triples: Int = 0,
+            var hr: Int = 0,
+            var bb: Int = 0,
+            var hbp: Int = 0,
+            var sf: Int = 0,
+            var k: Int = 0,
+        ) {
+            fun record(resolvedCode: String) {
+                pa += 1
+                when (resolvedCode) {
+                    "BB", "IBB" -> bb += 1
+                    "HBP" -> hbp += 1
+                    "SF" -> sf += 1
+                    "SAC", "CI" -> Unit
+                    else -> {
+                        ab += 1
+                        when (resolvedCode) {
+                            "1B", "BUNT1B" -> { hits += 1; singles += 1 }
+                            "2B" -> { hits += 1; doubles += 1 }
+                            "3B" -> { hits += 1; triples += 1 }
+                            "HR" -> { hits += 1; hr += 1 }
+                        }
+                        if (resolvedCode in setOf("K", "KC", "D3K")) k += 1
+                    }
+                }
+            }
+
+            fun toRow(): CountLeverageSplitRow {
+                val tb = singles + 2 * doubles + 3 * triples + 4 * hr
+                val obpDen = ab + bb + hbp + sf
+                return CountLeverageSplitRow(
+                    bucketCode = code,
+                    bucketLabel = label,
+                    pa = pa,
+                    ab = ab,
+                    hits = hits,
+                    xbh = doubles + triples + hr,
+                    bb = bb + hbp,
+                    k = k,
+                    avgText = if (ab > 0) fmtRate(hits.toDouble(), ab.toDouble()) else "—",
+                    obpText = if (obpDen > 0) fmtRate((hits + bb + hbp).toDouble(), obpDen.toDouble()) else "—",
+                    slgText = if (ab > 0) fmtRate(tb.toDouble(), ab.toDouble()) else "—",
+                    kPctText = if (pa > 0) "${((k * 100.0) / pa).roundToInt()}%" else "—",
+                )
+            }
+        }
+
+        val firstPitch = CountAcc("FIRST_PITCH", "First Pitch (0-0)")
+        val ahead = CountAcc("HITTER_AHEAD", "Hitter Ahead (1-0, 2-0, 3-0, 2-1, 3-1)")
+        val even = CountAcc("EVEN", "Even Count (1-1, 2-2)")
+        val behind = CountAcc("BEHIND", "Pitcher Ahead (0-1, 0-2, 1-2)")
+        val allTwoStrike = CountAcc("TWO_STRIKE", "Two-Strike Finishes (*-2 & 3-2)")
+
+        val normName = player.name.trim().lowercase(Locale.US)
+        val scopedGames = if (team != null) {
+            allGames.filter { it.away.teamId == team.id || it.home.teamId == team.id }
+        } else allGames
+
+        scopedGames.forEach { g ->
+            val running = mutableListOf<GameEvent>()
+            g.events.forEach { ev ->
+                val before = deriveGameState(g.copy(events = running.toList()))
+                running.add(ev)
+                val after = deriveGameState(g.copy(events = running.toList()))
+
+                val curBatter = before.currentBatter
+                if (matchesTargetAthlete(curBatter, player.id, normName)) {
+                    val beforePa = curBatter?.let { before.offense.batterStats[it.playerId]?.pa ?: 0 } ?: 0
+                    val afterSide = if (before.offenseKey == "away") after.away else after.home
+                    val afterPa = curBatter?.let { afterSide.batterStats[it.playerId]?.pa ?: beforePa } ?: beforePa
+
+                    if (afterPa > beforePa) {
+                        val b = before.balls
+                        val s = before.strikes
+                        val resolvedCode = when {
+                            ev.type == "PLAY" -> ev.code
+                            ev.type == "PITCH" && ev.call == "BALL" -> "BB"
+                            ev.type == "PITCH" -> if (ev.call == "CALLED_STRIKE") "KC" else "K"
+                            ev.type == "PRO_EVENT" && ev.action == "PITCH_CLOCK_VIOLATION" -> {
+                                if (ev.violator == "pitcher") "BB" else "KC"
+                            }
+                            ev.type == "PRO_EVENT" && ev.action == "ILLEGAL_PITCH" -> "BB"
+                            else -> ev.code
+                        }
+
+                        when {
+                            b == 0 && s == 0 -> firstPitch.record(resolvedCode)
+                            (s == 0 && b >= 1) || (s == 1 && b >= 2) || (b == 3 && s == 2) -> ahead.record(resolvedCode)
+                            b == s -> even.record(resolvedCode)
+                            else -> behind.record(resolvedCode)
+                        }
+                        if (s == 2) {
+                            allTwoStrike.record(resolvedCode)
+                        }
+                    }
+                }
+            }
+        }
+
+        return listOf(
+            firstPitch.toRow(),
+            ahead.toRow(),
+            even.toRow(),
+            behind.toRow(),
+            allTwoStrike.toRow(),
+        )
+    }
+
+    /**
+     * 3. Ground-Ball / Line-Drive / Fly-Ball (`GB / LD / FB / Pop-Up %`) & Directional Spray Profile
+     * for either a Hitter (`asPitcher = false`) or Pitcher (`asPitcher = true`).
+     * Returns `"—"` whenever `0` balls in play have been recorded.
+     */
+    fun computeBattedBallTrajectoryProfile(
+        playerId: String,
+        playerName: String = "",
+        batsHand: String = "R",
+        asPitcher: Boolean = false,
+        allGames: List<GameModel>,
+    ): BattedBallTrajectoryProfile {
+        val normName = playerName.trim().lowercase(Locale.US)
+        val nonBip = setOf("BB", "IBB", "HBP", "K", "KC", "D3K", "CI")
+        var bip = 0
+        var gb = 0
+        var ld = 0
+        var fb = 0
+        var pop = 0
+        var pullCnt = 0
+        var centerCnt = 0
+        var oppoCnt = 0
+
+        allGames.forEach { g ->
+            val running = mutableListOf<GameEvent>()
+            g.events.forEach { ev ->
+                if (ev.type == "PLAY" && ev.code !in nonBip) {
+                    val snap = deriveGameState(g.copy(events = running.toList()))
+                    val targetSlot = if (asPitcher) snap.currentPitcher else snap.currentBatter
+                    if (matchesTargetAthlete(targetSlot, playerId, normName)) {
+                        bip += 1
+                        val code = ev.code
+                        when {
+                            code in setOf("PO", "IFF") -> pop += 1
+                            code == "LO" || (ev.contactQuality in setOf("BARREL", "LINER") && code != "HR") -> ld += 1
+                            code in setOf("GO", "DP", "FC", "BUNT1B", "SAC") || ev.shortGameStyle.isNotBlank() -> gb += 1
+                            code in setOf("FO", "SF", "HR") -> fb += 1
+                            code in setOf("2B", "3B") -> ld += 1
+                            code == "1B" -> {
+                                val sy = ev.sprayY ?: if (ev.location.isNotBlank()) {
+                                    defaultSprayCoordsForZone(ev.location, false).second
+                                } else 0.45f
+                                if (sy >= 0.56f || ev.contactQuality == "SOFT") gb += 1 else ld += 1
+                            }
+                            else -> gb += 1 // ROE
+                        }
+
+                        val sx = ev.sprayX ?: if (ev.location.isNotBlank()) {
+                            defaultSprayCoordsForZone(ev.location, code in setOf("2B", "3B", "HR")).first
+                        } else null
+                        if (sx != null) {
+                            val hitterBats = snap.currentBatter?.bats?.uppercase(Locale.US) ?: batsHand.uppercase(Locale.US)
+                            val batLeft = hitterBats == "L" || (hitterBats == "S" && (snap.currentPitcher?.throwsHand ?: "R") == "R")
+                            when {
+                                sx < 0.39f -> if (batLeft) oppoCnt += 1 else pullCnt += 1
+                                sx > 0.61f -> if (batLeft) pullCnt += 1 else oppoCnt += 1
+                                else -> centerCnt += 1
+                            }
+                        }
+                    }
+                }
+                running.add(ev)
+            }
+        }
+
+        if (bip == 0) {
+            return BattedBallTrajectoryProfile(
+                ballsInPlay = 0,
+                groundBalls = 0,
+                lineDrives = 0,
+                flyBalls = 0,
+                popUps = 0,
+                gbPctText = "—",
+                ldPctText = "—",
+                fbPctText = "—",
+                popUpPctText = "—",
+                gbFbRatioText = "—",
+                pullPctText = "—",
+                centerPctText = "—",
+                oppoPctText = "—",
+                tendencyHeadline = "0 Balls in Play logged yet",
+            )
+        }
+
+        fun pct(n: Int): String = "${((n * 100.0) / bip).roundToInt()}%"
+        val airTotal = fb + pop
+        val gbFbRatio = if (airTotal > 0) String.format(Locale.US, "%.2f", gb.toDouble() / airTotal.toDouble()) else "—"
+        val dirTotal = pullCnt + centerCnt + oppoCnt
+        val pullTxt = if (dirTotal > 0) "${((pullCnt * 100.0) / dirTotal).roundToInt()}%" else "—"
+        val centTxt = if (dirTotal > 0) "${((centerCnt * 100.0) / dirTotal).roundToInt()}%" else "—"
+        val oppoTxt = if (dirTotal > 0) "${((oppoCnt * 100.0) / dirTotal).roundToInt()}%" else "—"
+
+        val headline = when {
+            ((ld * 100) / bip) >= 35 -> "Line-Drive Gap Profile (${pct(ld)} LD)"
+            gb > airTotal + 1 -> if (asPitcher) "Ground-Ball Sinker Profile (${pct(gb)} GB)" else "Ground-Ball / Speed Profile (${pct(gb)} GB)"
+            airTotal > gb + 1 -> "Elevated Fly-Ball Profile (${pct(fb)} FB)"
+            else -> "Balanced All-Fields Trajectory (${pct(gb)} GB / ${pct(ld)} LD / ${pct(fb)} FB)"
+        }
+
+        return BattedBallTrajectoryProfile(
+            ballsInPlay = bip,
+            groundBalls = gb,
+            lineDrives = ld,
+            flyBalls = fb,
+            popUps = pop,
+            gbPctText = pct(gb),
+            ldPctText = pct(ld),
+            fbPctText = pct(fb),
+            popUpPctText = pct(pop),
+            gbFbRatioText = gbFbRatio,
+            pullPctText = pullTxt,
+            centerPctText = centTxt,
+            oppoPctText = oppoTxt,
+            tendencyHeadline = headline,
+        )
+    }
+
+    /**
+     * 4. Local Scorebook 9-Zone + Chase-Zone Batter Damage Grid (100% real charted `pitchZone` 1..13,
+     * zero synthetic fallback zones!). Supports:
+     * - `"DAMAGE_SLG"`: Real SLG per zone (`1..9` & `10..13`), `"—"` when `0` zone AB.
+     * - `"CONTACT_PCT"`: Real swing contact % (`(Swings - Whiffs) / Swings`) per zone.
+     * - `"CAGE_9ZONE"`: Real 9-Zone Tee & Front-Toss Barrel/LD % from [cageLogs].
+     */
+    fun buildLocalScorebookZoneDamageGrid(
+        player: PlayerModel,
+        team: TeamModel? = null,
+        allGames: List<GameModel>,
+        cageLogs: List<CageHittingSessionLog> = emptyList(),
+        metricMode: String = "DAMAGE_SLG",
+    ): SavantZoneHeatmap {
+        val normName = player.name.trim().lowercase(Locale.US)
+
+        if (metricMode == "CAGE_9ZONE") {
+            val myCage = cageLogs.filter {
+                it.batterId == player.id || it.batterName.trim().lowercase(Locale.US) == normName
+            }
+            val swingsByZ = IntArray(10)
+            val barrelsByZ = IntArray(10)
+            var totalZonedSwings = 0
+            myCage.forEach { log ->
+                if (log.zoneSwings.isNotEmpty()) {
+                    log.zoneSwings.forEach { (z, cnt) ->
+                        if (z in 1..9) {
+                            swingsByZ[z] += cnt
+                            totalZonedSwings += cnt
+                        }
+                    }
+                    log.zoneBarrels.forEach { (z, cnt) ->
+                        if (z in 1..9) barrelsByZ[z] += cnt
+                    }
+                } else if (log.targetZone in 1..9 && log.totalSwings > 0) {
+                    swingsByZ[log.targetZone] += log.totalSwings
+                    barrelsByZ[log.targetZone] += log.lineDrivesBarrels
+                    totalZonedSwings += log.totalSwings
+                }
+            }
+            val core = (1..9).map { z ->
+                val sw = swingsByZ[z]
+                if (sw > 0) {
+                    val pct = ((barrelsByZ[z] * 100.0) / sw).roundToInt().coerceIn(0, 100)
+                    val heat = ((pct - 20f) / 60f).coerceIn(0.06f, 0.98f)
+                    SavantZoneCell(z, heat, "$pct%", sw)
+                } else {
+                    SavantZoneCell(z, 0.50f, "—", 0)
+                }
+            }
+            val shadow = listOf(11, 12, 13, 14).map { SavantZoneCell(it, 0.35f, "—", 0) }
+            return SavantZoneHeatmap(
+                title = "9-Zone Cage Tee & Front-Toss Barrel Grid",
+                subtitle = if (totalZonedSwings > 0) "$totalZonedSwings zoned cage swings • Line-drive / barrel %"
+                else "0 zoned cage swings logged yet — select a target zone in Practice Lab -> Cage",
+                metricLabel = "CAGE LD %",
+                coreZones = core,
+                shadowZones = shadow,
+            )
+        }
+
+        // Map ScoreEngine 10..13 chase quadrants -> SavantZoneHeatmap 11..14 shadow indices
+        fun mapToSavantIdx(rawZ: Int): Int = when (rawZ) {
+            in 1..9 -> rawZ
+            10 -> 11
+            11 -> 12
+            12 -> 13
+            13 -> 14
+            else -> 0
+        }
+
+        val abByZ = IntArray(15)
+        val tbByZ = IntArray(15)
+        val swingsByZ = IntArray(15)
+        val contactsByZ = IntArray(15)
+        var trackedEvents = 0
+
+        val scopedGames = if (team != null) {
+            allGames.filter { it.away.teamId == team.id || it.home.teamId == team.id }
+        } else allGames
+
+        scopedGames.forEach { g ->
+            val running = mutableListOf<GameEvent>()
+            var lastPitchZoneInPa = 0
+            g.events.forEach { ev ->
+                val snap = deriveGameState(g.copy(events = running.toList()))
+                if (snap.paPitches == 0) lastPitchZoneInPa = 0
+
+                if (matchesTargetAthlete(snap.currentBatter, player.id, normName)) {
+                    if (ev.type == "PITCH") {
+                        if (ev.pitchZone in 1..13) lastPitchZoneInPa = ev.pitchZone
+                        val sz = mapToSavantIdx(ev.pitchZone)
+                        if (sz > 0 && ev.call in setOf("SWINGING_STRIKE", "FOUL", "FOUL_BUNT")) {
+                            swingsByZ[sz] += 1
+                            trackedEvents += 1
+                            if (ev.call != "SWINGING_STRIKE") {
+                                contactsByZ[sz] += 1
+                            }
+                            // If this swinging strike was strike 3, also count the completed AB in that zone!
+                            if (ev.call == "SWINGING_STRIKE" && snap.strikes == 2) {
+                                abByZ[sz] += 1
+                            }
+                        } else if (sz > 0 && ev.call == "CALLED_STRIKE" && snap.strikes == 2) {
+                            abByZ[sz] += 1
+                            trackedEvents += 1
+                        }
+                    } else if (ev.type == "PLAY") {
+                        val effectiveRawZ = if (ev.pitchZone in 1..13) ev.pitchZone else lastPitchZoneInPa
+                        val sz = mapToSavantIdx(effectiveRawZ)
+                        if (sz > 0 && ev.code !in setOf("BB", "IBB", "HBP", "CI")) {
+                            trackedEvents += 1
+                            if (ev.code != "KC") {
+                                swingsByZ[sz] += 1
+                                if (ev.code !in setOf("K", "D3K")) {
+                                    contactsByZ[sz] += 1
+                                }
+                            }
+                            if (ev.code !in setOf("SAC", "SF")) {
+                                abByZ[sz] += 1
+                                val tb = when (ev.code) {
+                                    "1B", "BUNT1B" -> 1
+                                    "2B" -> 2
+                                    "3B" -> 3
+                                    "HR" -> 4
+                                    else -> 0
+                                }
+                                tbByZ[sz] += tb
+                            }
+                        }
+                        lastPitchZoneInPa = 0
+                    }
+                }
+                running.add(ev)
+            }
+        }
+
+        return if (metricMode == "CONTACT_PCT") {
+            fun buildContactCell(z: Int): SavantZoneCell {
+                val sw = swingsByZ[z]
+                if (sw <= 0) return SavantZoneCell(z, 0.50f, "—", 0)
+                val pct = ((contactsByZ[z] * 100.0) / sw).roundToInt().coerceIn(0, 100)
+                val heat = ((pct - 40f) / 55f).coerceIn(0.06f, 0.97f)
+                return SavantZoneCell(z, heat, "$pct%", sw)
+            }
+            SavantZoneHeatmap(
+                title = "9-Zone + Chase Swing Contact Grid",
+                subtitle = if (trackedEvents > 0) "$trackedEvents real charted zone swings • Contact %"
+                else "0 charted zone swings yet — tap Strike-Zone locations while scoring",
+                metricLabel = "CONTACT %",
+                coreZones = (1..9).map(::buildContactCell),
+                shadowZones = listOf(11, 12, 13, 14).map(::buildContactCell),
+            )
+        } else {
+            fun buildSlgCell(z: Int): SavantZoneCell {
+                val ab = abByZ[z]
+                if (ab <= 0) return SavantZoneCell(z, 0.50f, "—", 0)
+                val slg = tbByZ[z].toDouble() / ab.toDouble()
+                val heat = ((slg - 0.150) / 0.850).toFloat().coerceIn(0.06f, 0.98f)
+                return SavantZoneCell(z, heat, fmtRate(tbByZ[z].toDouble(), ab.toDouble()), ab)
+            }
+            SavantZoneHeatmap(
+                title = "9-Zone + Chase Batter Damage Grid (SLG)",
+                subtitle = if (trackedEvents > 0) "Built 100% from real charted scorebook pitch zones (SLG per zone)"
+                else "0 charted zone ABs yet — tap Strike-Zone locations while scoring",
+                metricLabel = "ZONE SLG",
+                coreZones = (1..9).map(::buildSlgCell),
+                shadowZones = listOf(11, 12, 13, 14).map(::buildSlgCell),
+            )
+        }
+    }
+
+    /**
+     * 5. Complete Hitter Approach Lab & Encouraging Mid-Season Coaching Report Builder.
+     * Combines Granular QABs, Count-Leverage Splits, Batted-Ball Trajectory, 9-Zone + Chase
+     * Plate Discipline (`Z-Swing %` & `Chase %`), and 2 grounded Scout-Law-aligned practice cues!
+     */
+    fun buildHitterApproachLabReport(
+        player: PlayerModel,
+        team: TeamModel,
+        allGames: List<GameModel>,
+        cageLogs: List<CageHittingSessionLog> = emptyList(),
+    ): HitterApproachLabReport {
+        val normName = player.name.trim().lowercase(Locale.US)
+        val qab = computeGranularQabBreakdown(player, team, allGames)
+        val countSplits = computeCountLeverageSplits(player, team, allGames)
+        val trajectory = computeBattedBallTrajectoryProfile(
+            playerId = player.id,
+            playerName = player.name,
+            batsHand = player.bats,
+            asPitcher = false,
+            allGames = allGames,
+        )
+        val damageGrid = buildLocalScorebookZoneDamageGrid(player, team, allGames, cageLogs, "DAMAGE_SLG")
+        val contactGrid = buildLocalScorebookZoneDamageGrid(player, team, allGames, cageLogs, "CONTACT_PCT")
+        val cageGrid = buildLocalScorebookZoneDamageGrid(player, team, allGames, cageLogs, "CAGE_9ZONE")
+
+        // Real Plate-Discipline In-Zone Swing % (`1..9`) vs. Out-of-Zone Chase % (`10..13`)
+        var inZonePitches = 0
+        var inZoneSwings = 0
+        var outZonePitches = 0
+        var chaseSwings = 0
+
+        allGames.filter { it.away.teamId == team.id || it.home.teamId == team.id }.forEach { g ->
+            val running = mutableListOf<GameEvent>()
+            g.events.forEach { ev ->
+                val snap = deriveGameState(g.copy(events = running.toList()))
+                if (matchesTargetAthlete(snap.currentBatter, player.id, normName)) {
+                    if (ev.type == "PITCH" && ev.pitchZone in 1..13) {
+                        val swung = ev.call in setOf("SWINGING_STRIKE", "FOUL", "FOUL_BUNT")
+                        if (ev.pitchZone in 1..9) {
+                            inZonePitches += 1
+                            if (swung) inZoneSwings += 1
+                        } else {
+                            outZonePitches += 1
+                            if (swung) chaseSwings += 1
+                        }
+                    } else if (ev.type == "PLAY" && ev.pitchZone in 1..13 && ev.code !in setOf("BB", "IBB", "HBP", "KC", "CI")) {
+                        if (ev.pitchZone in 1..9) {
+                            inZonePitches += 1
+                            inZoneSwings += 1
+                        } else {
+                            outZonePitches += 1
+                            chaseSwings += 1
+                        }
+                    }
+                }
+                running.add(ev)
+            }
+        }
+
+        val zSwingTxt = if (inZonePitches > 0) "${((inZoneSwings * 100.0) / inZonePitches).roundToInt()}%" else "—"
+        val chaseTxt = if (outZonePitches > 0) "${((chaseSwings * 100.0) / outZonePitches).roundToInt()}%" else "—"
+
+        // Generate 2 encouraging, grounded coaching focus cues tailored strictly to real observed data
+        val cues = mutableListOf<String>()
+        if (qab.totalPa == 0) {
+            cues.add("Game-Ready Mindset: Step in looking to drive a chest-to-thigh strike up the middle on time.")
+            cues.add("9-Zone Cage Prep: Log a 15-swing Tee or Front-Toss round across Heart (Z5) and Mid-Away to build barrel feel.")
+        } else {
+            if (outZonePitches >= 3 && ((chaseSwings * 100) / outZonePitches) >= 38) {
+                cues.add("Two-Strike Zone Discipline: Lay off borderline chase pitches (${chaseTxt} chase rate) until two strikes, then choke up a half-inch and battle.")
+            } else if (inZonePitches >= 3 && ((inZoneSwings * 100) / inZonePitches) < 55) {
+                cues.add("Hunt Your Fastball Early: Trust your eyes and stay aggressive on strikes in Zones 4–6 (${zSwingTxt} in-zone swing rate).")
+            } else {
+                val twoK = countSplits.firstOrNull { it.bucketCode == "TWO_STRIKE" }
+                if (twoK != null && twoK.pa >= 2 && twoK.k >= (twoK.pa + 1) / 2) {
+                    cues.add("Two-Strike Approach: Widen your base slightly at 2 strikes and think line drive back through the middle of the diamond.")
+                } else {
+                    cues.add("Count Leverage Strength: Keep attacking early strikes when ahead in the count — your disciplined plate approach sets the tone for the lineup.")
+                }
+            }
+
+            val coldestCore = damageGrid.coreZones.filter { it.sampleCount > 0 }.minByOrNull { it.heat }
+            if (coldestCore != null) {
+                val zLbl = STRIKE_ZONE_9_LABELS[coldestCore.zone] ?: "Zone ${coldestCore.zone}"
+                cues.add("Next Open-Day Cage Goal: Run 10 Tee + 10 Front-Toss reps on $zLbl (Zone ${coldestCore.zone}) driving firm line drives through the big part of the field.")
+            } else if (trajectory.popUps > 0 && trajectory.ballsInPlay >= 3 && ((trajectory.popUps * 100) / trajectory.ballsInPlay) >= 25) {
+                cues.add("Barrel Plane Cue: Focus on top-hand palm-up contact through the top half of the ball on high-tee reps to turn pop-ups into gap liners.")
+            } else {
+                cues.add("Base-path & Team Hustle: Keep sprinting hard through 1B on every ball in play — great teammates create pressure every at-bat.")
+            }
+        }
+
+        return HitterApproachLabReport(
+            player = player,
+            teamName = team.name,
+            teamShort = team.shortName,
+            colorHex = team.colorHex,
+            qab = qab,
+            countSplits = countSplits,
+            trajectory = trajectory,
+            damageZoneGrid = damageGrid,
+            contactZoneGrid = contactGrid,
+            cageZoneGrid = cageGrid,
+            totalInZoneSwings = inZoneSwings,
+            totalInZonePitches = inZonePitches,
+            inZoneSwingPctText = zSwingTxt,
+            totalChaseSwings = chaseSwings,
+            totalOutOfZonePitches = outZonePitches,
+            chasePctText = chaseTxt,
+            encouragingFocusCues = cues.take(2),
+        )
+    }
 }

@@ -1482,6 +1482,10 @@ data class CageHittingSessionLog(
     val peakExitMph: Int = 0,
     val drillMode: String = "Cage BP",
     val notes: String = "",
+    // v27.2.0 Phase II Wave 2: 9-Zone Tee & Front-Toss Cage Target Scoring
+    val targetZone: Int = 0, // 0 = Mixed/All, 1..9 = Specific Strike-Zone Cell
+    val zoneSwings: Map<Int, Int> = emptyMap(),
+    val zoneBarrels: Map<Int, Int> = emptyMap(),
 ) {
     val lineDrivePct: Int
         get() = if (totalSwings > 0) (lineDrivesBarrels * 100) / totalSwings else 0
@@ -1505,26 +1509,48 @@ data class CageHittingSessionLog(
         put("peakExitMph", peakExitMph)
         put("drillMode", drillMode)
         put("notes", notes)
+        if (targetZone in 1..9) put("targetZone", targetZone)
+        if (zoneSwings.isNotEmpty()) {
+            put("zoneSwings", JSONObject().apply { zoneSwings.forEach { (z, cnt) -> if (cnt > 0) put(z.toString(), cnt) } })
+        }
+        if (zoneBarrels.isNotEmpty()) {
+            put("zoneBarrels", JSONObject().apply { zoneBarrels.forEach { (z, cnt) -> if (cnt > 0) put(z.toString(), cnt) } })
+        }
     }
 
     companion object {
-        fun fromJson(o: JSONObject) = CageHittingSessionLog(
-            id = o.optString("id", "cage_${System.nanoTime()}"),
-            date = o.optString("date", ""),
-            teamId = o.optString("teamId", ""),
-            teamShort = o.optString("teamShort", ""),
-            batterId = o.optString("batterId", ""),
-            batterNumber = o.optString("batterNumber", ""),
-            batterName = o.optString("batterName", "Hitter"),
-            totalSwings = o.optInt("totalSwings", 0),
-            lineDrivesBarrels = o.optInt("lineDrivesBarrels", 0),
-            hardGrounders = o.optInt("hardGrounders", 0),
-            popUpsRollOvers = o.optInt("popUpsRollOvers", 0),
-            whiffs = o.optInt("whiffs", 0),
-            peakExitMph = o.optInt("peakExitMph", 0),
-            drillMode = o.optString("drillMode", "Cage BP"),
-            notes = o.optString("notes", ""),
-        )
+        fun fromJson(o: JSONObject): CageHittingSessionLog {
+            fun parseZoneMap(obj: JSONObject?): Map<Int, Int> {
+                if (obj == null) return emptyMap()
+                val out = linkedMapOf<Int, Int>()
+                obj.keys().forEach { k ->
+                    val z = k.toIntOrNull()
+                    val v = obj.optInt(k, 0)
+                    if (z != null && z in 1..9 && v > 0) out[z] = v
+                }
+                return out
+            }
+            return CageHittingSessionLog(
+                id = o.optString("id", "cage_${System.nanoTime()}"),
+                date = o.optString("date", ""),
+                teamId = o.optString("teamId", ""),
+                teamShort = o.optString("teamShort", ""),
+                batterId = o.optString("batterId", ""),
+                batterNumber = o.optString("batterNumber", ""),
+                batterName = o.optString("batterName", "Hitter"),
+                totalSwings = o.optInt("totalSwings", 0),
+                lineDrivesBarrels = o.optInt("lineDrivesBarrels", 0),
+                hardGrounders = o.optInt("hardGrounders", 0),
+                popUpsRollOvers = o.optInt("popUpsRollOvers", 0),
+                whiffs = o.optInt("whiffs", 0),
+                peakExitMph = o.optInt("peakExitMph", 0),
+                drillMode = o.optString("drillMode", "Cage BP"),
+                notes = o.optString("notes", ""),
+                targetZone = o.optInt("targetZone", 0),
+                zoneSwings = parseZoneMap(o.optJSONObject("zoneSwings")),
+                zoneBarrels = parseZoneMap(o.optJSONObject("zoneBarrels")),
+            )
+        }
     }
 }
 
@@ -2644,4 +2670,74 @@ data class DefensiveAlignmentEffectivenessRow(
     val outsRecorded: Int,
     val hitsAllowed: Int,
     val outConversionPctText: String,
+)
+
+// =============================================================================
+// v27.2.0 PHASE II WAVE 2: HITTER APPROACH LAB, GRANULAR QAB BREAKDOWN,
+//                         COUNT-LEVERAGE SPLITS, TRAJECTORY & 9-ZONE DAMAGE GRID
+// =============================================================================
+
+data class GranularQabBreakdown(
+    val totalPa: Int,
+    val totalQab: Int,
+    val qabPctText: String,
+    val hardContactCount: Int,
+    val sixPlusPitchBattles: Int,
+    val runnerAdvancedOuts: Int,
+    val walksAndHbp: Int,
+    val twoOutRbiPlays: Int,
+    val sacBuntsAndFlies: Int,
+    val encouragingSummaryNote: String,
+)
+
+data class CountLeverageSplitRow(
+    val bucketCode: String,
+    val bucketLabel: String,
+    val pa: Int,
+    val ab: Int,
+    val hits: Int,
+    val xbh: Int,
+    val bb: Int,
+    val k: Int,
+    val avgText: String,
+    val obpText: String,
+    val slgText: String,
+    val kPctText: String,
+)
+
+data class BattedBallTrajectoryProfile(
+    val ballsInPlay: Int,
+    val groundBalls: Int,
+    val lineDrives: Int,
+    val flyBalls: Int,
+    val popUps: Int,
+    val gbPctText: String,
+    val ldPctText: String,
+    val fbPctText: String,
+    val popUpPctText: String,
+    val gbFbRatioText: String,
+    val pullPctText: String,
+    val centerPctText: String,
+    val oppoPctText: String,
+    val tendencyHeadline: String,
+)
+
+data class HitterApproachLabReport(
+    val player: PlayerModel,
+    val teamName: String,
+    val teamShort: String,
+    val colorHex: String,
+    val qab: GranularQabBreakdown,
+    val countSplits: List<CountLeverageSplitRow>,
+    val trajectory: BattedBallTrajectoryProfile,
+    val damageZoneGrid: SavantZoneHeatmap,
+    val contactZoneGrid: SavantZoneHeatmap,
+    val cageZoneGrid: SavantZoneHeatmap,
+    val totalInZoneSwings: Int,
+    val totalInZonePitches: Int,
+    val inZoneSwingPctText: String,
+    val totalChaseSwings: Int,
+    val totalOutOfZonePitches: Int,
+    val chasePctText: String,
+    val encouragingFocusCues: List<String>,
 )

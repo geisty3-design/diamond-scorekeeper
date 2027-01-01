@@ -3109,4 +3109,198 @@ class ScoreEngineTest {
             compactedG1.toModel().events.first { it.type == "PLAY" }.defensiveAlignment,
         )
     }
+
+    @Test
+    fun phase2Wave2_granularQab_countLeverageSplits_local9ZoneDamageAndCageGrid_battedBallTrajectory_andCoachingReport() {
+        val chase = PlayerModel("FRN_chase7", "7", "Chase Geist", 11, bats = "R", throwsHand = "R", primaryPos = "SS")
+        val benchZero = PlayerModel("FRN_zero99", "99", "Zero Sample Kid", 11, bats = "L", throwsHand = "L", primaryPos = "LF")
+        val frnClub = TeamModel(
+            id = "tm_frn_w2",
+            name = "Frontier Hawks",
+            shortName = "FRN",
+            sport = "baseball",
+            division = "12U",
+            colorHex = "#183829",
+            players = listOf(chase, benchZero),
+        )
+        val oppPitcher = PlayerModel("VLY_p1", "21", "Valley Ace", 12, bats = "R", throwsHand = "R", primaryPos = "P")
+        val vlyClub = TeamModel(
+            id = "tm_vly_w2",
+            name = "Valley Rivals",
+            shortName = "VLY",
+            sport = "baseball",
+            division = "12U",
+            colorHex = "#243B6B",
+            players = listOf(oppPitcher),
+        )
+
+        val frnSide = TeamGameSide(
+            teamId = frnClub.id,
+            name = frnClub.name,
+            shortName = frnClub.shortName,
+            colorHex = frnClub.colorHex,
+            lineup = listOf(LineupSlot.fromPlayer(chase, "SS")),
+            roster = listOf(LineupSlot.fromPlayer(chase, "SS")),
+        )
+        val vlySide = TeamGameSide(
+            teamId = vlyClub.id,
+            name = vlyClub.name,
+            shortName = vlyClub.shortName,
+            colorHex = vlyClub.colorHex,
+            lineup = listOf(LineupSlot.fromPlayer(oppPitcher, "P")),
+            roster = listOf(LineupSlot.fromPlayer(oppPitcher, "P")),
+        )
+        val rules = Presets.rulePresetById("bb-ll-majors").toGameRules()
+
+        // 4 Plate Appearances by Chase Geist (1-slot lineup, all in Top 1 before 3 outs):
+        // PA 1: First-pitch (0-0) BARREL Double (2B) on Zone 5 (Heart) -> Hard Contact QAB, LD, Pull/Center
+        // PA 2: 6-Pitch Battle Walk (3 Balls in chase zones 10/11, 2 Fouls in Zone 6, Ball 4 in Zone 12) -> 6+ Pitch + BB QAB!
+        // PA 3: Hitter Ahead (2-0) Groundout advancing R2->3B & R1->2B -> Runner-Advancing Out QAB, GB!
+        // PA 4: Two-Strike (1-2) Swinging Strikeout chasing Zone 13 (Low-Right Chase) -> K in Pitcher Ahead & Two-Strike!
+        val events = listOf(
+            // PA 1 (0-0 -> 2B in Zone 5)
+            GameEvent(
+                type = "PLAY",
+                code = "2B",
+                notation = "2B",
+                batterTo = 2,
+                pitchZone = 5,
+                contactQuality = "BARREL",
+                sprayX = 0.30f,
+                sprayY = 0.25f,
+            ),
+            // PA 2 (6-pitch BB; R2 stays on 2B, batter to 1B)
+            GameEvent(type = "PITCH", call = "BALL", pitchZone = 10),
+            GameEvent(type = "PITCH", call = "CALLED_STRIKE", pitchZone = 4),
+            GameEvent(type = "PITCH", call = "BALL", pitchZone = 11),
+            GameEvent(type = "PITCH", call = "FOUL", pitchZone = 6),
+            GameEvent(type = "PITCH", call = "FOUL", pitchZone = 6),
+            GameEvent(type = "PLAY", code = "BB", notation = "BB", batterTo = 1, r2To = 2, pitchZone = 12),
+            // PA 3 (2-0 Hitter Ahead -> 4-3 GO advancing R2->3B and R1->2B, 1st out!)
+            GameEvent(type = "PITCH", call = "BALL", pitchZone = 10),
+            GameEvent(type = "PITCH", call = "BALL", pitchZone = 11),
+            GameEvent(
+                type = "PLAY",
+                code = "GO",
+                notation = "4-3",
+                batterOut = true,
+                r2To = 3,
+                r1To = 2,
+                pitchZone = 8,
+                sprayX = 0.66f,
+                sprayY = 0.62f,
+            ),
+            // PA 4 (1-2 Two-Strike -> K chasing Zone 13!)
+            GameEvent(type = "PITCH", call = "CALLED_STRIKE", pitchZone = 5),
+            GameEvent(type = "PITCH", call = "BALL", pitchZone = 12),
+            GameEvent(type = "PITCH", call = "SWINGING_STRIKE", pitchZone = 6),
+            GameEvent(type = "PLAY", code = "K", notation = "K", batterOut = true, r3To = 3, r2To = 2, pitchZone = 13),
+        )
+        val game = GameModel(
+            id = "gm_p2w2",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = rules,
+            date = "2026-07-25",
+            away = frnSide,
+            home = vlySide,
+            events = events,
+        )
+
+        // 1. Granular QAB Breakdown + Zero-Sample Guardrail
+        val zeroQab = ScoreEngine.computeGranularQabBreakdown(benchZero, frnClub, listOf(game))
+        assertEquals(0, zeroQab.totalPa)
+        assertEquals("—", zeroQab.qabPctText)
+
+        val qab = ScoreEngine.computeGranularQabBreakdown(chase, frnClub, listOf(game))
+        assertEquals(4, qab.totalPa)
+        assertEquals(3, qab.totalQab) // PA1 (Hard 2B), PA2 (6-pitch BB), PA3 (Runner Advanced GO)
+        assertEquals("75%", qab.qabPctText)
+        assertEquals(1, qab.hardContactCount)
+        assertEquals(1, qab.sixPlusPitchBattles)
+        assertEquals(1, qab.runnerAdvancedOuts)
+        assertEquals(1, qab.walksAndHbp)
+
+        // 2. Count-Leverage Batting Splits
+        val splits = ScoreEngine.computeCountLeverageSplits(chase, frnClub, listOf(game))
+        val firstPitch = splits.first { it.bucketCode == "FIRST_PITCH" }
+        assertEquals(1, firstPitch.pa)
+        assertEquals("1.000", firstPitch.avgText)
+        assertEquals("2.000", firstPitch.slgText)
+        val hitterAhead = splits.first { it.bucketCode == "HITTER_AHEAD" }
+        assertEquals(1, hitterAhead.pa) // PA 3 finished on 2-0
+        assertEquals(".000", hitterAhead.avgText)
+        val twoStrike = splits.first { it.bucketCode == "TWO_STRIKE" }
+        assertEquals(2, twoStrike.pa) // PA 2 finished at 3-2 (BB), PA 4 finished at 1-2 (K)
+        assertEquals(1, twoStrike.bb)
+        assertEquals(1, twoStrike.k)
+        assertEquals("50%", twoStrike.kPctText)
+
+        // 3. Batted-Ball Trajectory (Hitter & Pitcher Perspectives)
+        val hitterTraj = ScoreEngine.computeBattedBallTrajectoryProfile(
+            playerId = chase.id,
+            playerName = chase.name,
+            batsHand = chase.bats,
+            asPitcher = false,
+            allGames = listOf(game),
+        )
+        assertEquals(2, hitterTraj.ballsInPlay) // 2B (LD, Pull) + GO (GB, Oppo)
+        assertEquals(1, hitterTraj.lineDrives)
+        assertEquals(1, hitterTraj.groundBalls)
+        assertEquals("50%", hitterTraj.ldPctText)
+        assertEquals("50%", hitterTraj.gbPctText)
+        assertEquals("50%", hitterTraj.pullPctText)
+        assertEquals("50%", hitterTraj.oppoPctText)
+
+        val pitcherTraj = ScoreEngine.computeBattedBallTrajectoryProfile(
+            playerId = oppPitcher.id,
+            playerName = oppPitcher.name,
+            batsHand = oppPitcher.throwsHand,
+            asPitcher = true,
+            allGames = listOf(game),
+        )
+        assertEquals(2, pitcherTraj.ballsInPlay)
+        assertEquals("50%", pitcherTraj.gbPctText)
+
+        // 4. 9-Zone Cage Tee/Toss JSON Round-Trip & Scorebook 9-Zone + Chase Damage Grid
+        val cageLog = CageHittingSessionLog(
+            id = "cage_w2_1",
+            date = "2026-07-27", // Open Monday
+            teamId = frnClub.id,
+            teamShort = frnClub.shortName,
+            batterId = chase.id,
+            batterNumber = chase.number,
+            batterName = chase.name,
+            totalSwings = 10,
+            lineDrivesBarrels = 7,
+            hardGrounders = 2,
+            popUpsRollOvers = 1,
+            whiffs = 0,
+            drillMode = "Front Toss",
+            targetZone = 6,
+            zoneSwings = mapOf(5 to 4, 6 to 6),
+            zoneBarrels = mapOf(5 to 3, 6 to 4),
+        )
+        val parsedCage = CageHittingSessionLog.fromJson(cageLog.toJson())
+        assertEquals(6, parsedCage.targetZone)
+        assertEquals(6, parsedCage.zoneSwings[6])
+        assertEquals(4, parsedCage.zoneBarrels[6])
+
+        // 5. Full HitterApproachLabReport (Zone SLG, Contact %, 9-Zone Cage Grid, Z-Swing % & Chase %)
+        val report = ScoreEngine.buildHitterApproachLabReport(chase, frnClub, listOf(game), listOf(parsedCage))
+        val z5Slg = report.damageZoneGrid.coreZones.first { it.zone == 5 }
+        assertEquals("2.000", z5Slg.valueLabel) // 2B in 1 AB in Zone 5
+        val z8Slg = report.damageZoneGrid.coreZones.first { it.zone == 8 }
+        assertEquals(".000", z8Slg.valueLabel) // GO in 1 AB in Zone 8
+        val z1Untracked = report.damageZoneGrid.coreZones.first { it.zone == 1 }
+        assertEquals("—", z1Untracked.valueLabel) // Zero synthetic fallback!
+        val chaseShadow14 = report.damageZoneGrid.shadowZones.first { it.zone == 14 } // Zone 13 -> Shadow 14
+        assertEquals(".000", chaseShadow14.valueLabel)
+
+        val cageZ5 = report.cageZoneGrid.coreZones.first { it.zone == 5 }
+        assertEquals("75%", cageZ5.valueLabel) // 3/4 LD
+        val cageZ6 = report.cageZoneGrid.coreZones.first { it.zone == 6 }
+        assertEquals("67%", cageZ6.valueLabel) // 4/6 LD
+        assertEquals(2, report.encouragingFocusCues.size)
+    }
 }

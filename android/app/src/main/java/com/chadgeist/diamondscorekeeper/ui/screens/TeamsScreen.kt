@@ -101,6 +101,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.DefensiveRotationSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressiveHeroCard
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.FieldOpsToolkitSheet
+import com.chadgeist.diamondscorekeeper.ui.components.HitterApproachLabSheet
 import com.chadgeist.diamondscorekeeper.ui.components.LineupOptimizerSheet
 import com.chadgeist.diamondscorekeeper.ui.components.LocalDivisionStandingsSheet
 import com.chadgeist.diamondscorekeeper.ui.components.MechanicsTelestratorSheet
@@ -196,6 +197,8 @@ fun TeamsScreen(
     var showTradingCardStudio by remember { mutableStateOf(false) }
     var showTrophyVaultSheet by remember { mutableStateOf(false) }
     var trophyVaultInitialSearch by remember { mutableStateOf("") }
+    var showHitterApproachLab by remember { mutableStateOf(false) }
+    var hitterLabInitialPlayerId by remember { mutableStateOf("") }
 
     val orgSections = remember(filteredTeams, state.favoriteMlbIds) {
         ScoreEngine.groupTeamsByOrganization(filteredTeams, state.favoriteMlbIds)
@@ -684,6 +687,12 @@ fun TeamsScreen(
                 trophyVaultInitialSearch = nameFilter
                 showTrophyVaultSheet = true
             },
+            onOpenHitterApproachLab = {
+                val pid = profilePlayer.id
+                profilePlayerId = null
+                hitterLabInitialPlayerId = pid
+                showHitterApproachLab = true
+            },
         )
     }
 
@@ -877,6 +886,21 @@ fun TeamsScreen(
                 TonalListTile(
                     onClick = {
                         showClubToolsDrawer = false
+                        hitterLabInitialPlayerId = ""
+                        showHitterApproachLab = true
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Gold400)
+                        Column {
+                            Text("Hitter Approach, QAB & 9-Zone Damage Lab (.PDF)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Granular QAB reasons, count splits, GB/LD/FB %, 9-zone grid & 1-page player card.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
                         bullpenInitialTab = "cage"
                         showBullpenPracticeLab = true
                     },
@@ -884,8 +908,8 @@ fun TeamsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(Icons.Rounded.SportsBaseball, contentDescription = null, tint = Gold400)
                         Column {
-                            Text("Batting Cage BP Velocity & Barrel Logger", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text("Log indoor/winter cage rounds, hard-hit rate & exit velocity.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("9-Zone Batting Cage Tee/Toss & Barrel Logger", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Log 9-zone tee/front-toss rounds, hard-hit rate & open-day cage work.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -1244,6 +1268,23 @@ fun TeamsScreen(
         )
     }
 
+    if (showHitterApproachLab) {
+        HitterApproachLabSheet(
+            teams = state.teams,
+            allGames = state.games,
+            cageLogs = state.cageLogs,
+            initialTeamId = selectedTeam?.id.orEmpty(),
+            initialPlayerId = hitterLabInitialPlayerId,
+            onOpen9ZoneCageScorer = {
+                showHitterApproachLab = false
+                bullpenInitialTab = "cage"
+                showBullpenPracticeLab = true
+            },
+            onToast = { vm.showToast(it) },
+            onDismiss = { showHitterApproachLab = false },
+        )
+    }
+
     if (showLineupOptimizer && selectedTeam != null) {
         LineupOptimizerSheet(
             team = selectedTeam,
@@ -1367,6 +1408,7 @@ private fun PlayerCareerCardSheet(
     onOpenMechanicsLab: (String) -> Unit,
     onOpenTradingCard: () -> Unit = {},
     onOpenTrophyMilestones: () -> Unit = {},
+    onOpenHitterApproachLab: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val card = remember(player, team, games) {
@@ -1756,8 +1798,15 @@ private fun PlayerCareerCardSheet(
             }
         }
 
-        // 5. Slow-Mo Mechanics Lab + Showcase Recruiting PDF + Full PA Walk-Up + Edit Row
+        // 5. Slow-Mo Mechanics Lab + Hitter Approach Lab + Full PA Walk-Up Row
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            SmallActionPill(
+                text = "Hitter Lab & .PDF",
+                icon = Icons.Rounded.AutoAwesome,
+                containerColor = Gold400,
+                contentColor = Turf950,
+                onClick = onOpenHitterApproachLab,
+            )
             SmallActionPill(
                 text = "Mechanics Lab",
                 icon = Icons.Rounded.Videocam,
@@ -1771,7 +1820,7 @@ private fun PlayerCareerCardSheet(
             SmallActionPill(
                 text = "PA + Walk-Up",
                 icon = Icons.Rounded.MusicNote,
-                containerColor = Gold400,
+                containerColor = BallEmerald,
                 contentColor = Turf950,
                 onClick = {
                     BallparkDjController.playFullWalkupWithPaIntro(

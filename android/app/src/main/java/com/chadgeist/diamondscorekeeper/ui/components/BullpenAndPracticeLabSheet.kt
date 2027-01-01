@@ -8,6 +8,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -616,6 +617,11 @@ private fun BullpenLoggerTabBody(
     }
 }
 
+private data class ZonedCageSwing(
+    val zone: Int,
+    val outcome: String, // "LD" | "GB" | "POP" | "WHIFF"
+)
+
 @Composable
 private fun CageHittingLoggerTabBody(
     teams: List<TeamModel>,
@@ -638,10 +644,15 @@ private fun CageHittingLoggerTabBody(
     }
     val activeBatter = activeTeam?.players?.find { it.id == selectedBatterId }
 
+    var sessionDate by remember {
+        mutableStateOf(ScoreEngine.nextOpenPracticeDate(ScoreEngine.todayIso()))
+    }
+    var protectedShiftNotice by remember { mutableStateOf("") }
     var drillMode by remember { mutableStateOf("Front Toss") }
+    var targetZone by remember { mutableIntStateOf(5) } // 0 = All Zones, 1..9 = 9-Zone Target Pad
     var peakExitInput by remember { mutableStateOf("") }
     var roundNotes by remember { mutableStateOf("") }
-    val swingOutcomes = remember { mutableStateListOf<String>() } // "LD" | "GB" | "POP" | "WHIFF"
+    val swingEvents = remember { mutableStateListOf<ZonedCageSwing>() }
 
     if (teams.isNotEmpty()) {
         Row(
@@ -673,13 +684,18 @@ private fun CageHittingLoggerTabBody(
         }
     }
 
-    val totalSwings = swingOutcomes.size
-    val ldCount = swingOutcomes.count { it == "LD" }
-    val gbCount = swingOutcomes.count { it == "GB" }
-    val popCount = swingOutcomes.count { it == "POP" }
-    val whiffCount = swingOutcomes.count { it == "WHIFF" }
+    val totalSwings = swingEvents.size
+    val ldCount = swingEvents.count { it.outcome == "LD" }
+    val gbCount = swingEvents.count { it.outcome == "GB" }
+    val popCount = swingEvents.count { it.outcome == "POP" }
+    val whiffCount = swingEvents.count { it.outcome == "WHIFF" }
     val ldPct = if (totalSwings > 0) (ldCount * 100) / totalSwings else 0
     val hardPct = if (totalSwings > 0) ((ldCount + gbCount) * 100) / totalSwings else 0
+    val targetLabel = if (targetZone in 1..9) {
+        "Z$targetZone ${ScoreEngine.STRIKE_ZONE_9_LABELS[targetZone]}"
+    } else {
+        "All Zones"
+    }
 
     ExpressiveHeroCard(contentPadding = PaddingValues(14.dp)) {
         Row(
@@ -689,7 +705,7 @@ private fun CageHittingLoggerTabBody(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 StatusCapsule(
-                    text = "WINTER CAGE & BP • SEPARATE FROM GAME AVG",
+                    text = "9-ZONE CAGE & BP • SEPARATE FROM GAME AVG",
                     containerColor = Gold400,
                     contentColor = Turf950,
                 )
@@ -701,7 +717,7 @@ private fun CageHittingLoggerTabBody(
                     fontWeight = FontWeight.ExtraBold,
                 )
                 Text(
-                    text = "$drillMode • Line Drives: $ldCount ($ldPct%) • Hard Contact: $hardPct%",
+                    text = "$drillMode • Target: $targetLabel • LD: $ldCount ($ldPct%) • Hard: $hardPct%",
                     style = MaterialTheme.typography.labelSmall,
                     color = Turf100,
                 )
@@ -715,6 +731,40 @@ private fun CageHittingLoggerTabBody(
 
     TonalListTile {
         Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DatePickerPillField(
+                label = "Open Cage Session Date (Mon/Tue/Sat)",
+                dateIso = sessionDate,
+                onDateSelected = { picked ->
+                    val safeDate = ScoreEngine.nextOpenPracticeDate(picked)
+                    protectedShiftNotice = if (safeDate != picked) {
+                        "Protected Wed/Thu/Fri/Sun day — shifted to open day $safeDate"
+                    } else {
+                        ""
+                    }
+                    sessionDate = safeDate
+                },
+                modifier = Modifier.weight(1f),
+            )
+            StatusCapsule(
+                text = "OPEN DAYS ONLY",
+                containerColor = BallEmerald,
+                contentColor = Turf950,
+            )
+        }
+        if (protectedShiftNotice.isNotBlank()) {
+            Text(
+                text = protectedShiftNotice,
+                style = MaterialTheme.typography.labelSmall,
+                color = Gold400,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+
+        Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -727,6 +777,79 @@ private fun CageHittingLoggerTabBody(
             }
         }
 
+        // 9-Zone Tee & Front-Toss Target Pad
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "9-Zone Target Pad ($targetLabel)",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            FilterChip(
+                selected = targetZone == 0,
+                onClick = { targetZone = 0 },
+                label = { Text("All Zones (Unzoned)") },
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Turf950)
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (rowIdx in 0..2) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (colIdx in 0..2) {
+                        val z = rowIdx * 3 + colIdx + 1
+                        val zSwings = swingEvents.count { it.zone == z }
+                        val zBarrels = swingEvents.count { it.zone == z && it.outcome == "LD" }
+                        val isSelected = targetZone == z
+                        val cellBg = when {
+                            isSelected -> Gold400.copy(alpha = 0.28f)
+                            zSwings > 0 && zBarrels * 2 >= zSwings -> BallEmerald.copy(alpha = 0.22f)
+                            zSwings > 0 -> Color.White.copy(alpha = 0.09f)
+                            else -> Color.White.copy(alpha = 0.04f)
+                        }
+                        val borderCol = if (isSelected) Gold400 else Color.White.copy(alpha = 0.24f)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(cellBg)
+                                .border(if (isSelected) 2.dp else 1.dp, borderCol, RoundedCornerShape(10.dp))
+                                .clickable { targetZone = z }
+                                .padding(vertical = 8.dp, horizontal = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "Z$z • ${ScoreEngine.STRIKE_ZONE_9_LABELS[z]}",
+                                    fontSize = 10.sp,
+                                    color = if (isSelected) Gold400 else Turf100,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = if (zSwings > 0) "$zBarrels/$zSwings LD" else "Tap",
+                                    fontSize = 12.sp,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -736,14 +859,14 @@ private fun CageHittingLoggerTabBody(
                 containerColor = Gold400,
                 contentColor = Turf950,
                 modifier = Modifier.weight(1f),
-                onClick = { swingOutcomes.add("LD") },
+                onClick = { swingEvents.add(ZonedCageSwing(targetZone, "LD")) },
             )
             ExpressivePrimaryButton(
                 text = "⚡ Hard GB ($gbCount)",
                 containerColor = BallEmerald,
                 contentColor = Turf950,
                 modifier = Modifier.weight(1f),
-                onClick = { swingOutcomes.add("GB") },
+                onClick = { swingEvents.add(ZonedCageSwing(targetZone, "GB")) },
             )
         }
         Row(
@@ -755,14 +878,14 @@ private fun CageHittingLoggerTabBody(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
-                onClick = { swingOutcomes.add("POP") },
+                onClick = { swingEvents.add(ZonedCageSwing(targetZone, "POP")) },
             )
             ExpressivePrimaryButton(
                 text = "💨 Whiff ($whiffCount)",
                 containerColor = OutCrimson.copy(alpha = 0.85f),
                 contentColor = Color.White,
                 modifier = Modifier.weight(1f),
-                onClick = { swingOutcomes.add("WHIFF") },
+                onClick = { swingEvents.add(ZonedCageSwing(targetZone, "WHIFF")) },
             )
         }
 
@@ -792,8 +915,8 @@ private fun CageHittingLoggerTabBody(
             SmallActionPill(
                 text = "Undo",
                 icon = Icons.Rounded.Undo,
-                enabled = swingOutcomes.isNotEmpty(),
-                onClick = { if (swingOutcomes.isNotEmpty()) swingOutcomes.removeAt(swingOutcomes.lastIndex) },
+                enabled = swingEvents.isNotEmpty(),
+                onClick = { if (swingEvents.isNotEmpty()) swingEvents.removeAt(swingEvents.lastIndex) },
             )
             ExpressivePrimaryButton(
                 text = "Save Cage Round ($totalSwings Swings)",
@@ -803,10 +926,18 @@ private fun CageHittingLoggerTabBody(
                 onClick = {
                     val b = activeBatter ?: return@ExpressivePrimaryButton
                     val tm = activeTeam ?: return@ExpressivePrimaryButton
+                    val zSwingsMap = (1..9).mapNotNull { z ->
+                        val cnt = swingEvents.count { it.zone == z }
+                        if (cnt > 0) z to cnt else null
+                    }.toMap()
+                    val zBarrelsMap = (1..9).mapNotNull { z ->
+                        val cnt = swingEvents.count { it.zone == z && it.outcome == "LD" }
+                        if (cnt > 0) z to cnt else null
+                    }.toMap()
                     onSaveCage(
                         CageHittingSessionLog(
                             id = "cage_${System.currentTimeMillis()}",
-                            date = ScoreEngine.todayIso(),
+                            date = ScoreEngine.nextOpenPracticeDate(sessionDate),
                             teamId = tm.id,
                             teamShort = tm.shortName,
                             batterId = b.id,
@@ -820,9 +951,12 @@ private fun CageHittingLoggerTabBody(
                             peakExitMph = peakExitInput.toIntOrNull() ?: 0,
                             drillMode = drillMode,
                             notes = roundNotes.trim(),
+                            targetZone = targetZone,
+                            zoneSwings = zSwingsMap,
+                            zoneBarrels = zBarrelsMap,
                         )
                     )
-                    swingOutcomes.clear()
+                    swingEvents.clear()
                     peakExitInput = ""
                     roundNotes = ""
                 },
@@ -834,7 +968,7 @@ private fun CageHittingLoggerTabBody(
     if (cageLogs.isEmpty()) {
         TonalListTile {
             Text(
-                text = "No batting-cage rounds logged yet — tap Line Drive / Hard GB above during winter or pre-game cage rounds.",
+                text = "No batting-cage rounds logged yet — tap a strike zone (Z1–Z9) and log Line Drive / Hard GB above.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -848,8 +982,11 @@ private fun CageHittingLoggerTabBody(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
+                        val targetBadge = if (log.targetZone in 1..9) {
+                            " • Target Z${log.targetZone} (${ScoreEngine.STRIKE_ZONE_9_LABELS[log.targetZone]})"
+                        } else ""
                         Text(
-                            text = "${log.date} • [${log.teamShort}] #${log.batterNumber} ${log.batterName} (${log.drillMode})",
+                            text = "${log.date} • [${log.teamShort}] #${log.batterNumber} ${log.batterName} (${log.drillMode}$targetBadge)",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.ExtraBold,
                         )
@@ -860,6 +997,18 @@ private fun CageHittingLoggerTabBody(
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold,
                         )
+                        if (log.zoneSwings.isNotEmpty()) {
+                            val zSummary = log.zoneSwings.entries
+                                .sortedBy { it.key }
+                                .joinToString("  •  ") { (z, sw) ->
+                                    "Z$z ${log.zoneBarrels[z] ?: 0}/$sw LD"
+                                }
+                            Text(
+                                text = "9-Zone Breakdown: $zSummary",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         if (log.notes.isNotBlank()) {
                             Text(log.notes, style = MaterialTheme.typography.bodySmall)
                         }
