@@ -1,11 +1,15 @@
 package com.chadgeist.diamondscorekeeper
 
+import com.chadgeist.diamondscorekeeper.domain.CageHittingSessionLog
 import com.chadgeist.diamondscorekeeper.domain.GameEvent
 import com.chadgeist.diamondscorekeeper.domain.GameModel
 import com.chadgeist.diamondscorekeeper.domain.GameSideSetup
 import com.chadgeist.diamondscorekeeper.domain.LineupSlot
+import com.chadgeist.diamondscorekeeper.domain.PlayerModel
 import com.chadgeist.diamondscorekeeper.domain.Presets
+import com.chadgeist.diamondscorekeeper.domain.RunnerMove
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
+import com.chadgeist.diamondscorekeeper.domain.TeamModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -3134,23 +3138,25 @@ class ScoreEngineTest {
             players = listOf(oppPitcher),
         )
 
-        val frnSide = TeamGameSide(
+        val frnSide = GameSideSetup(
             teamId = frnClub.id,
             name = frnClub.name,
             shortName = frnClub.shortName,
             colorHex = frnClub.colorHex,
             lineup = listOf(LineupSlot.fromPlayer(chase, "SS")),
             roster = listOf(LineupSlot.fromPlayer(chase, "SS")),
+            defense = mapOf("SS" to chase.id),
         )
-        val vlySide = TeamGameSide(
+        val vlySide = GameSideSetup(
             teamId = vlyClub.id,
             name = vlyClub.name,
             shortName = vlyClub.shortName,
             colorHex = vlyClub.colorHex,
             lineup = listOf(LineupSlot.fromPlayer(oppPitcher, "P")),
             roster = listOf(LineupSlot.fromPlayer(oppPitcher, "P")),
+            defense = mapOf("P" to oppPitcher.id),
         )
-        val rules = Presets.rulePresetById("bb-ll-majors").toGameRules()
+        val rules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules
 
         // 4 Plate Appearances by Chase Geist (1-slot lineup, all in Top 1 before 3 outs):
         // PA 1: First-pitch (0-0) BARREL Double (2B) on Zone 5 (Heart) -> Hard Contact QAB, LD, Pull/Center
@@ -3175,7 +3181,14 @@ class ScoreEngineTest {
             GameEvent(type = "PITCH", call = "BALL", pitchZone = 11),
             GameEvent(type = "PITCH", call = "FOUL", pitchZone = 6),
             GameEvent(type = "PITCH", call = "FOUL", pitchZone = 6),
-            GameEvent(type = "PLAY", code = "BB", notation = "BB", batterTo = 1, r2To = 2, pitchZone = 12),
+            GameEvent(
+                type = "PLAY",
+                code = "BB",
+                notation = "BB",
+                batterTo = 1,
+                runnerMoves = listOf(RunnerMove(from = 2, to = 2)),
+                pitchZone = 12,
+            ),
             // PA 3 (2-0 Hitter Ahead -> 4-3 GO advancing R2->3B and R1->2B, 1st out!)
             GameEvent(type = "PITCH", call = "BALL", pitchZone = 10),
             GameEvent(type = "PITCH", call = "BALL", pitchZone = 11),
@@ -3184,8 +3197,10 @@ class ScoreEngineTest {
                 code = "GO",
                 notation = "4-3",
                 batterOut = true,
-                r2To = 3,
-                r1To = 2,
+                runnerMoves = listOf(
+                    RunnerMove(from = 2, to = 3),
+                    RunnerMove(from = 1, to = 2),
+                ),
                 pitchZone = 8,
                 sprayX = 0.66f,
                 sprayY = 0.62f,
@@ -3194,7 +3209,17 @@ class ScoreEngineTest {
             GameEvent(type = "PITCH", call = "CALLED_STRIKE", pitchZone = 5),
             GameEvent(type = "PITCH", call = "BALL", pitchZone = 12),
             GameEvent(type = "PITCH", call = "SWINGING_STRIKE", pitchZone = 6),
-            GameEvent(type = "PLAY", code = "K", notation = "K", batterOut = true, r3To = 3, r2To = 2, pitchZone = 13),
+            GameEvent(
+                type = "PLAY",
+                code = "K",
+                notation = "K",
+                batterOut = true,
+                runnerMoves = listOf(
+                    RunnerMove(from = 3, to = 3),
+                    RunnerMove(from = 2, to = 2),
+                ),
+                pitchZone = 13,
+            ),
         )
         val game = GameModel(
             id = "gm_p2w2",

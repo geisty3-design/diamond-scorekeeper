@@ -9066,10 +9066,10 @@ object ScoreEngine {
                         val rbiEarned = (postRbi - preRbi).coerceAtLeast(0)
 
                         val pitchesInPa = if (ev.type == "PITCH") {
-                            before.paPitches + 1
+                            before.currentPaPitches.size + 1
                         } else {
                             val zeroIbb = ev.code == "IBB" && g.rules.autoIBBZeroPitches
-                            before.paPitches + (if (zeroIbb) 0 else ev.pitchesAdded)
+                            before.currentPaPitches.size + (if (zeroIbb) 0 else ev.pitchesAdded)
                         }
 
                         val resolvedCode = when {
@@ -9305,7 +9305,7 @@ object ScoreEngine {
                             code in setOf("2B", "3B") -> ld += 1
                             code == "1B" -> {
                                 val sy = ev.sprayY ?: if (ev.location.isNotBlank()) {
-                                    defaultSprayCoordsForZone(ev.location, false).second
+                                    defaultSprayCoordsForZone(ev.location, false)?.second ?: 0.45f
                                 } else 0.45f
                                 if (sy >= 0.56f || ev.contactQuality == "SOFT") gb += 1 else ld += 1
                             }
@@ -9313,7 +9313,7 @@ object ScoreEngine {
                         }
 
                         val sx = ev.sprayX ?: if (ev.location.isNotBlank()) {
-                            defaultSprayCoordsForZone(ev.location, code in setOf("2B", "3B", "HR")).first
+                            defaultSprayCoordsForZone(ev.location, code in setOf("2B", "3B", "HR"))?.first
                         } else null
                         if (sx != null) {
                             val hitterBats = snap.currentBatter?.bats?.uppercase(Locale.US) ?: batsHand.uppercase(Locale.US)
@@ -9468,7 +9468,7 @@ object ScoreEngine {
             var lastPitchZoneInPa = 0
             g.events.forEach { ev ->
                 val snap = deriveGameState(g.copy(events = running.toList()))
-                if (snap.paPitches == 0) lastPitchZoneInPa = 0
+                if (snap.currentPaPitches.isEmpty()) lastPitchZoneInPa = 0
 
                 if (matchesTargetAthlete(snap.currentBatter, player.id, normName)) {
                     if (ev.type == "PITCH") {
