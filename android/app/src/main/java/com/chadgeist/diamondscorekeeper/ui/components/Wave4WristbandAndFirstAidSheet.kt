@@ -618,7 +618,7 @@ private fun PrivateCcmaFirstAidTabBody(
                             icon = Icons.Rounded.Check,
                             containerColor = BallEmerald,
                             contentColor = Turf950,
-                            onClick = { onMarkFirstAidCleared(entry.id, ScoreEngine.todayIso()) },
+                            onClick = { onMarkCleared(entry.id, ScoreEngine.todayIso()) },
                         )
                         Spacer(Modifier.width(8.dp))
                     }
