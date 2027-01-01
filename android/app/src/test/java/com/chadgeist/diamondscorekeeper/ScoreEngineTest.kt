@@ -3605,9 +3605,9 @@ class ScoreEngineTest {
         assertEquals(342f, varsityWrist.widthPoints)
         assertEquals(198f, varsityWrist.heightPoints)
         // Rotating seriesSeed changes every 3-digit call number cleanly
-        assertNotEquals(
-            youthWrist.windows[0].rows[0][0].codeNumber,
-            varsityWrist.windows[0].rows[0][0].codeNumber,
+        assertTrue(
+            youthWrist.windows[0].rows[0][0].codeNumber !=
+                varsityWrist.windows[0].rows[0][0].codeNumber,
         )
 
         // 2. Bleacher-Friendly Grandparent & Family Spotter Name Formatter (Zero Full Last Names)
