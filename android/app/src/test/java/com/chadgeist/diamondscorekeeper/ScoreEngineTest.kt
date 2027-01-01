@@ -3810,7 +3810,7 @@ class ScoreEngineTest {
             homeProbablePitcherMlbId = 0,
             homeProbablePitcherName = "Wheeler",
             homePostedLineup = emptyList(),
-            isFinal = true,
+            abstractState = "Final",
         )
         val autoTracks = ScoreEngine.buildAutoAudioBriefingCatalog(
             games = listOf(reMerged),
