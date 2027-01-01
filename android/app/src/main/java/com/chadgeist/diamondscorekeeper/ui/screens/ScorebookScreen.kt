@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Assignment
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -100,6 +101,7 @@ import com.chadgeist.diamondscorekeeper.ui.theme.StrikeAmber
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf100
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
 import com.chadgeist.diamondscorekeeper.ui.theme.parseHexColor
+import com.chadgeist.diamondscorekeeper.util.AnimatedGameStoryMp4Exporter
 import com.chadgeist.diamondscorekeeper.util.BurnedScorebugMp4Exporter
 import com.chadgeist.diamondscorekeeper.util.CsvStatsExporter
 import com.chadgeist.diamondscorekeeper.util.GameHandoffManager
@@ -159,6 +161,7 @@ fun ScorebookScreen(
 
     var subTab by remember { mutableStateOf("paper") } // "paper" | "box" | "awards" | "recap"
     var sideTab by remember { mutableStateOf("away") }
+    var isRenderingAnimatedStoryMp4 by remember { mutableStateOf(false) }
     val insights = remember(game, st) { ScoreEngine.buildPostGameInsights(game, st) }
 
     Column(
@@ -559,6 +562,23 @@ fun ScorebookScreen(
                                 .onFailure { vm.showToast("Graphic error: ${it.message}") }
                         },
                     )
+                    ExpressivePrimaryButton(
+                        text = if (isRenderingAnimatedStoryMp4) "Encoding 720p Animated Story (.MP4)..." else "🎬 Export No-Camera Animated Game Story (.MP4)",
+                        icon = Icons.Rounded.Movie,
+                        containerColor = BallEmerald,
+                        contentColor = Turf950,
+                        enabled = !isRenderingAnimatedStoryMp4,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            isRenderingAnimatedStoryMp4 = true
+                            vm.showToast("Rendering animated line score, win-prob curve & spray arcs (.MP4)...")
+                            scope.launch {
+                                val res = AnimatedGameStoryMp4Exporter.generateAndShareGameStoryMp4(context, game)
+                                isRenderingAnimatedStoryMp4 = false
+                                res.onFailure { vm.showToast("Animated MP4 error: ${it.message}") }
+                            }
+                        },
+                    )
                 }
 
                 // v21.0.0 Wave 4: Bookmarked Burned-In Scorebug .MP4 Highlight Clips
@@ -697,6 +717,28 @@ fun ScorebookScreen(
             TonalListTile(
                 onClick = {
                     showExportsSheet = false
+                    if (!isRenderingAnimatedStoryMp4) {
+                        isRenderingAnimatedStoryMp4 = true
+                        vm.showToast("Rendering 720p Animated Game Story (.MP4)...")
+                        scope.launch {
+                            val res = AnimatedGameStoryMp4Exporter.generateAndShareGameStoryMp4(context, game)
+                            isRenderingAnimatedStoryMp4 = false
+                            res.onFailure { vm.showToast("Animated MP4 error: ${it.message}") }
+                        }
+                    }
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.Movie, contentDescription = null, tint = BallEmerald)
+                    Column {
+                        Text("No-Camera Animated Game Story Video (.MP4)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                        Text("720p H.264 animated line score, win-probability curve, diamond spray arcs & MVP card", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            TonalListTile(
+                onClick = {
+                    showExportsSheet = false
                     val awayTm = state.teams.find { it.id == game.away.teamId }
                     val homeTm = state.teams.find { it.id == game.home.teamId }
                     HighlightCardExporter.generateAndShareFinalScoreTopPerformersPoster(context, game, awayTm, homeTm)
@@ -768,6 +810,28 @@ fun ScorebookScreen(
                     Column {
                         Text("Official 4-Copy Umpire Lineup Card (.PDF)", style = MaterialTheme.typography.titleSmall)
                         Text("Plate Umpire, Opposing Coach, Scorekeeper & Dugout copies", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            TonalListTile(
+                onClick = {
+                    showExportsSheet = false
+                    if (!isRenderingAnimatedStoryMp4) {
+                        isRenderingAnimatedStoryMp4 = true
+                        vm.showToast("Rendering 720p Animated Game Story (.MP4)...")
+                        scope.launch {
+                            val res = AnimatedGameStoryMp4Exporter.generateAndShareGameStoryMp4(context, game)
+                            isRenderingAnimatedStoryMp4 = false
+                            res.onFailure { vm.showToast("Animated MP4 error: ${it.message}") }
+                        }
+                    }
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.Movie, contentDescription = null, tint = BallEmerald)
+                    Column {
+                        Text("No-Camera Animated Game Story Video (.MP4)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                        Text("720p H.264 animated line score, win-probability curve, diamond spray arcs & MVP card", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -1275,7 +1339,7 @@ private fun CountLeverageAnalyticsSection(
 }
 
 @Composable
-private fun PaperScorebookGridCard(
+internal fun PaperScorebookGridCard(
     st: DerivedGameState,
     side: SideDerivedState,
 ) {

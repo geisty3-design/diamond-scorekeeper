@@ -45,6 +45,7 @@ import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.domain.TeamExpenseEntry
 import com.chadgeist.diamondscorekeeper.domain.TeamModel
 import com.chadgeist.diamondscorekeeper.domain.TryoutCandidateEntry
+import com.chadgeist.diamondscorekeeper.domain.WorkspaceRoleProfile
 import com.chadgeist.diamondscorekeeper.domain.YouthSkillProgressEntry
 import com.chadgeist.diamondscorekeeper.network.AppUpdater
 import com.chadgeist.diamondscorekeeper.network.BallparkWeatherClient
@@ -242,6 +243,9 @@ data class DiamondUiState(
     // v27.4.0 Phase II Wave 4: 4 Broadcast Scorebug Visual Themes & Private On-Device CCMA First-Aid Vault
     val broadcastScorebugSkin: String = BroadcastScorebugSkin.EMERALD_CLASSIC,
     val privateFirstAidLogs: List<PrivateFirstAidIncidentEntry> = emptyList(),
+    // v28.0.0 Major Wave 5: Progressive Role Workspace Profiles & 3-Pane Press-Box Master Desk
+    val workspaceRoleProfile: String = WorkspaceRoleProfile.ALL_TOOLS,
+    val pressBoxThreePaneEnabled: Boolean = false,
     val requestOpenRulebookSheet: Boolean = false,
     val connectedWatches: List<String> = emptyList(),
     val pairedWatchVersion: String = "",
@@ -361,6 +365,8 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                 val resolvedSkin = BroadcastScorebugSkin.normalize(settingsMap["broadcast_scorebug_skin"])
                 LocalStadiumTvServer.activeBroadcastSkin = resolvedSkin
                 val decodedFirstAid = decodePrivateFirstAidJson(settingsMap["private_first_aid_logs_json"])
+                val resolvedRoleProfile = WorkspaceRoleProfile.normalize(settingsMap["workspace_role_profile"])
+                val resolvedPressBox3Pane = (settingsMap["pressbox_three_pane"] ?: "false") == "true"
 
                 _state.update { prev ->
                     prev.copy(
@@ -403,6 +409,8 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         pinnedOfflineProBoxes = decodedPinnedBoxes,
                         broadcastScorebugSkin = resolvedSkin,
                         privateFirstAidLogs = decodedFirstAid,
+                        workspaceRoleProfile = resolvedRoleProfile,
+                        pressBoxThreePaneEnabled = resolvedPressBox3Pane,
                         lastStarredAlertWorkerNote = settingsMap["pro_alerts_last_worker_check"]?.substringAfter("|", "").orEmpty(),
                         coPilotHostCode = settingsMap["copilot_host_code"].orEmpty(),
                         batterySaverMode = (settingsMap["battery_saver_mode"] ?: "false") == "true",
@@ -2370,6 +2378,15 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                     val dir = File(app.filesDir, "backups").apply { mkdirs() }
                     val f = File(dir, "diamond-autobackup-latest.json")
                     f.writeText(json, Charsets.UTF_8)
+                    // v28.0.0 Major Wave 5: Also save lightweight <50 KB incremental post-game delta snapshot!
+                    val awayEnt = finalGame.away.teamId?.let { tid -> dao.getAllTeams().find { it.id == tid } }
+                    val homeEnt = finalGame.home.teamId?.let { tid -> dao.getAllTeams().find { it.id == tid } }
+                    val deltaJson = VaultBackupManager.encodePostGameDeltaJson(
+                        game = GameEntity.fromModel(finalGame),
+                        awayTeam = awayEnt,
+                        homeTeam = homeEnt,
+                    )
+                    File(dir, "diamond-last-game-delta.dskdelta").writeText(deltaJson, Charsets.UTF_8)
                     f
                 }.getOrNull()
                 pdfFile?.absolutePath to backupFile?.absolutePath
@@ -3236,7 +3253,7 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
         showToast("Tagged ${updated.away.shortName} @ ${updated.home.shortName} → ${seasonTag.ifBlank { "Pool" }} ${bracketRound.ifBlank { "(Pool)" }}")
     }
 
-    fun exportFullVaultToUri(targetUri: android.net.Uri) {
+    fun exportFullVaultToUri(targetUri: android.net.Uri, passphrase: String = "") {
         viewModelScope.launch {
             val app = getApplication<Application>()
             runCatching {
@@ -3244,19 +3261,25 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                     val teams = dao.getAllTeams()
                     val games = dao.getAllGames()
                     val settings = dao.getAllSettings()
-                    val json = VaultBackupManager.encodeFullVaultJson(teams, games, settings)
+                    val json = VaultBackupManager.encodeFullVaultJson(
+                        teams = teams,
+                        games = games,
+                        settings = settings,
+                        passphrase = passphrase,
+                    )
                     VaultBackupManager.writeVaultToUri(app, targetUri, json).getOrThrow()
-                    Triple(teams.size, games.size, settings.size)
+                    Triple(teams.size, games.size, passphrase.isNotBlank())
                 }
-            }.onSuccess { (tCnt, gCnt, _) ->
-                showToast("Saved Full Vault (.dskbackup): $tCnt clubs & $gCnt games!")
+            }.onSuccess { (tCnt, gCnt, encrypted) ->
+                val encBadge = if (encrypted) " [AES-256-GCM Encrypted]" else ""
+                showToast("Saved Full Vault (.dskbackup)$encBadge: $tCnt clubs & $gCnt games!")
             }.onFailure { err ->
                 showToast("Vault export failed: ${err.message}")
             }
         }
     }
 
-    fun shareFullVaultFile() {
+    fun shareFullVaultFile(passphrase: String = "") {
         viewModelScope.launch {
             val app = getApplication<Application>()
             runCatching {
@@ -3264,13 +3287,58 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                     val teams = dao.getAllTeams()
                     val games = dao.getAllGames()
                     val settings = dao.getAllSettings()
-                    VaultBackupManager.encodeFullVaultJson(teams, games, settings)
+                    VaultBackupManager.encodeFullVaultJson(
+                        teams = teams,
+                        games = games,
+                        settings = settings,
+                        passphrase = passphrase,
+                    )
                 }
             }.onSuccess { json ->
-                VaultBackupManager.shareVaultFile(app, json, ScoreEngine.todayIso())
-                    .onFailure { showToast("Share failed: ${it.message}") }
+                VaultBackupManager.shareVaultFile(
+                    context = app,
+                    vaultJson = json,
+                    dateIso = ScoreEngine.todayIso(),
+                    isDelta = false,
+                    isEncrypted = passphrase.isNotBlank(),
+                ).onFailure { showToast("Share failed: ${it.message}") }
             }.onFailure { err ->
                 showToast("Vault export failed: ${err.message}")
+            }
+        }
+    }
+
+    fun shareActiveGameDeltaFile(passphrase: String = "") {
+        val active = _state.value.activeGame ?: run {
+            showToast("Select or score a game first to export a .dskdelta snapshot")
+            return
+        }
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val allTeams = dao.getAllTeams()
+                    val awayEnt = active.away.teamId?.let { tid -> allTeams.find { it.id == tid } }
+                    val homeEnt = active.home.teamId?.let { tid -> allTeams.find { it.id == tid } }
+                    VaultBackupManager.encodePostGameDeltaJson(
+                        game = GameEntity.fromModel(active),
+                        awayTeam = awayEnt,
+                        homeTeam = homeEnt,
+                        passphrase = passphrase,
+                    )
+                }
+            }.onSuccess { deltaJson ->
+                val kb = "%.1f".format(java.util.Locale.US, deltaJson.toByteArray(Charsets.UTF_8).size / 1024.0)
+                showToast("Exported $kb KB Post-Game Delta (.dskdelta)!")
+                VaultBackupManager.shareVaultFile(
+                    context = app,
+                    vaultJson = deltaJson,
+                    dateIso = active.date.ifBlank { ScoreEngine.todayIso() },
+                    isDelta = true,
+                    isEncrypted = passphrase.isNotBlank(),
+                ).onFailure { showToast("Delta share error: ${it.message}") }
+            }.onFailure { err ->
+                showToast("Delta export failed: ${err.message}")
             }
         }
     }
@@ -3916,6 +3984,29 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             dao.setSetting(SettingEntity("private_first_aid_logs_json", json))
         }
         showToast("Removed private First-Aid entry")
+    }
+
+    // ---- v28.0.0 Major Wave 5: Progressive Workspace Role Profiles & 3-Pane Press-Box Desk ----
+
+    fun setWorkspaceRoleProfile(rawRole: String) {
+        val clean = WorkspaceRoleProfile.normalize(rawRole)
+        _state.update { it.copy(workspaceRoleProfile = clean) }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("workspace_role_profile", clean))
+        }
+        showToast("Workspace Role: ${WorkspaceRoleProfile.labelFor(clean)}")
+    }
+
+    fun togglePressBoxThreePaneDesk(explicit: Boolean? = null) {
+        val next = explicit ?: !_state.value.pressBoxThreePaneEnabled
+        _state.update { it.copy(pressBoxThreePaneEnabled = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setSetting(SettingEntity("pressbox_three_pane", next.toString()))
+        }
+        showToast(
+            if (next) "🖥 3-Pane Press-Box Master Desk ON (Lineups + Diamond + Paper Book)"
+            else "Switched to Standard Adaptive Cockpit"
+        )
     }
 
     override fun onCleared() {

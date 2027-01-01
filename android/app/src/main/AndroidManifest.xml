@@ -135,6 +135,20 @@
             </intent-filter>
         </service>
 
+        <!-- v28.0.0 Major Wave 5: Android Auto Hands-Free Gameday Audio Hub (MediaBrowserService) -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
+        <service
+            android:name=".auto.DiamondAutoAudioService"
+            android:exported="true"
+            android:label="Diamond Gameday Audio">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

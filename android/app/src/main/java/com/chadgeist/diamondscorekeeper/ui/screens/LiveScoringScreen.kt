@@ -463,7 +463,10 @@ fun LiveScoringScreen(
 
     val configuration = LocalConfiguration.current
     val isWideLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE || configuration.screenWidthDp >= 700
-    val useTwoPaneCockpit = isWideLandscape && !forceSingleColInLandscape
+    val useThreePanePressBox = !forceSingleColInLandscape &&
+        (state.pressBoxThreePaneEnabled || configuration.screenWidthDp >= 840)
+    val useTwoPaneCockpit = isWideLandscape && !forceSingleColInLandscape && !useThreePanePressBox
+    var pressBoxBookSide by remember(st.offenseKey) { mutableStateOf(st.offenseKey) }
 
     val renderAlertBanners: @Composable () -> Unit = {
         // Hands-Free Voice Confirmation Pill with 1-Tap Undo
@@ -1011,7 +1014,185 @@ fun LiveScoringScreen(
         }
     }
 
-    if (useTwoPaneCockpit) {
+    if (useThreePanePressBox) {
+        // =====================================================================
+        // v28.0.0 MAJOR WAVE 5: 3-PANE TABLET, CHROMEBOOK & FOLDABLE PRESS-BOX MASTER DESK
+        // Pane 1: Lineups, Bullpen & Pitch Smart Rest
+        // Pane 2: Live Scoreboard + Interactive Field & Pitch/Outcome Pad
+        // Pane 3: Live Traditional Paper Scorebook Grid & Play-by-Play Ticker
+        // =====================================================================
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // PANE 1: LINEUPS & BULLPEN
+            Column(
+                modifier = Modifier
+                    .weight(0.76f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                BentoCard(contentPadding = PaddingValues(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "PRESS-BOX DESK",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Gold400,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        if (state.pressBoxThreePaneEnabled) {
+                            SmallActionPill(
+                                text = "Exit 3-Pane",
+                                onClick = { vm.togglePressBoxThreePaneDesk(false) },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        SmallActionPill(
+                            text = "Bullpen",
+                            containerColor = Gold400,
+                            contentColor = Turf950,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                initialDefPos = "P"
+                                subsSheetTab = "defense"
+                            },
+                        )
+                        SmallActionPill(
+                            text = "Subs",
+                            modifier = Modifier.weight(1f),
+                            onClick = { subsSheetTab = "lineup" },
+                        )
+                    }
+                }
+
+                // Active Pitching & Pitch Smart Gauge
+                if (state.scoringMode !in setOf("booth", "clicker") || st.isOver) {
+                    MatchupCard(
+                        st = st,
+                        pitchRules = state.pitchRules,
+                        h2hBadgeText = h2hSummary.badgeText,
+                        onOpenBullpen = {
+                            initialDefPos = "P"
+                            subsSheetTab = "defense"
+                        },
+                        onOpenPinchHitter = { subsSheetTab = "lineup" },
+                        onOpenDugoutScout = { showScoutSheet = true },
+                        onLockPitchThreshold = { pid, locked ->
+                            vm.pushEvent(GameEvent(type = "FINISH_BATTER_LOCK", pitcherId = pid, lockedCount = locked))
+                        },
+                    )
+                }
+
+                // Live Offense Batting Order Card
+                BentoCard(contentPadding = PaddingValues(10.dp)) {
+                    Text(
+                        text = "${st.offense.shortName} BATTING ORDER",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    st.offense.lineup.forEachIndexed { idx, slot ->
+                        val isAtBat = idx == st.offense.batterIdx && !st.isOver
+                        val bs = st.offense.batterStats[slot.playerId]
+                        TonalListTile(
+                            onClick = { subsSheetTab = "lineup" },
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${if (isAtBat) "▶ " else ""}${idx + 1}. #${slot.number} ${slot.name}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isAtBat) Gold400 else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (isAtBat) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = if (bs != null && bs.pa > 0) "${bs.h}-${bs.ab}" else slot.startPos.ifBlank { slot.primaryPos },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(84.dp))
+            }
+
+            // PANE 2: INTERACTIVE FIELD & PITCH/PLAY PAD
+            Column(
+                modifier = Modifier
+                    .weight(1.14f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LiveScoreboardCard(
+                    st = st,
+                    liveCastActive = state.liveCastEnabled,
+                    onStampFirstPitch = { vm.stampFirstPitch(reset = false) },
+                    onOpenPlateAndClock = {
+                        fieldOpsInitialTab = "plate"
+                        showFieldOpsToolkit = true
+                    },
+                    onOpenCastQr = { showCastQrSheet = true },
+                )
+                SegmentedPillRow(
+                    options = listOf(
+                        "pitch" to "Pitch",
+                        "quick" to "Quick",
+                        "clicker" to "Click",
+                        "booth" to "Booth",
+                    ),
+                    selected = state.scoringMode,
+                    onSelect = { vm.setScoringMode(it) },
+                )
+                renderActionBar()
+                renderAlertBanners()
+                renderProRulesStrip()
+                renderFieldAndScoringPad()
+                Spacer(Modifier.height(84.dp))
+            }
+
+            // PANE 3: LIVE TRADITIONAL PAPER SCOREBOOK GRID & PLAY LOG
+            Column(
+                modifier = Modifier
+                    .weight(1.10f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SegmentedPillRow(
+                    options = listOf(
+                        "away" to "${st.away.shortName} Book (${st.away.runs}R)",
+                        "home" to "${st.home.shortName} Book (${st.home.runs}R)",
+                    ),
+                    selected = pressBoxBookSide,
+                    onSelect = { pressBoxBookSide = it },
+                )
+                val bookSide = if (pressBoxBookSide == "away") st.away else st.home
+                PaperScorebookGridCard(st = st, side = bookSide)
+                renderPlayByPlayFeed()
+                Spacer(Modifier.height(84.dp))
+            }
+        }
+    } else if (useTwoPaneCockpit) {
         // =====================================================================
         // v22.0.0 WAVE 5: TWO-PANE LANDSCAPE / TABLET PRESS-BOX COCKPIT CONSOLE
         // Left: Interactive Field Diamond + Pitch/Outcome Pad
@@ -1320,6 +1501,10 @@ fun LiveScoringScreen(
             },
             onTogglePa = { vm.togglePaAnnouncer() },
             onToggleBatterySaver = { vm.toggleBatterySaverMode() },
+            onTogglePressBoxThreePane = {
+                showToolsDrawer = false
+                vm.togglePressBoxThreePaneDesk()
+            },
             onFairPlayRotate = {
                 showToolsDrawer = false
                 vm.autoRotateCurrentDefense()
@@ -4096,6 +4281,7 @@ private fun LiveGameToolsSheet(
     onSyncMlbFeed: () -> Unit,
     onTogglePa: () -> Unit,
     onToggleBatterySaver: () -> Unit = {},
+    onTogglePressBoxThreePane: () -> Unit = {},
     onFairPlayRotate: () -> Unit,
     onOpenScorebook: () -> Unit,
     onExportUmpireCard: () -> Unit,
@@ -4427,6 +4613,24 @@ private fun LiveGameToolsSheet(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = Gold400)
                     Text("Switch to Paper Scorebook, Box & Recap", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+            TonalListTile(onClick = onTogglePressBoxThreePane) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.Analytics, contentDescription = null, tint = BallEmerald)
+                    Column {
+                        Text(
+                            text = if (state.pressBoxThreePaneEnabled) "✓ 3-Pane Press-Box Master Desk Active (Tap to Exit)"
+                            else "3-Pane Press-Box Master Desk (Tablet / Landscape)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        Text(
+                            text = "Displays Lineups & Bullpen + Interactive Diamond Pad + Live Paper Scorebook Grid side-by-side.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             TonalListTile(onClick = onOpenDoubleheaderFlip) {

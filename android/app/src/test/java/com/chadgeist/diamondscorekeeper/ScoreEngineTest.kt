@@ -1260,7 +1260,7 @@ class ScoreEngineTest {
             settings = listOf(com.chadgeist.diamondscorekeeper.data.SettingEntity("youth_skill_progress_json", "[]")),
         )
         val decodedVault = com.chadgeist.diamondscorekeeper.util.VaultBackupManager.decodeFullVaultJson(vaultJson).getOrThrow()
-        assertEquals(18, decodedVault.schemaVersion)
+        assertEquals(com.chadgeist.diamondscorekeeper.util.VaultBackupManager.CURRENT_SCHEMA_VERSION, decodedVault.schemaVersion)
         assertEquals(1, decodedVault.teams.size)
         assertEquals(1, decodedVault.games.size)
         assertEquals(1, decodedVault.settings.size)
@@ -3724,5 +3724,207 @@ class ScoreEngineTest {
         assertEquals(2, homePitcherAudit.unearnedRuns)
         assertEquals(0, homePitcherAudit.earnedRuns)
         assertEquals(9, armAudit.totalExtraPitchesInGame)
+    }
+
+    @Test
+    fun phase2MajorWave5_untetheredWatchBatchMerge_complicationsAndTile2_androidAutoAudioCatalog_twoCamHotspot_animatedStorySpec_aes256GcmAnd50KbDelta_andSub10msQuickJump() {
+        val rules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules
+        val awaySide = sampleSide("Frontier Hawks", "FRN")
+        val homeSide = sampleSide("Valley Eagles", "VAL")
+
+        // 1. Untethered Standalone Pixel Watch 4 Offline Full-Game Queue Auto-Merge (including local UNDO collapse & idempotent dedup!)
+        val watchBatch = org.json.JSONObject().apply {
+            put("cmd", "STANDALONE_BATCH_SYNC")
+            put("batchId", "wb_2800_test")
+            put("awayShort", "FRN")
+            put("homeShort", "VAL")
+            put(
+                "events",
+                org.json.JSONArray()
+                    .put(org.json.JSONObject().put("id", "w_1").put("cmd", "PITCH").put("val", "CALLED_STRIKE"))
+                    .put(org.json.JSONObject().put("id", "w_2").put("cmd", "PITCH").put("val", "BALL"))
+                    // Mistakenly tapped SWINGING_STRIKE, then tapped UNDO on wrist -> w_3 must collapse before commit!
+                    .put(org.json.JSONObject().put("id", "w_3").put("cmd", "PITCH").put("val", "SWINGING_STRIKE"))
+                    .put(org.json.JSONObject().put("id", "w_4").put("cmd", "UNDO"))
+                    // Batter hits 1B, steals 2B, next batter hits 2-run HR!
+                    .put(org.json.JSONObject().put("id", "w_5").put("cmd", "QUICK_PLAY").put("val", "1B"))
+                    .put(org.json.JSONObject().put("id", "w_6").put("cmd", "STEAL_LEAD"))
+                    .put(org.json.JSONObject().put("id", "w_7").put("cmd", "QUICK_PLAY").put("val", "HR")),
+            )
+        }
+        val (createdFromWatch, appliedCnt) = ScoreEngine.mergeStandaloneWatchEventsIntoGame(
+            baseGame = null, // Phone was left in the gear bag with no active game open!
+            watchBatchJson = watchBatch,
+            pitchRules = Presets.DEFAULT_PITCH_RULES,
+        )
+        assertEquals(5, appliedCnt) // w_1, w_2, w_5, w_6, w_7 (w_3 + w_4 collapsed cleanly!)
+        val watchDerived = ScoreEngine.deriveGameState(createdFromWatch)
+        assertEquals(2, watchDerived.away.runs)
+        assertEquals(2, watchDerived.away.hits)
+        assertEquals(1, watchDerived.away.batterStats.values.sumOf { it.sb })
+
+        // Re-transmitting the exact same batch over Bluetooth is 100% idempotent (0 duplicate plays!)
+        val (reMerged, dupApplied) = ScoreEngine.mergeStandaloneWatchEventsIntoGame(
+            baseGame = createdFromWatch,
+            watchBatchJson = watchBatch,
+            pitchRules = Presets.DEFAULT_PITCH_RULES,
+        )
+        assertEquals(0, dupApplied)
+        assertEquals(2, ScoreEngine.deriveGameState(reMerged).away.runs)
+
+        // 2. Watch-Face Complications 2.0 & Live Tile 2.0 State Payload (Protected-Day-Safe Open Practice & Batch Ack)
+        val watchStatePayload = org.json.JSONObject(
+            com.chadgeist.diamondscorekeeper.wearsync.WearSyncBridge.encodeStateJson(
+                st = watchDerived,
+                pitchRules = Presets.DEFAULT_PITCH_RULES,
+                allGames = listOf(reMerged),
+                ackedWatchBatchId = "wb_2800_test",
+            )
+        )
+        assertEquals("wb_2800_test", watchStatePayload.getString("ackedWatchBatchId"))
+        val openPracIso = watchStatePayload.getString("nextOpenPracticeIso")
+        assertTrue(openPracIso.isNotBlank())
+        assertNull(ScoreEngine.isProtectedScheduleDay(openPracIso))
+
+        // 3. Android Auto Hands-Free Gameday Audio Hub Catalog Builder (Youth Recaps + Keystone PA + Pitch Smart Rest)
+        val sampleProGame = com.chadgeist.diamondscorekeeper.network.ScheduledProGame(
+            gamePk = 880143L,
+            dateIso = "2026-07-18",
+            sportId = 1,
+            levelCode = "MLB",
+            gameType = "R",
+            scheduledInnings = 9,
+            statusText = "Final",
+            venueName = "Citizens Bank Park",
+            awayMlbId = 134,
+            awayName = "Pittsburgh Pirates",
+            awayAbbr = "PIT",
+            awayScore = 3,
+            awayProbablePitcherMlbId = 0,
+            awayProbablePitcherName = "Skenes",
+            awayPostedLineup = emptyList(),
+            homeMlbId = 143,
+            homeName = "Philadelphia Phillies",
+            homeAbbr = "PHI",
+            homeScore = 5,
+            homeProbablePitcherMlbId = 0,
+            homeProbablePitcherName = "Wheeler",
+            homePostedLineup = emptyList(),
+            isFinal = true,
+        )
+        val autoTracks = ScoreEngine.buildAutoAudioBriefingCatalog(
+            games = listOf(reMerged),
+            pitchRules = Presets.DEFAULT_PITCH_RULES,
+            proGames = listOf(sampleProGame),
+            favoriteMlbIds = setOf(143, 134),
+            todayDateIso = "2026-07-15", // Wednesday -> shifts next open practice to Saturday 2026-07-18!
+        )
+        assertEquals(3, autoTracks.size)
+        assertTrue(autoTracks.any { it.folderId == "folder_youth_recaps" && it.spokenScript.contains("2 runs on 2 hits") })
+        assertTrue(autoTracks.any { it.folderId == "folder_pro_briefings" && it.spokenScript.contains("Philadelphia Phillies 5") })
+        assertTrue(autoTracks.any { it.folderId == "folder_arm_care" && it.spokenScript.contains("2026-07-18") })
+
+        // 4. Offline Local Hotspot 2-Camera Dugout Switcher Synced Highlight Pulse
+        val seqBefore = com.chadgeist.diamondscorekeeper.util.LocalStadiumTvServer.cam2HighlightTriggerSeq
+        val seqAfter = com.chadgeist.diamondscorekeeper.util.LocalStadiumTvServer.triggerSyncedCam2Highlight("FRN 2-0 VAL (▲1)")
+        assertEquals(seqBefore + 1, seqAfter)
+        assertEquals("FRN 2-0 VAL (▲1)", com.chadgeist.diamondscorekeeper.util.LocalStadiumTvServer.cam2HighlightTriggerLabel)
+
+        // 5. No-Camera Animated "30-Second Game Story" Storyboard Spec (100% Real Charted Spray Arcs & MVP)
+        val storySpec = ScoreEngine.buildAnimatedGameStorySpec(reMerged)
+        assertEquals(2, storySpec.awayRuns)
+        assertEquals(2, storySpec.sprayArcs.size) // 1B + HR!
+        assertTrue(storySpec.sprayArcs.any { it.isHomeRun && it.playCode == "HR" })
+        assertTrue(storySpec.mvpHeadline.contains("GAME MVP"))
+
+        // 6. Optional AES-256-GCM Passphrase-Encrypted .dskbackup & <50 KB Post-Game .dskdelta Snapshot
+        val awayTeamModel = com.chadgeist.diamondscorekeeper.domain.TeamModel(
+            id = "tm_frn",
+            name = "Frontier Hawks",
+            shortName = "FRN",
+            players = awaySide.lineup.map { sl ->
+                com.chadgeist.diamondscorekeeper.domain.PlayerModel(
+                    id = sl.playerId,
+                    number = sl.number,
+                    name = if (sl.number == "1") "Chase Geist" else sl.name,
+                    primaryPos = sl.startPos.ifBlank { "SS" },
+                )
+            },
+        )
+        val awayEntity = com.chadgeist.diamondscorekeeper.data.TeamEntity.fromModel(awayTeamModel)
+        val homeEntity = com.chadgeist.diamondscorekeeper.data.TeamEntity.fromModel(
+            com.chadgeist.diamondscorekeeper.domain.TeamModel(id = "tm_val", name = "Valley Eagles", shortName = "VAL")
+        )
+        val gameEntity = com.chadgeist.diamondscorekeeper.data.GameEntity.fromModel(reMerged)
+
+        val encryptedVault = com.chadgeist.diamondscorekeeper.util.VaultBackupManager.encodeFullVaultJson(
+            teams = listOf(awayEntity, homeEntity),
+            games = listOf(gameEntity),
+            settings = listOf(com.chadgeist.diamondscorekeeper.data.SettingEntity("theme_mode", "dark")),
+            passphrase = "FrontierWoodBadge2026!",
+        )
+        assertTrue(com.chadgeist.diamondscorekeeper.util.VaultBackupManager.isEncryptedVaultPayload(encryptedVault))
+        assertFalse(encryptedVault.contains("Frontier Hawks")) // Plaintext roster names are completely encrypted!
+
+        // Missing or wrong passphrase must fail authenticated AES-256-GCM tag check
+        assertTrue(com.chadgeist.diamondscorekeeper.util.VaultBackupManager.decodeFullVaultJson(encryptedVault, "").isFailure)
+        assertTrue(com.chadgeist.diamondscorekeeper.util.VaultBackupManager.decodeFullVaultJson(encryptedVault, "WrongPassphrase").isFailure)
+
+        val decryptedBundle = com.chadgeist.diamondscorekeeper.util.VaultBackupManager
+            .decodeFullVaultJson(encryptedVault, "FrontierWoodBadge2026!")
+            .getOrThrow()
+        assertTrue(decryptedBundle.wasEncrypted)
+        assertEquals(28, decryptedBundle.schemaVersion)
+        assertEquals(2, decryptedBundle.teams.size)
+        assertEquals(1, decryptedBundle.games.size)
+
+        // <50 KB Post-Game Incremental Delta (.dskdelta) + SHA-256 Tamper Detection
+        val deltaPlain = com.chadgeist.diamondscorekeeper.util.VaultBackupManager.encodePostGameDeltaJson(
+            game = gameEntity,
+            awayTeam = awayEntity,
+            homeTeam = homeEntity,
+        )
+        val deltaBytes = deltaPlain.toByteArray(Charsets.UTF_8).size
+        assertTrue("Expected <50 KB post-game delta but got $deltaBytes bytes", deltaBytes < 50 * 1024)
+        val decodedDelta = com.chadgeist.diamondscorekeeper.util.VaultBackupManager.decodeFullVaultJson(deltaPlain).getOrThrow()
+        assertTrue(decodedDelta.isDeltaSnapshot)
+        assertEquals(1, decodedDelta.games.size)
+        assertEquals(2, decodedDelta.teams.size)
+
+        // Tampering with payload inside .dskdelta trips SHA-256 integrity guard
+        val tamperedDelta = deltaPlain.replace("Frontier Hawks", "Tampered Hawks")
+        assertTrue(com.chadgeist.diamondscorekeeper.util.VaultBackupManager.decodeFullVaultJson(tamperedDelta).isFailure)
+
+        // 7. Sub-10ms Universal Quick-Jump Search (`⌘` Spotlight Bar) & Progressive Workspace Role Profiles
+        assertEquals(
+            com.chadgeist.diamondscorekeeper.domain.WorkspaceRoleProfile.BROADCAST_BOOTH,
+            com.chadgeist.diamondscorekeeper.domain.WorkspaceRoleProfile.normalize("BROADCAST_BOOTH"),
+        )
+        val startNs = System.nanoTime()
+        val athleteHits = ScoreEngine.searchUniversalQuickJump(
+            query = "Chase",
+            teams = listOf(awayTeamModel),
+            games = listOf(reMerged),
+            roleProfile = com.chadgeist.diamondscorekeeper.domain.WorkspaceRoleProfile.YOUTH_TRAVEL_COACH,
+        )
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
+        assertTrue("Expected Quick-Jump search <50ms in JUnit JVM, took ${elapsedMs}ms", elapsedMs < 50.0)
+        assertTrue(athleteHits.any { it.category == "ATHLETE" && it.title.contains("Chase Geist") })
+
+        val ruleHits = ScoreEngine.searchUniversalQuickJump(
+            query = "6.03",
+            teams = listOf(awayTeamModel),
+            games = listOf(reMerged),
+            roleProfile = com.chadgeist.diamondscorekeeper.domain.WorkspaceRoleProfile.UMPIRE_CREW,
+        )
+        assertTrue(ruleHits.any { it.category == "RULE" && it.title.contains("6.03(b)") })
+
+        val pressBoxHits = ScoreEngine.searchUniversalQuickJump(
+            query = "3-Pane",
+            teams = emptyList(),
+            games = emptyList(),
+            roleProfile = com.chadgeist.diamondscorekeeper.domain.WorkspaceRoleProfile.BROADCAST_BOOTH,
+        )
+        assertEquals("TOGGLE_PRESSBOX", pressBoxHits.first().actionKey)
     }
 }

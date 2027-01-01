@@ -54,9 +54,15 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Stop
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import com.chadgeist.diamondscorekeeper.domain.HighlightBookmarkEntry
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.util.BurnedScorebugMp4Exporter
+import com.chadgeist.diamondscorekeeper.util.LocalStadiumTvServer
 import com.chadgeist.diamondscorekeeper.util.VideoHighlightReelExtractor
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -171,6 +177,33 @@ fun ScorebugCameraSheet(
     var lastSavedFile by remember { mutableStateOf<File?>(null) }
     var showBookmarksDrawer by remember { mutableStateOf(false) }
     var exportingBookmarkId by remember { mutableStateOf("") }
+
+    // v28.0.0 Major Wave 5: Offline Local Hotspot 2-Camera Dugout Switcher (Angle 1 Dugout + Angle 2 Backstop)
+    var multiCamMode by remember { mutableStateOf("cam1") } // "cam1" | "pip" | "cam2"
+    var showTwoCamBanner by remember { mutableStateOf(false) }
+    var cam2Bitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var cam2Live by remember { mutableStateOf(false) }
+    var cam2PairUrls by remember {
+        mutableStateOf(
+            if (LocalStadiumTvServer.isRunning) {
+                LocalStadiumTvServer.detectLocalLanUrls().map { "$it/cam2" }
+            } else emptyList()
+        )
+    }
+
+    LaunchedEffect(showTwoCamBanner, multiCamMode) {
+        while (isActive) {
+            val bytes = LocalStadiumTvServer.peekLatestCam2Jpeg()
+            cam2Live = bytes != null
+            if (bytes != null) {
+                val decoded = withContext(Dispatchers.Default) {
+                    runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+                }
+                if (decoded != null) cam2Bitmap = decoded
+            }
+            delay(if (cam2Live) 240L else 1000L)
+        }
+    }
 
     // Two-Phone Fence Cam Receiver State (optional link to another scorer's live channel code)
     var showFenceLinkBox by remember { mutableStateOf(false) }
@@ -301,11 +334,48 @@ fun ScorebugCameraSheet(
                 .fillMaxSize()
                 .background(Color.Black),
         ) {
-            // 1. Live CameraX Viewfinder
+            // 1. Live CameraX Viewfinder (or Full-Screen Angle 2 Backstop Feed when switched to CAM 2!)
             AndroidView(
                 factory = { previewView },
                 modifier = Modifier.fillMaxSize(),
             )
+            if (multiCamMode == "cam2" && cam2Bitmap != null) {
+                Image(
+                    bitmap = cam2Bitmap!!,
+                    contentDescription = "Angle 2 Backstop Camera",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (multiCamMode == "pip" && cam2Bitmap != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 14.dp)
+                        .size(width = 172.dp, height = 104.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(2.dp, Gold400, RoundedCornerShape(14.dp))
+                        .background(Color.Black)
+                        .clickable { multiCamMode = "cam2" },
+                ) {
+                    Image(
+                        bitmap = cam2Bitmap!!,
+                        contentDescription = "Angle 2 Backstop PiP",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Text(
+                        text = "CAM 2 • BACKSTOP",
+                        color = Gold400,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
 
             // 2. Top Broadcast Header + Live ESPN/MLB TV Scorebug Overlay
             Column(
@@ -439,6 +509,28 @@ fun ScorebugCameraSheet(
                             }
                             Surface(
                                 shape = CircleShape,
+                                color = if (cam2Live) BallEmerald else Color.Black.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        tap()
+                                        if (!LocalStadiumTvServer.isRunning) {
+                                            LocalStadiumTvServer.start(null, st, LocalStadiumTvServer.DEFAULT_PORT)
+                                        }
+                                        cam2PairUrls = LocalStadiumTvServer.detectLocalLanUrls().map { "$it/cam2" }
+                                        showTwoCamBanner = !showTwoCamBanner
+                                    },
+                            ) {
+                                Text(
+                                    text = if (cam2Live) "🎥 2-Cam LIVE" else "🎥 2-Cam",
+                                    color = if (cam2Live) Turf950 else Gold400,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
                                 color = if (activeRemoteChannel.isNotBlank()) BallEmerald else Color.Black.copy(alpha = 0.65f),
                                 modifier = Modifier
                                     .clip(CircleShape)
@@ -465,6 +557,60 @@ fun ScorebugCameraSheet(
                                 modifier = Modifier.size(38.dp),
                             ) {
                                 Icon(Icons.Rounded.Close, contentDescription = "Close Camera", tint = Color.White)
+                            }
+                        }
+                    }
+                }
+                if (showTwoCamBanner) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Turf950.copy(alpha = 0.94f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, Gold400.copy(alpha = 0.65f), RoundedCornerShape(16.dp)),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "Offline 2-Camera Local Hotspot Switcher (Zero Cell Data)",
+                                color = Gold400,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            Text(
+                                text = "Open ${cam2PairUrls.firstOrNull() ?: "http://192.168.43.1:8088/cam2"} on a spare backstop phone on your Wi-Fi / Hotspot.",
+                                color = Turf100,
+                                fontSize = 10.5.sp,
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                listOf(
+                                    "cam1" to "CAM 1 (Dugout)",
+                                    "pip" to "PiP Split",
+                                    "cam2" to "CAM 2 (Backstop)",
+                                ).forEach { (code, lbl) ->
+                                    SmallActionPill(
+                                        text = lbl,
+                                        containerColor = if (multiCamMode == code) Gold400 else Color.White.copy(alpha = 0.14f),
+                                        contentColor = if (multiCamMode == code) Turf950 else Color.White,
+                                        onClick = { multiCamMode = code },
+                                    )
+                                }
+                                SmallActionPill(
+                                    text = "★ Sync Clip",
+                                    containerColor = BallEmerald,
+                                    contentColor = Turf950,
+                                    onClick = {
+                                        val seq = LocalStadiumTvServer.triggerSyncedCam2Highlight(
+                                            "${st.away.shortName} ${st.away.runs}-${st.home.runs} ${st.home.shortName} (${if (st.half == "top") "▲" else "▼"}${st.inning})"
+                                        )
+                                        onToast("★ Synced 2-Cam Highlight #$seq pulsed to Dugout + Backstop!")
+                                    },
+                                )
                             }
                         }
                     }

@@ -14,6 +14,7 @@ import com.chadgeist.diamondscorekeeper.util.BallparkDjController
 import com.chadgeist.diamondscorekeeper.util.GamedayCastPublisher
 import com.chadgeist.diamondscorekeeper.util.LiveScoreNotifier
 import com.chadgeist.diamondscorekeeper.util.VoiceScoreAction
+import com.chadgeist.diamondscorekeeper.widget.DiamondScoreWidgetProvider
 import com.chadgeist.diamondscorekeeper.widget.PitchSmartArmWidgetProvider
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
@@ -99,6 +100,38 @@ class PhoneWearListenerService : WearableListenerService() {
         val activeId = dao.getSetting("active_game_id")
         val pitchRules = PitchRulesJson.decode(dao.getSetting("pitch_rules_json"))
         val allGames = dao.getAllGames().map { it.toModel() }
+
+        // v28.0.0 Major Wave 5: Untethered Standalone Pixel Watch 4 Offline Full-Game Queue Auto-Merge!
+        if (cmd == "STANDALONE_BATCH_SYNC") {
+            val batchId = obj.optString("batchId", "").trim()
+            val autoLock = (dao.getSetting("autopilot_pitch_lock") ?: "true") != "false"
+            val baseGame = allGames.find { it.id == activeId } ?: allGames.firstOrNull { it.status != "final" }
+            val (mergedGame, _) = ScoreEngine.mergeStandaloneWatchEventsIntoGame(
+                baseGame = baseGame,
+                watchBatchJson = obj,
+                pitchRules = pitchRules,
+                autoLockPitchThresholds = autoLock,
+            )
+            dao.upsertGame(GameEntity.fromModel(mergedGame))
+            dao.setSetting(SettingEntity("active_game_id", mergedGame.id))
+            val mergedDerived = ScoreEngine.deriveGameState(mergedGame)
+            LiveScoreNotifier.update(applicationContext, mergedDerived)
+            DiamondScoreWidgetProvider.pushLiveState(applicationContext, mergedDerived)
+            val refreshedGames = dao.getAllGames().map { it.toModel() }
+            PitchSmartArmWidgetProvider.pushArmBoard(applicationContext, refreshedGames, pitchRules)
+            WearSyncBridge.pushGameStateToWatch(
+                context = applicationContext,
+                st = mergedDerived,
+                pitchRules = pitchRules,
+                allGames = refreshedGames,
+                ackedWatchBatchId = batchId,
+            )
+            if (dao.getSetting("live_cast_enabled") == "true") {
+                GamedayCastPublisher.publishSnapshotAsync(mergedGame, mergedDerived)
+            }
+            return
+        }
+
         val game = allGames.find { it.id == activeId } ?: allGames.firstOrNull() ?: run {
             WearSyncBridge.pushGameStateToWatch(applicationContext, null, pitchRules)
             return

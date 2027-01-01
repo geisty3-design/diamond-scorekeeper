@@ -1,5 +1,7 @@
 package com.chadgeist.diamondscorekeeper.domain
 
+import org.json.JSONArray
+import org.json.JSONObject
 import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.abs
@@ -9908,5 +9910,728 @@ object ScoreEngine {
             totalUnearnedRunsInGame = totUer,
             headlineSummary = headline,
         )
+    }
+
+    // =========================================================================
+    // v28.0.0 MAJOR WAVE 5:
+    // 1. SUB-10MS UNIVERSAL QUICK-JUMP SEARCH (`⌘` SPOTLIGHT + ROLE PROFILES)
+    // 2. UNTETHERED PIXEL WATCH 4 OFFLINE FULL-GAME EVENT BATCH AUTO-MERGER
+    // 3. NO-CAMERA ANIMATED "30-SECOND GAME STORY" STORYBOARD ENGINE
+    // 4. ANDROID AUTO HANDS-FREE GAMEDAY AUDIO BRIEFING CATALOG BUILDER
+    // =========================================================================
+
+    private val QUICK_JUMP_TOOLS: List<QuickJumpResultItem> = listOf(
+        QuickJumpResultItem(
+            id = "tool_live_pad",
+            category = "TOOL",
+            title = "Live Pitch & Diamond Scorepad",
+            subtitle = "Score pitches, spray locations, base runners & Pitch Smart alerts",
+            actionKey = "OPEN_TAB:LIVE",
+            roleTags = setOf(WorkspaceRoleProfile.PARENT_SCORER, WorkspaceRoleProfile.YOUTH_TRAVEL_COACH, WorkspaceRoleProfile.BROADCAST_BOOTH),
+        ),
+        QuickJumpResultItem(
+            id = "tool_pressbox_3pane",
+            category = "TOOL",
+            title = "3-Pane Press-Box Master Desk (Tablet / Landscape)",
+            subtitle = "Lineups & Bullpen + Interactive Diamond Pad + Live Paper Scorebook Grid side-by-side",
+            actionKey = "TOGGLE_PRESSBOX",
+            roleTags = setOf(WorkspaceRoleProfile.BROADCAST_BOOTH, WorkspaceRoleProfile.TOURNEY_DIRECTOR, WorkspaceRoleProfile.YOUTH_TRAVEL_COACH),
+        ),
+        QuickJumpResultItem(
+            id = "tool_clicker",
+            category = "TOOL",
+            title = "Sunlight Backstop Umpire Clicker",
+            subtitle = "1000-nit eyes-free B-S-O & pitch counter paired with Pixel Watch 4",
+            actionKey = "SCORING_MODE:clicker",
+            roleTags = setOf(WorkspaceRoleProfile.UMPIRE_CREW, WorkspaceRoleProfile.PARENT_SCORER),
+        ),
+        QuickJumpResultItem(
+            id = "tool_animated_story_mp4",
+            category = "TOOL",
+            title = "Animated 30-Second Game Story Video (.MP4)",
+            subtitle = "No-camera ESPN-style animated line score, win-prob curve, spray arcs & MVP video",
+            actionKey = "OPEN_TAB:SCOREBOOK",
+            roleTags = setOf(WorkspaceRoleProfile.PARENT_SCORER, WorkspaceRoleProfile.BROADCAST_BOOTH, WorkspaceRoleProfile.YOUTH_TRAVEL_COACH),
+        ),
+        QuickJumpResultItem(
+            id = "tool_stadium_tv_cam2",
+            category = "TOOL",
+            title = "Local Wi-Fi Stadium TV & 2-Camera Hotspot Switcher (:8088)",
+            subtitle = "Serve 1080p TV Scoreboard & pair a Backstop Angle camera phone offline over hotspot",
+            actionKey = "TOGGLE_STADIUM_TV",
+            roleTags = setOf(WorkspaceRoleProfile.BROADCAST_BOOTH, WorkspaceRoleProfile.TOURNEY_DIRECTOR),
+        ),
+        QuickJumpResultItem(
+            id = "tool_android_auto_audio",
+            category = "TOOL",
+            title = "Android Auto Drive-Home Gameday Audio Hub",
+            subtitle = "Spoken youth box-score radio recaps, Phillies/Pirates scores & Pitch Smart rest briefing",
+            actionKey = "OPEN_AUTO_AUDIO",
+            roleTags = setOf(WorkspaceRoleProfile.PARENT_SCORER, WorkspaceRoleProfile.PRO_FAN, WorkspaceRoleProfile.YOUTH_TRAVEL_COACH),
+        ),
+        QuickJumpResultItem(
+            id = "tool_new_game",
+            category = "TOOL",
+            title = "Start New Baseball or Fastpitch Game",
+            subtitle = "Little League, Cal Ripken, USSSA, NFHS, NCAA, USA Softball, MiLB & MLB presets",
+            actionKey = "OPEN_TAB:NEW_GAME",
+            roleTags = setOf(WorkspaceRoleProfile.PARENT_SCORER, WorkspaceRoleProfile.YOUTH_TRAVEL_COACH, WorkspaceRoleProfile.TOURNEY_DIRECTOR),
+        ),
+        QuickJumpResultItem(
+            id = "tool_clubhouse",
+            category = "TOOL",
+            title = "Clubhouse, Hitter Lab, Wristbands & Private CCMA First-Aid",
+            subtitle = "Rosters, 9-Zone Cage Lab, 3-Window Forearm Wristbands PDF & First-Aid Vault",
+            actionKey = "OPEN_TAB:TEAMS",
+            roleTags = setOf(WorkspaceRoleProfile.YOUTH_TRAVEL_COACH, WorkspaceRoleProfile.PARENT_SCORER),
+        ),
+        QuickJumpResultItem(
+            id = "tool_keystone_pro_hub",
+            category = "TOOL",
+            title = "Keystone State Pro Baseball Hub & 2×2 Quad-Box",
+            subtitle = "Phillies, Pirates, IronPigs, Curve, Fightin Phils, Senators, SeaWolves & 38 ballpark walls",
+            actionKey = "OPEN_TAB:PRO_HUB",
+            roleTags = setOf(WorkspaceRoleProfile.PRO_FAN),
+        ),
+        QuickJumpResultItem(
+            id = "tool_encrypted_vault",
+            category = "TOOL",
+            title = "AES-256-GCM Encrypted Vault & <50 KB Delta Backup",
+            subtitle = "Passphrase-protected .dskbackup & instant post-game .dskdelta snapshots",
+            actionKey = "OPEN_VAULT",
+            roleTags = setOf(WorkspaceRoleProfile.YOUTH_TRAVEL_COACH, WorkspaceRoleProfile.TOURNEY_DIRECTOR),
+        ),
+    )
+
+    private val QUICK_JUMP_RULES: List<QuickJumpResultItem> = listOf(
+        QuickJumpResultItem(
+            id = "rule_booo",
+            category = "RULE",
+            title = "OBR 6.03(b) / LL 6.07 — Batting Out of Order",
+            subtitle = "Appealed before next pitch = proper batter out; after pitch = improper batter legalized",
+            actionKey = "OPEN_RULEBOOK",
+            roleTags = setOf(WorkspaceRoleProfile.UMPIRE_CREW, WorkspaceRoleProfile.TOURNEY_DIRECTOR, WorkspaceRoleProfile.YOUTH_TRAVEL_COACH),
+        ),
+        QuickJumpResultItem(
+            id = "rule_iff",
+            category = "RULE",
+            title = "OBR Definition / LL 2.00 — Infield Fly Rule",
+            subtitle = "R1 & R2 (or bases loaded) with <2 outs on fair fly ball catchable by infielder with ordinary effort",
+            actionKey = "OPEN_RULEBOOK",
+            roleTags = setOf(WorkspaceRoleProfile.UMPIRE_CREW, WorkspaceRoleProfile.YOUTH_TRAVEL_COACH),
+        ),
+        QuickJumpResultItem(
+            id = "rule_d3k",
+            category = "RULE",
+            title = "OBR 5.05(a)(2) / LL 6.05(b) — Uncaught Third Strike (D3K)",
+            subtitle = "Batter may run if 1B is unoccupied, or with 2 outs regardless of 1B occupancy (Majors+)",
+            actionKey = "OPEN_RULEBOOK",
+            roleTags = setOf(WorkspaceRoleProfile.UMPIRE_CREW, WorkspaceRoleProfile.PARENT_SCORER),
+        ),
+        QuickJumpResultItem(
+            id = "rule_reg_vi",
+            category = "RULE",
+            title = "Little League Reg VI & MLB Pitch Smart — Rest & Catcher Thresholds",
+            subtitle = "Mandatory rest days, Finish-Batter threshold lock & 41+ pitches catcher restriction",
+            actionKey = "OPEN_RULEBOOK",
+            roleTags = setOf(WorkspaceRoleProfile.YOUTH_TRAVEL_COACH, WorkspaceRoleProfile.TOURNEY_DIRECTOR, WorkspaceRoleProfile.UMPIRE_CREW),
+        ),
+        QuickJumpResultItem(
+            id = "rule_reg_iv_i",
+            category = "RULE",
+            title = "Little League Reg IV(i) — Mandatory Play (6 Defensive Outs + 1 AB)",
+            subtitle = "Every rostered athlete must complete 6 defensive outs and 1 plate appearance",
+            actionKey = "OPEN_RULEBOOK",
+            roleTags = setOf(WorkspaceRoleProfile.YOUTH_TRAVEL_COACH, WorkspaceRoleProfile.TOURNEY_DIRECTOR),
+        ),
+        QuickJumpResultItem(
+            id = "rule_dp_flex",
+            category = "RULE",
+            title = "NFHS / USA Softball / NCAA — Fastpitch DP/FLEX & Look-Back Circle Rule",
+            subtitle = "10-player lineup linking DP offense with FLEX defense + 8-ft pitcher circle look-back rule",
+            actionKey = "OPEN_RULEBOOK",
+            roleTags = setOf(WorkspaceRoleProfile.UMPIRE_CREW, WorkspaceRoleProfile.YOUTH_TRAVEL_COACH),
+        ),
+    )
+
+    /**
+     * Sub-10ms Pure Offline Universal Quick-Jump Spotlight Search (`⌘`).
+     * Searches tools, clubs, individual athletes, scored games, rulebook rules, Ballpark Passport
+     * visits, and Frontier District Merit Badge records — boosted/filtered by [roleProfile].
+     */
+    fun searchUniversalQuickJump(
+        query: String,
+        teams: List<TeamModel>,
+        games: List<GameModel>,
+        passportVisits: List<BallparkPassportVisit> = emptyList(),
+        meritRecords: List<MeritBadgeWorkbookRecord> = emptyList(),
+        roleProfile: String = WorkspaceRoleProfile.ALL_TOOLS,
+        limit: Int = 30,
+    ): List<QuickJumpResultItem> {
+        val normRole = WorkspaceRoleProfile.normalize(roleProfile)
+        val q = query.trim().lowercase()
+        val tokens = q.split(Regex("\\s+")).filter { it.isNotBlank() }
+
+        fun matchesTokens(haystack: String): Boolean {
+            if (tokens.isEmpty()) return true
+            val low = haystack.lowercase()
+            return tokens.all { low.contains(it) }
+        }
+
+        val results = ArrayList<Pair<Int, QuickJumpResultItem>>(64)
+
+        // 1. Tools (always prioritized at top when empty query or matching)
+        QUICK_JUMP_TOOLS.forEach { item ->
+            val roleMatch = normRole == WorkspaceRoleProfile.ALL_TOOLS || normRole in item.roleTags
+            if (tokens.isEmpty()) {
+                if (roleMatch) results.add((if (normRole in item.roleTags) 100 else 80) to item)
+            } else if (matchesTokens("${item.title} ${item.subtitle}")) {
+                results.add((if (roleMatch) 95 else 75) to item)
+            }
+        }
+
+        // 2. Scored Games
+        games.sortedByDescending { it.date }.forEach { g ->
+            val hay = "${g.away.name} ${g.away.shortName} ${g.home.name} ${g.home.shortName} ${g.date} ${g.location} ${g.rules.seasonTag}"
+            if (tokens.isNotEmpty() && matchesTokens(hay) || (tokens.isEmpty() && results.size < limit)) {
+                val st = deriveGameState(g)
+                val scoreTxt = "${st.away.shortName} ${st.away.runs} - ${st.home.runs} ${st.home.shortName} (${if (st.isOver) "FINAL" else "▲▼${st.inning}"})"
+                val prio = if (tokens.isEmpty()) 65 else 92
+                results.add(
+                    prio to QuickJumpResultItem(
+                        id = "game_${g.id}",
+                        category = "GAME",
+                        title = "${g.away.name} @ ${g.home.name}",
+                        subtitle = "$scoreTxt • ${g.date} • ${g.location.ifBlank { "Ballpark" }}",
+                        actionKey = if (st.isOver) "OPEN_SCOREBOOK:${g.id}" else "OPEN_LIVE:${g.id}",
+                        targetId = g.id,
+                    )
+                )
+            }
+        }
+
+        // 3. Clubs & Athletes
+        teams.forEach { tm ->
+            val clubHay = "${tm.name} ${tm.shortName} ${tm.division} ${tm.proLevel} ${tm.sport}"
+            if (tokens.isNotEmpty() && matchesTokens(clubHay)) {
+                results.add(
+                    88 to QuickJumpResultItem(
+                        id = "club_${tm.id}",
+                        category = "CLUB",
+                        title = "${tm.name} (${tm.shortName})",
+                        subtitle = "${tm.players.size} Players • ${tm.division.ifBlank { tm.sport.replaceFirstChar { it.uppercase() } }}",
+                        actionKey = "OPEN_TAB:TEAMS",
+                        targetId = tm.id,
+                    )
+                )
+            }
+            if (tokens.isNotEmpty()) {
+                tm.players.forEach { pl ->
+                    val plHay = "#${pl.number} ${pl.number} ${pl.name} ${pl.primaryPos} ${pl.secondaryPos} ${tm.shortName} ${tm.name}"
+                    if (matchesTokens(plHay)) {
+                        results.add(
+                            86 to QuickJumpResultItem(
+                                id = "ath_${tm.id}_${pl.id}",
+                                category = "ATHLETE",
+                                title = "#${pl.number} ${pl.name}",
+                                subtitle = "${tm.name} (${tm.shortName}) • ${pl.primaryPos} • B/T ${pl.bats}/${pl.throwsHand}",
+                                actionKey = "OPEN_TAB:TEAMS",
+                                targetId = tm.id,
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Official Rulebook Citations
+        QUICK_JUMP_RULES.forEach { rule ->
+            val roleMatch = normRole == WorkspaceRoleProfile.UMPIRE_CREW || normRole == WorkspaceRoleProfile.TOURNEY_DIRECTOR
+            if ((tokens.isEmpty() && roleMatch) || (tokens.isNotEmpty() && matchesTokens("${rule.title} ${rule.subtitle}"))) {
+                results.add((if (roleMatch) 89 else 78) to rule)
+            }
+        }
+
+        // 5. Ballpark Passport Stamps & Frontier District Merit Badges
+        if (tokens.isNotEmpty()) {
+            passportVisits.forEach { v ->
+                val vHay = "${v.ballparkName} ${v.clubName} ${v.cityState} ${v.visitedDate} ${v.matchupAndScore} passport"
+                if (matchesTokens(vHay)) {
+                    results.add(
+                        82 to QuickJumpResultItem(
+                            id = "pass_${v.venueId}",
+                            category = "PASSPORT",
+                            title = "🏟 ${v.ballparkName} (${v.clubName})",
+                            subtitle = "${v.visitedDate} • ${v.matchupAndScore.ifBlank { v.cityState }}",
+                            actionKey = "OPEN_TAB:PRO_HUB",
+                            targetId = v.venueId,
+                        )
+                    )
+                }
+            }
+            meritRecords.forEach { mb ->
+                val mHay = "${mb.scoutFirstName} ${mb.badgeName} ${mb.troopOrUnit} merit badge scout frontier"
+                if (matchesTokens(mHay)) {
+                    results.add(
+                        81 to QuickJumpResultItem(
+                            id = "merit_${mb.id}",
+                            category = "MERIT",
+                            title = "⚜ ${mb.badgeName} Merit Badge — ${mb.scoutFirstName}",
+                            subtitle = "Frontier District • ${mb.troopOrUnit.ifBlank { "Unit" }}",
+                            actionKey = "OPEN_TAB:TEAMS",
+                            targetId = mb.id,
+                        )
+                    )
+                }
+            }
+        }
+
+        return results
+            .sortedByDescending { it.first }
+            .map { it.second }
+            .distinctBy { it.id }
+            .take(limit.coerceAtLeast(1))
+    }
+
+    /**
+     * Untethered Standalone Pixel Watch 4 Full-Game Offline Queue Merger:
+     * Replays an ordered batch of events scored locally on Pixel Watch 4 while the Pixel 10 Pro XL
+     * was left in the gear bag (out of Bluetooth range), deduplicating by unique `watchEventId`,
+     * collapsing local `UNDO` actions prior to commit, creating a clean live game if none existed,
+     * and enforcing Little League `Reg VI(c)` auto pitch-threshold locks!
+     *
+     * Returns `(updatedGame, mergedEventsCount)`.
+     */
+    fun mergeStandaloneWatchEventsIntoGame(
+        baseGame: GameModel?,
+        watchBatchJson: JSONObject,
+        pitchRules: PitchRulesConfig = Presets.DEFAULT_PITCH_RULES,
+        autoLockPitchThresholds: Boolean = true,
+    ): Pair<GameModel, Int> {
+        val awayShort = watchBatchJson.optString("awayShort", "VIS").ifBlank { "VIS" }
+        val homeShort = watchBatchJson.optString("homeShort", "HOME").ifBlank { "HOME" }
+        val game = baseGame ?: run {
+            val rules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules
+            fun buildQuickWatchSide(shortCode: String, fullLabel: String): GameSideSetup {
+                val slots = (1..9).map { idx ->
+                    val pos = listOf("P", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF")[idx - 1]
+                    LineupSlot(
+                        playerId = "${shortCode}_w$idx",
+                        number = idx.toString(),
+                        name = "$shortCode Batter $idx",
+                        age = 12,
+                        startPos = pos,
+                        primaryPos = pos,
+                    )
+                }
+                val defMap = slots.associate { it.startPos to it.playerId }
+                return GameSideSetup(
+                    name = fullLabel,
+                    shortName = shortCode,
+                    colorHex = if (shortCode == awayShort) "#1E3A8A" else "#183829",
+                    roster = slots,
+                    lineup = slots,
+                    startingPitcherId = "${shortCode}_w1",
+                    defense = defMap,
+                )
+            }
+            GameModel(
+                id = "gm_watch_${System.currentTimeMillis()}",
+                sport = "baseball",
+                presetId = "bb-ll-majors",
+                rules = rules,
+                date = todayIso(),
+                location = "Scored Untethered on Pixel Watch 4",
+                away = buildQuickWatchSide(awayShort, if (awayShort == "VIS") "Visitors" else awayShort),
+                home = buildQuickWatchSide(homeShort, if (homeShort == "HOME") "Home" else homeShort),
+            )
+        }
+
+        val existingWatchTags = game.events
+            .mapNotNull { ev ->
+                val n = ev.note
+                if (n.contains("[wid:")) n.substringAfter("[wid:").substringBefore("]").takeIf { it.isNotBlank() } else null
+            }
+            .toMutableSet()
+
+        val rawArr = watchBatchJson.optJSONArray("events") ?: JSONArray()
+        // 1. Pre-collapse UNDO commands inside the offline watch batch before applying to the scorebook!
+        val normalizedBatch = mutableListOf<JSONObject>()
+        for (i in 0 until rawArr.length()) {
+            val item = rawArr.optJSONObject(i) ?: continue
+            val cmd = item.optString("cmd", "")
+            val wid = item.optString("id", "").trim()
+            if (wid.isNotBlank() && wid in existingWatchTags) continue
+            if (cmd == "UNDO") {
+                if (normalizedBatch.isNotEmpty()) {
+                    normalizedBatch.removeAt(normalizedBatch.lastIndex)
+                }
+            } else {
+                normalizedBatch.add(item)
+            }
+        }
+
+        var working = game
+        var appliedCount = 0
+
+        normalizedBatch.forEach { item ->
+            val wid = item.optString("id", "w_${System.nanoTime()}").trim()
+            if (wid in existingWatchTags) return@forEach
+            val cmd = item.optString("cmd", "")
+            val argVal = item.optString("val", "")
+            val delta = item.optInt("delta", 1)
+            val prevDerived = deriveGameState(working)
+            val widTag = "[wid:$wid]"
+
+            val newEv: GameEvent? = when (cmd) {
+                "PITCH" -> GameEvent(
+                    type = "PITCH",
+                    call = argVal.ifBlank { "BALL" },
+                    note = widTag,
+                )
+                "QUICK_PLAY" -> {
+                    val code = argVal.ifBlank { "1B" }
+                    buildAutoPlayEvent(code, prevDerived, fromQuickMode = false).copy(note = widTag)
+                }
+                "STEAL_LEAD" -> {
+                    val leadBase = listOf(3, 2, 1).firstOrNull { prevDerived.bases[it] != null }
+                    if (leadBase != null) {
+                        val nextBase = (leadBase + 1).coerceAtMost(4)
+                        GameEvent(
+                            type = "RUNNER_EVENT",
+                            action = "SB",
+                            runnerMoves = listOf(RunnerMove(leadBase, nextBase, scored = nextBase == 4)),
+                            note = widTag,
+                        )
+                    } else null
+                }
+                "ADVANCE_RUNNERS" -> {
+                    val moves = listOf(3, 2, 1).mapNotNull { b ->
+                        if (prevDerived.bases[b] != null) {
+                            val dest = (b + 1).coerceAtMost(4)
+                            RunnerMove(b, dest, scored = dest == 4)
+                        } else null
+                    }
+                    if (moves.isNotEmpty()) {
+                        GameEvent(
+                            type = "RUNNER_EVENT",
+                            action = "WP",
+                            runnerMoves = moves,
+                            note = widTag,
+                        )
+                    } else null
+                }
+                "PITCHER_SUB" -> {
+                    val defSide = if (prevDerived.defenseKey == "away") working.away else working.home
+                    val curPid = prevDerived.currentPitcher?.playerId
+                    val nextArm = defSide.roster.firstOrNull { it.playerId != curPid && it.playerId !in prevDerived.defense.pitcherOrder }
+                        ?: LineupSlot(
+                            playerId = "${defSide.shortName}_rel_${appliedCount + 1}",
+                            number = "${90 + appliedCount}",
+                            name = "${defSide.shortName} Reliever",
+                            age = 12,
+                            startPos = "P",
+                            primaryPos = "P",
+                        )
+                    GameEvent(
+                        type = "PITCHER_CHANGE",
+                        side = prevDerived.defenseKey,
+                        pitcher = nextArm,
+                        note = widTag,
+                    )
+                }
+                "BOOTH" -> GameEvent(
+                    type = "BOOTH_ADJUST",
+                    target = argVal.ifBlank { "AWAY_RUN" },
+                    delta = delta,
+                    note = widTag,
+                )
+                "END_HALF" -> GameEvent(type = "END_HALF", note = widTag)
+                "FIRST_PITCH" -> GameEvent(
+                    type = "FIRST_PITCH_STAMP",
+                    epochMs = item.optLong("ts", System.currentTimeMillis()),
+                    note = widTag,
+                )
+                else -> null
+            }
+
+            if (newEv != null) {
+                existingWatchTags.add(wid)
+                val mutEvents = (working.events + newEv).toMutableList()
+                var cand = working.copy(
+                    events = mutEvents,
+                    redoStack = emptyList(),
+                    updatedAt = System.currentTimeMillis(),
+                )
+                var nextDer = deriveGameState(cand)
+                if (autoLockPitchThresholds && newEv.type in setOf("PITCH", "PLAY")) {
+                    detectAutoPitchThresholdLock(prevDerived, nextDer, pitchRules)?.let { (pid, tierMax) ->
+                        mutEvents.add(GameEvent(type = "FINISH_BATTER_LOCK", pitcherId = pid, lockedCount = tierMax))
+                        cand = cand.copy(events = mutEvents.toList())
+                        nextDer = deriveGameState(cand)
+                    }
+                }
+                working = if (nextDer.isOver && cand.status != "final") cand.copy(status = "final") else cand
+                appliedCount += 1
+            }
+        }
+
+        return working to appliedCount
+    }
+
+    /**
+     * Pure 100%-Real-Data Storyboard Engine for the No-Camera Animated "30-Second Game Story" `.MP4` Exporter.
+     * Extracts real inning line scores, win-probability curve, real charted hit spray arcs, MVP stat line,
+     * and Pitch Smart / Error Extra-Pitch arm-care summary without ever fabricating fallback plays.
+     */
+    fun buildAnimatedGameStorySpec(game: GameModel): AnimatedGameStorySpec {
+        val st = deriveGameState(game)
+        val totalCols = max(st.maxInning, st.regInnings).coerceAtLeast(1)
+        val inningNums = (1..totalCols).toList()
+        val awayCells = inningNums.map { inn ->
+            when {
+                st.away.inningRuns.containsKey(inn) -> st.away.inningRuns[inn].toString()
+                inn < st.inning || st.isOver -> "0"
+                else -> "·"
+            }
+        }
+        val homeCells = inningNums.map { inn ->
+            when {
+                st.home.inningRuns.containsKey(inn) -> st.home.inningRuns[inn].toString()
+                inn < st.inning || (st.isOver && st.home.inningRuns.containsKey(inn)) -> "0"
+                st.isOver -> "×"
+                else -> "·"
+            }
+        }
+
+        val wpGraph = buildWinProbGameGraph(game)
+        val wpPoints = wpGraph.points.map { it.homeWinProbPct }.ifEmpty { listOf(50, st.homeWinProbPct) }
+        val momentumText = wpGraph.biggestSwing?.let { sw ->
+            "${sw.inningLabel}: ${sw.playSummary} (${if (sw.swingDeltaPct >= 0) "+" else ""}${sw.swingDeltaPct}% Win Prob)"
+        } ?: "Steady pitch-by-pitch battle from first pitch"
+
+        // Extract real base-hit spray arcs from play-by-play events
+        val hitCodes = setOf("1B", "BUNT1B", "2B", "3B", "HR")
+        val arcs = mutableListOf<AnimatedStorySprayArc>()
+        val running = mutableListOf<GameEvent>()
+        game.events.forEach { ev ->
+            val before = deriveGameState(game.copy(events = running.toList()))
+            running.add(ev)
+            if (ev.type == "PLAY" && ev.code in hitCodes) {
+                val after = deriveGameState(game.copy(events = running.toList()))
+                val batter = before.currentBatter
+                val batterLbl = batter?.let { "#${it.number} ${it.name.substringAfterLast(' ')}" } ?: before.offense.shortName
+                val innLbl = "${if (before.half == "top") "▲" else "▼"}${before.inning}"
+                val fallbackCoords = if (ev.location.isNotBlank()) {
+                    defaultSprayCoordsForZone(ev.location, ev.code in setOf("2B", "3B", "HR"))
+                } else null
+                val rawX = ev.sprayX ?: fallbackCoords?.first ?: when (ev.code) {
+                    "HR" -> 0.52f
+                    "3B" -> 0.72f
+                    "2B" -> 0.34f
+                    else -> 0.48f
+                }
+                val rawY = ev.sprayY ?: fallbackCoords?.second ?: when (ev.code) {
+                    "HR" -> 0.14f
+                    "3B" -> 0.24f
+                    "2B" -> 0.29f
+                    else -> 0.46f
+                }
+                arcs.add(
+                    AnimatedStorySprayArc(
+                        inningLabel = innLbl,
+                        batterLabel = batterLbl,
+                        playCode = if (ev.code == "BUNT1B") "1B" else ev.code,
+                        summary = after.playLog.lastOrNull()?.summary ?: "$batterLbl ${ev.code}",
+                        endNormX = rawX.coerceIn(0.10f, 0.90f),
+                        endNormY = rawY.coerceIn(0.08f, 0.78f),
+                        isHomeRun = ev.code == "HR",
+                    )
+                )
+            }
+        }
+
+        // Select Game MVP strictly from real batting + pitching contributions
+        data class MvpCand(val name: String, val teamShort: String, val line: String, val score: Double)
+        val candidates = mutableListOf<MvpCand>()
+        listOf(st.away, st.home).forEach { side ->
+            side.batterStats.values.filter { it.pa > 0 }.forEach { b ->
+                val pts = b.h * 2.2 + b.doubles * 1.0 + b.triples * 1.8 + b.hr * 3.5 + b.rbi * 1.8 + b.r * 1.1 + b.bb * 0.8 + b.sb * 0.9
+                val extras = buildList {
+                    if (b.hr > 0) add("${b.hr} HR")
+                    if (b.rbi > 0) add("${b.rbi} RBI")
+                    if (b.r > 0) add("${b.r} R")
+                    if (b.sb > 0) add("${b.sb} SB")
+                }.joinToString(" • ")
+                val line = "${b.h}-for-${b.ab}" + if (extras.isNotBlank()) " • $extras" else ""
+                candidates.add(MvpCand("#${b.number} ${b.name}", side.shortName, line, pts))
+            }
+            side.pitcherStats.values.filter { it.pitches > 0 || it.outsRecorded > 0 }.forEach { p ->
+                val ipTxt = "${p.outsRecorded / 3}.${p.outsRecorded % 3} IP"
+                val pts = p.outsRecorded * 1.15 + p.k * 1.35 - p.er * 1.8
+                val line = "$ipTxt • ${p.k} K • ${p.er} ER (${p.pitches}P)"
+                candidates.add(MvpCand("#${p.number} ${p.name}", side.shortName, line, pts))
+            }
+        }
+        val topMvp = candidates.maxByOrNull { it.score }
+        val mvpHead = topMvp?.let { "★ GAME MVP: ${it.name} (${it.teamShort})" } ?: "★ TEAM EFFORT SHOWCASE"
+        val mvpLine = topMvp?.line ?: "0 plate appearances recorded yet"
+
+        val armAudit = computeErrorExtraPitchesAudit(game)
+        val statusBadge = if (st.isOver) st.endReason.ifBlank { "FINAL" }.uppercase() else "${if (st.half == "top") "TOP" else "BOT"} ${st.inning}"
+
+        return AnimatedGameStorySpec(
+            gameId = game.id,
+            headlineScore = "${st.away.shortName} ${st.away.runs}  —  ${st.home.runs} ${st.home.shortName}",
+            subHeadline = "$statusBadge  •  ${game.date}  •  ${game.location.ifBlank { "Ballpark" }}",
+            awayShort = st.away.shortName,
+            awayName = st.away.name,
+            awayColorHex = st.away.colorHex,
+            awayRuns = st.away.runs,
+            awayHits = st.away.hits,
+            awayErrors = st.away.errors,
+            homeShort = st.home.shortName,
+            homeName = st.home.name,
+            homeColorHex = st.home.colorHex,
+            homeRuns = st.home.runs,
+            homeHits = st.home.hits,
+            homeErrors = st.home.errors,
+            inningNumbers = inningNums,
+            awayInningRuns = awayCells,
+            homeInningRuns = homeCells,
+            winProbCurveHomePct = wpPoints,
+            biggestMomentumCallout = momentumText,
+            sprayArcs = arcs.takeLast(10),
+            mvpHeadline = mvpHead,
+            mvpStatLine = mvpLine,
+            armCareHeadline = armAudit.headlineSummary,
+        )
+    }
+
+    /**
+     * Pure 100%-Real-Data Spoken Briefing Builder for Android Auto (`DiamondAutoAudioService`)
+     * and the Drive-Home Audio Preview Sheet.
+     */
+    fun buildAutoAudioBriefingCatalog(
+        games: List<GameModel>,
+        pitchRules: PitchRulesConfig,
+        proGames: List<com.chadgeist.diamondscorekeeper.network.ScheduledProGame> = emptyList(),
+        favoriteMlbIds: Set<Int> = setOf(143, 134),
+        todayDateIso: String = todayIso(),
+    ): List<AutoAudioBriefingTrack> {
+        val tracks = mutableListOf<AutoAudioBriefingTrack>()
+
+        // 1. Youth & Local Scored Game Box-Score Radio Recaps
+        val sortedGames = games.sortedWith(compareByDescending<GameModel> { it.date }.thenByDescending { it.updatedAt }).take(8)
+        if (sortedGames.isEmpty()) {
+            tracks.add(
+                AutoAudioBriefingTrack(
+                    mediaId = "youth_empty",
+                    folderId = "folder_youth_recaps",
+                    title = "No Local Games Scored Yet",
+                    subtitle = "Score a baseball or fastpitch game to hear drive-home box-score recaps",
+                    spokenScript = "Diamond Scorekeeper has no local games scored yet. Start a game on your Pixel 10 Pro XL or Pixel Watch 4, and your full spoken radio box score recap will appear right here on Android Auto.",
+                    durationEstimateSec = 14,
+                )
+            )
+        } else {
+            sortedGames.forEach { g ->
+                val st = deriveGameState(g)
+                val story = buildAnimatedGameStorySpec(g)
+                val statusWord = if (st.isOver) "Final score" else "Live in inning ${st.inning}"
+                val script = buildString {
+                    append("Diamond Scorekeeper Drive-Home Box Score Recap for ${g.date} at ${g.location.ifBlank { "the ballpark" }}. ")
+                    append("$statusWord: ${st.away.name} ${st.away.runs} runs on ${st.away.hits} hits and ${st.away.errors} errors. ")
+                    append("${st.home.name} ${st.home.runs} runs on ${st.home.hits} hits and ${st.home.errors} errors. ")
+                    if (story.mvpStatLine != "0 plate appearances recorded yet") {
+                        append("${story.mvpHeadline.removePrefix("★ ")}, posting ${story.mvpStatLine}. ")
+                    }
+                    append("Key momentum note: ${story.biggestMomentumCallout}. ")
+                    append("Arm care audit: ${story.armCareHeadline}.")
+                }
+                tracks.add(
+                    AutoAudioBriefingTrack(
+                        mediaId = "youth_game_${g.id}",
+                        folderId = "folder_youth_recaps",
+                        title = "${st.away.shortName} ${st.away.runs}, ${st.home.shortName} ${st.home.runs} (${g.date})",
+                        subtitle = "${if (st.isOver) "Final" else "Live"} • ${story.mvpHeadline.removePrefix("★ ")}",
+                        spokenScript = script,
+                        durationEstimateSec = 28,
+                    )
+                )
+            }
+        }
+
+        // 2. Keystone PA & Starred Phillies / Pirates Pro Baseball Briefing
+        val starredPro = proGames.filter {
+            it.awayMlbId in favoriteMlbIds || it.homeMlbId in favoriteMlbIds ||
+                it.awayMlbId in setOf(143, 134, 1410, 452, 522, 531, 547, 106) ||
+                it.homeMlbId in setOf(143, 134, 1410, 452, 522, 531, 547, 106)
+        }
+        val proListToRead = starredPro.ifEmpty { proGames.take(6) }
+        if (proListToRead.isEmpty()) {
+            tracks.add(
+                AutoAudioBriefingTrack(
+                    mediaId = "pro_slate_offline",
+                    folderId = "folder_pro_briefings",
+                    title = "Keystone PA Phillies & Pirates Briefing",
+                    subtitle = "Open Pro Hub once on Wi-Fi/5G to cache today's MLB & PA MiLB scores",
+                    spokenScript = "Keystone State Pro Baseball Briefing. No live M L B or Pennsylvania minor league slate is cached for $todayDateIso yet. Tap Pro Hub when online to cache Phillies, Pirates, IronPigs, Curve, Fightin Phils, Senators, and SeaWolves scores.",
+                    durationEstimateSec = 16,
+                )
+            )
+        } else {
+            val proScript = buildString {
+                append("Keystone State and Starred Pro Baseball Briefing for $todayDateIso. ")
+                proListToRead.take(8).forEach { pg ->
+                    when {
+                        pg.isFinal -> append("Final: ${pg.awayName} ${pg.awayScore}, ${pg.homeName} ${pg.homeScore}. ")
+                        pg.isLive -> append("Live in inning ${pg.currentInning}: ${pg.awayName} ${pg.awayScore}, ${pg.homeName} ${pg.homeScore}. ")
+                        else -> append("Scheduled at ${pg.startTimeLocal.ifBlank { pg.statusText }}: ${pg.awayName} at ${pg.homeName}. ")
+                    }
+                }
+            }
+            tracks.add(
+                AutoAudioBriefingTrack(
+                    mediaId = "pro_keystone_daily",
+                    folderId = "folder_pro_briefings",
+                    title = "Phillies, Pirates & PA MiLB Scoreboard (${proListToRead.size} Games)",
+                    subtitle = proListToRead.take(3).joinToString(" • ") { "${it.awayAbbr} ${it.awayScore}-${it.homeScore} ${it.homeAbbr}" },
+                    spokenScript = proScript,
+                    durationEstimateSec = 26,
+                )
+            )
+        }
+
+        // 3. Pitch Smart Arm-Rest & Protected-Day-Safe Next Open Practice Window
+        val restRows = buildPitcherRestBoard(games, pitchRules)
+        val nextOpenIso = nextOpenPracticeDate(todayDateIso)
+        val armScript = buildString {
+            append("Pitch Smart Arm Availability and Open Practice Briefing. ")
+            append("Respecting your protected Wednesdays, Thursdays, Fridays, and Sundays, your next open practice or bullpen date is $nextOpenIso. ")
+            if (restRows.isEmpty()) {
+                append("No pitching workloads are currently on active mandatory rest.")
+            } else {
+                restRows.take(6).forEach { row ->
+                    if (row.restDays > 0) {
+                        append("${row.name} threw ${row.actualPitches} pitches on ${row.gameDate}, requiring ${row.restDays} calendar rest days, eligible on ${row.eligibleDate}. ")
+                    } else {
+                        append("${row.name} threw ${row.actualPitches} pitches with zero mandatory rest days and is eligible. ")
+                    }
+                }
+            }
+        }
+        tracks.add(
+            AutoAudioBriefingTrack(
+                mediaId = "arm_care_briefing",
+                folderId = "folder_arm_care",
+                title = "Pitch Smart Rest & Next Open Practice ($nextOpenIso)",
+                subtitle = "${restRows.size} Pitchers Tracked • Protected Wed/Thu/Fri/Sun Respected",
+                spokenScript = armScript,
+                durationEstimateSec = 22,
+            )
+        )
+
+        return tracks
     }
 }

@@ -65,6 +65,7 @@ object WearSyncBridge {
         st: DerivedGameState?,
         pitchRules: PitchRulesConfig = cachedPitchRules,
         allGames: List<GameModel> = emptyList(),
+        ackedWatchBatchId: String = "",
     ) {
         if (allGames.isNotEmpty()) {
             cachedAllGames = allGames
@@ -74,7 +75,7 @@ object WearSyncBridge {
         val appCtx = context.applicationContext
         scope.launch {
             runCatching {
-                val payloadStr = encodeStateJson(st, pitchRules, effectiveGames)
+                val payloadStr = encodeStateJson(st, pitchRules, effectiveGames, ackedWatchBatchId)
                 val bytes = payloadStr.toByteArray(Charsets.UTF_8)
 
                 // 1. Persist in Wearable DataClient so watch & tile read latest state upon wake
@@ -230,13 +231,26 @@ object WearSyncBridge {
         st: DerivedGameState?,
         pitchRules: PitchRulesConfig,
         allGames: List<GameModel> = emptyList(),
+        ackedWatchBatchId: String = "",
     ): String {
         val proArr = buildProTickerArray()
+        val nextOpenIso = ScoreEngine.nextOpenPracticeDate(ScoreEngine.todayIso())
+        val featuredProLine = peekFeaturedProGame()?.let { g ->
+            val stTxt = when {
+                g.isLive && g.currentInning > 0 -> "${if (g.inningHalf.startsWith("T", true)) "▲" else "▼"}${g.currentInning}"
+                g.isFinal -> "FIN"
+                else -> g.startTimeLocal.ifBlank { g.statusText }.take(8)
+            }
+            "★ ${g.awayAbbr} ${g.awayScore}-${g.homeScore} ${g.homeAbbr} ($stTxt)"
+        }.orEmpty()
         if (st == null) {
             return JSONObject().apply {
                 put("hasActiveGame", false)
                 put("phoneVersion", BuildConfig.VERSION_NAME)
                 put("proTicker", proArr)
+                put("nextOpenPracticeIso", nextOpenIso)
+                put("featuredProSummary", featuredProLine)
+                if (ackedWatchBatchId.isNotBlank()) put("ackedWatchBatchId", ackedWatchBatchId)
             }.toString()
         }
 
@@ -339,6 +353,9 @@ object WearSyncBridge {
             put("defenseShiftCue", defenseShiftCue)
             put("recentPlays", recentPlaysArr)
             put("proTicker", proArr)
+            put("nextOpenPracticeIso", nextOpenIso)
+            put("featuredProSummary", featuredProLine)
+            if (ackedWatchBatchId.isNotBlank()) put("ackedWatchBatchId", ackedWatchBatchId)
         }.toString()
     }
 }

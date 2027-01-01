@@ -50,10 +50,12 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Scoreboard
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SportsBaseball
@@ -94,7 +96,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.chadgeist.diamondscorekeeper.BuildConfig
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
+import com.chadgeist.diamondscorekeeper.domain.WorkspaceRoleProfile
 import com.chadgeist.diamondscorekeeper.network.AppUpdater
+import com.chadgeist.diamondscorekeeper.ui.components.AndroidAutoAudioHubSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
@@ -103,6 +107,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.SegmentedPillRow
 import com.chadgeist.diamondscorekeeper.ui.components.SmallActionPill
 import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
+import com.chadgeist.diamondscorekeeper.ui.components.UniversalQuickJumpSheet
 import com.chadgeist.diamondscorekeeper.ui.components.VaultBackupSheet
 import com.chadgeist.diamondscorekeeper.ui.components.rememberHapticTap
 import com.chadgeist.diamondscorekeeper.ui.screens.GamesHomeScreen
@@ -118,6 +123,8 @@ import com.chadgeist.diamondscorekeeper.ui.theme.OutCrimson
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf700
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf800
 import com.chadgeist.diamondscorekeeper.ui.theme.Turf950
+import com.chadgeist.diamondscorekeeper.util.AnimatedGameStoryMp4Exporter
+import com.chadgeist.diamondscorekeeper.util.BallparkAudioController
 import com.chadgeist.diamondscorekeeper.util.CommandCenterBridge
 import com.chadgeist.diamondscorekeeper.util.HighlightCardExporter
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
@@ -170,6 +177,9 @@ fun DiamondApp(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var settingsTab by remember { mutableStateOf("general") } // "general" | "autopilot" | "updates" | "vault"
     var showVaultBackupSheet by remember { mutableStateOf(false) }
+    var showQuickJumpSheet by remember { mutableStateOf(false) }
+    var showAutoAudioHubSheet by remember { mutableStateOf(false) }
+    var exportingPostGameStoryMp4 by remember { mutableStateOf(false) }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -287,39 +297,56 @@ fun DiamondApp(
                                     fontWeight = FontWeight.ExtraBold,
                                     color = MaterialTheme.colorScheme.onBackground,
                                 )
+                                val roleBadge = if (state.workspaceRoleProfile != WorkspaceRoleProfile.ALL_TOOLS) {
+                                    " · ${WorkspaceRoleProfile.labelFor(state.workspaceRoleProfile)}"
+                                } else ""
                                 Text(
-                                    text = "Scorekeeper · v${BuildConfig.VERSION_NAME}",
+                                    text = "Scorekeeper · v${BuildConfig.VERSION_NAME}$roleBadge",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
 
-                        // Single Clean Settings, Sync & Vault Gear Button
+                        // v28.0.0 Major Wave 5: Sub-10ms ⌘ Quick-Jump Spotlight + Clean Settings Gear
                         val watchOutdatedBadge = state.pairedWatchVersion.isNotBlank() &&
                             AppUpdater.isRemoteVersionNewer(BuildConfig.VERSION_NAME, state.pairedWatchVersion)
                         val hasUpdateAttention = latestRelease?.isNewer == true || watchOutdatedBadge
-                        Box {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             HeaderCircleButton(
-                                icon = Icons.Rounded.Settings,
-                                contentDescription = "Settings, Autopilot, Updates & Vault",
-                                active = hasUpdateAttention,
+                                icon = Icons.Rounded.Search,
+                                contentDescription = "⌘ Quick-Jump Spotlight Search & Role Workspace",
+                                active = state.workspaceRoleProfile != WorkspaceRoleProfile.ALL_TOOLS,
                                 onClick = {
                                     tap()
-                                    if (hasUpdateAttention) {
-                                        settingsTab = "updates"
-                                    }
-                                    showSettingsSheet = true
+                                    showQuickJumpSheet = true
                                 },
                             )
-                            if (hasUpdateAttention) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(Gold400),
+                            Box {
+                                HeaderCircleButton(
+                                    icon = Icons.Rounded.Settings,
+                                    contentDescription = "Settings, Autopilot, Updates & Vault",
+                                    active = hasUpdateAttention,
+                                    onClick = {
+                                        tap()
+                                        if (hasUpdateAttention) {
+                                            settingsTab = "updates"
+                                        }
+                                        showSettingsSheet = true
+                                    },
                                 )
+                                if (hasUpdateAttention) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(Gold400),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1087,17 +1114,80 @@ fun DiamondApp(
         }
     }
 
+    if (showQuickJumpSheet) {
+        UniversalQuickJumpSheet(
+            teams = state.teams,
+            games = state.games,
+            passportVisits = state.ballparkPassportVisits,
+            meritRecords = state.meritBadgeRecords,
+            activeRoleProfile = state.workspaceRoleProfile,
+            onSelectRoleProfile = { vm.setWorkspaceRoleProfile(it) },
+            onTriggerResult = { item ->
+                showQuickJumpSheet = false
+                when {
+                    item.actionKey == "OPEN_TAB:LIVE" -> vm.selectTab(DiamondTab.LIVE)
+                    item.actionKey == "OPEN_TAB:SCOREBOOK" -> vm.selectTab(DiamondTab.SCOREBOOK)
+                    item.actionKey == "OPEN_TAB:NEW_GAME" -> vm.selectTab(DiamondTab.NEW_GAME)
+                    item.actionKey == "OPEN_TAB:TEAMS" -> vm.selectTab(DiamondTab.TEAMS)
+                    item.actionKey == "OPEN_TAB:PRO_HUB" -> {
+                        vm.loadProSchedule()
+                        vm.selectTab(DiamondTab.PRO_HUB)
+                    }
+                    item.actionKey == "TOGGLE_PRESSBOX" -> {
+                        vm.togglePressBoxThreePaneDesk(true)
+                        vm.selectTab(DiamondTab.LIVE)
+                    }
+                    item.actionKey.startsWith("SCORING_MODE:") -> {
+                        vm.setScoringMode(item.actionKey.substringAfter(":"))
+                        vm.selectTab(DiamondTab.LIVE)
+                    }
+                    item.actionKey == "TOGGLE_STADIUM_TV" -> vm.toggleLocalStadiumTvServer()
+                    item.actionKey == "OPEN_AUTO_AUDIO" -> showAutoAudioHubSheet = true
+                    item.actionKey == "OPEN_VAULT" -> showVaultBackupSheet = true
+                    item.actionKey == "OPEN_RULEBOOK" -> vm.handleLauncherShortcut("rules")
+                    item.actionKey.startsWith("OPEN_SCOREBOOK:") -> {
+                        vm.selectGame(item.actionKey.substringAfter(":"), DiamondTab.SCOREBOOK)
+                    }
+                    item.actionKey.startsWith("OPEN_LIVE:") -> {
+                        vm.selectGame(item.actionKey.substringAfter(":"), DiamondTab.LIVE)
+                    }
+                }
+            },
+            onDismiss = { showQuickJumpSheet = false },
+        )
+    }
+
+    if (showAutoAudioHubSheet) {
+        AndroidAutoAudioHubSheet(
+            games = state.games,
+            pitchRules = state.pitchRules,
+            proGames = state.scheduledProGames,
+            favoriteMlbIds = state.favoriteMlbIds,
+            onSpeakBriefing = { trk ->
+                BallparkAudioController.speak(context, trk.spokenScript)
+                vm.showToast("🔊 Playing Drive-Home Audio: ${trk.title}")
+            },
+            onStopAudio = { BallparkAudioController.stopSpeaking() },
+            onDismiss = { showAutoAudioHubSheet = false },
+        )
+    }
+
     if (showVaultBackupSheet) {
         VaultBackupSheet(
             teamsCount = state.teams.size,
             gamesCount = state.games.size,
+            hasActiveGame = state.activeGame != null,
             lastCompactionNote = state.lastVaultCompactionNote,
-            onExportToUri = { uri ->
-                vm.exportFullVaultToUri(uri)
+            onExportToUri = { uri, pass ->
+                vm.exportFullVaultToUri(uri, pass)
                 showVaultBackupSheet = false
             },
-            onShareVaultFile = {
-                vm.shareFullVaultFile()
+            onShareVaultFile = { pass ->
+                vm.shareFullVaultFile(pass)
+                showVaultBackupSheet = false
+            },
+            onShareActiveGameDelta = { pass ->
+                vm.shareActiveGameDeltaFile(pass)
                 showVaultBackupSheet = false
             },
             onRestoreVault = { bundle, replaceAll ->
@@ -1202,6 +1292,25 @@ fun DiamondApp(
                 Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Share Stadium MVP Highlight Card (.PNG)")
+            }
+
+            OutlinedButton(
+                enabled = !exportingPostGameStoryMp4,
+                onClick = {
+                    exportingPostGameStoryMp4 = true
+                    vm.showToast("Rendering 20-second Animated Game Story (.MP4)...")
+                    scope.launch {
+                        val res = AnimatedGameStoryMp4Exporter.generateAndShareGameStoryMp4(context, report.game)
+                        exportingPostGameStoryMp4 = false
+                        res.onFailure { vm.showToast("Story MP4 error: ${it.message}") }
+                    }
+                },
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Rounded.Movie, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (exportingPostGameStoryMp4) "Rendering Animated Story .MP4..." else "Share Animated Game Story Video (.MP4)")
             }
 
             if (report.pitcherRestAlerts.isNotEmpty()) {

@@ -3041,3 +3041,97 @@ data class GameErrorArmAuditReport(
     val totalUnearnedRunsInGame: Int,
     val headlineSummary: String,
 )
+
+// =============================================================================
+// v28.0.0 MAJOR WAVE 5: PROGRESSIVE ROLE PROFILES, SUB-10MS QUICK-JUMP SEARCH,
+//                      ANIMATED .MP4 STORYBOARD & ANDROID AUTO AUDIO BRIEFINGS
+// =============================================================================
+
+object WorkspaceRoleProfile {
+    const val ALL_TOOLS = "all"
+    const val PARENT_SCORER = "parent_scorer"
+    const val YOUTH_TRAVEL_COACH = "youth_coach"
+    const val TOURNEY_DIRECTOR = "tourney_director"
+    const val UMPIRE_CREW = "umpire_crew"
+    const val BROADCAST_BOOTH = "broadcast_booth"
+    const val PRO_FAN = "pro_fan"
+
+    val ALL_PROFILES: List<Triple<String, String, String>> = listOf(
+        Triple(ALL_TOOLS, "All Tools", "Complete Diamond Scorekeeper suite across youth, travel, tournament & Pro Hub"),
+        Triple(PARENT_SCORER, "Quick Parent Scorer", "Streamlined live pitch/play scoring, Grandparent roster card & BAND recaps"),
+        Triple(YOUTH_TRAVEL_COACH, "Youth / Travel Coach", "Lineup optimizer, Pitch Smart rest, Hitter Lab, Wristbands & CCMA First-Aid"),
+        Triple(TOURNEY_DIRECTOR, "Tournament Director", "Pool tiebreakers, Championship brackets, Time/Mercy clocks & multi-game ops"),
+        Triple(UMPIRE_CREW, "Umpire Crew", "Sunlight backstop clicker, Pixel Watch 4 standalone indicator & rulebook solver"),
+        Triple(BROADCAST_BOOTH, "Broadcast Booth", "Scorebug Cam, 2-Cam Hotspot Switcher, Stadium TV :8088, PA/Organ DJ & 30s MP4"),
+        Triple(PRO_FAN, "Pro Baseball Fan", "Keystone PA Phillies/Pirates filter, 2x2 Quad-Box, Farm Watch & Ballpark Passport"),
+    )
+
+    fun normalize(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        PARENT_SCORER -> PARENT_SCORER
+        YOUTH_TRAVEL_COACH -> YOUTH_TRAVEL_COACH
+        TOURNEY_DIRECTOR -> TOURNEY_DIRECTOR
+        UMPIRE_CREW -> UMPIRE_CREW
+        BROADCAST_BOOTH -> BROADCAST_BOOTH
+        PRO_FAN -> PRO_FAN
+        else -> ALL_TOOLS
+    }
+
+    fun labelFor(profile: String): String =
+        ALL_PROFILES.firstOrNull { it.first == normalize(profile) }?.second ?: "All Tools"
+}
+
+data class QuickJumpResultItem(
+    val id: String,
+    val category: String, // "TOOL" | "CLUB" | "ATHLETE" | "GAME" | "RULE" | "PASSPORT" | "MERIT"
+    val title: String,
+    val subtitle: String,
+    val actionKey: String, // e.g., "OPEN_TAB:LIVE", "OPEN_GAME:id", "OPEN_CLUB:id", "OPEN_RULEBOOK", "TOGGLE_PRESSBOX", "OPEN_VAULT", "OPEN_AUTO_AUDIO"
+    val targetId: String = "",
+    val roleTags: Set<String> = emptySet(),
+)
+
+data class AnimatedStorySprayArc(
+    val inningLabel: String,
+    val batterLabel: String,
+    val playCode: String, // "1B" | "2B" | "3B" | "HR"
+    val summary: String,
+    val endNormX: Float, // 0f..1f across diamond field canvas
+    val endNormY: Float, // 0f..1f from outfield fence (top) to home plate (bottom)
+    val isHomeRun: Boolean,
+)
+
+data class AnimatedGameStorySpec(
+    val gameId: String,
+    val headlineScore: String,
+    val subHeadline: String,
+    val awayShort: String,
+    val awayName: String,
+    val awayColorHex: String,
+    val awayRuns: Int,
+    val awayHits: Int,
+    val awayErrors: Int,
+    val homeShort: String,
+    val homeName: String,
+    val homeColorHex: String,
+    val homeRuns: Int,
+    val homeHits: Int,
+    val homeErrors: Int,
+    val inningNumbers: List<Int>,
+    val awayInningRuns: List<String>,
+    val homeInningRuns: List<String>,
+    val winProbCurveHomePct: List<Int>,
+    val biggestMomentumCallout: String,
+    val sprayArcs: List<AnimatedStorySprayArc>,
+    val mvpHeadline: String,
+    val mvpStatLine: String,
+    val armCareHeadline: String,
+)
+
+data class AutoAudioBriefingTrack(
+    val mediaId: String,
+    val folderId: String, // "folder_youth_recaps" | "folder_pro_briefings" | "folder_arm_care"
+    val title: String,
+    val subtitle: String,
+    val spokenScript: String,
+    val durationEstimateSec: Int,
+)

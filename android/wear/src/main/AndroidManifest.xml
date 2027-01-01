@@ -96,5 +96,23 @@
                 android:value="300" />
         </service>
 
+        <!-- v28.0.0 Major Wave 5: Watch Face Complication #2 (Next Open Practice Date & Starred Phillies/Pirates Score) -->
+        <service
+            android:name=".DiamondScheduleProComplicationService"
+            android:exported="true"
+            android:label="Diamond Open Practice &amp; Pro Score"
+            android:icon="@drawable/ic_launcher_monochrome"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter>
+                <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+            </intent-filter>
+            <meta-data
+                android:name="android.support.wearable.complications.SUPPORTED_TYPES"
+                android:value="SHORT_TEXT,LONG_TEXT" />
+            <meta-data
+                android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
+                android:value="600" />
+        </service>
+
     </application>
 </manifest>

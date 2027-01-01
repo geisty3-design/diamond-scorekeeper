@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,15 +31,20 @@ import com.chadgeist.diamondscorekeeper.util.DecodedVaultBundle
 import com.chadgeist.diamondscorekeeper.util.VaultBackupManager
 
 /**
- * v18.0.0 (Wave 1): 1-Tap Full-Vault Backup & Restore Sheet (`.dskbackup`).
+ * v18.0.0 → v28.0.0 (Major Wave 5):
+ * - 1-Tap Full-Vault Backup & Restore Sheet (`.dskbackup`)
+ * - Optional Hardware-Backed `AES-256-GCM` Passphrase Encryption (`PBKDF2-HMAC-SHA256`, 120k rounds)
+ * - `<50 KB` Incremental Post-Game Delta Snapshot (`.dskdelta`) Exporter!
  */
 @Composable
 fun VaultBackupSheet(
     teamsCount: Int,
     gamesCount: Int,
+    hasActiveGame: Boolean = false,
     lastCompactionNote: String = "",
-    onExportToUri: (android.net.Uri) -> Unit,
-    onShareVaultFile: () -> Unit,
+    onExportToUri: (android.net.Uri, String) -> Unit,
+    onShareVaultFile: (String) -> Unit,
+    onShareActiveGameDelta: (String) -> Unit = {},
     onRestoreVault: (bundle: DecodedVaultBundle, replaceEntireVault: Boolean) -> Unit,
     onCompactArchive: () -> Unit = {},
     onToast: (String) -> Unit,
@@ -46,38 +52,71 @@ fun VaultBackupSheet(
 ) {
     val context = LocalContext.current
     var restoreMode by remember { mutableStateOf("merge") } // "merge" | "replace"
+    var vaultPassphrase by remember { mutableStateOf("") }
 
     val saveDocLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
-        if (uri != null) onExportToUri(uri)
+        if (uri != null) onExportToUri(uri, vaultPassphrase.trim())
     }
 
     val openDocLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            VaultBackupManager.readVaultFromUri(context, uri)
+            VaultBackupManager.readVaultFromUri(context, uri, vaultPassphrase.trim())
                 .onSuccess { bundle ->
-                    onRestoreVault(bundle, restoreMode == "replace")
+                    onRestoreVault(bundle, restoreMode == "replace" && !bundle.isDeltaSnapshot)
                 }
                 .onFailure { onToast("Restore failed: ${it.message}") }
         }
     }
 
     ProBottomSheet(
-        title = "Full-Vault Backup & Restore (.dskbackup)",
-        subtitle = "1-tap snapshot of all Clubs ($teamsCount), Scored Games ($gamesCount), Passport Stamps, Ledger & Clinic Logs.",
+        title = "Encrypted Vault & <50 KB Delta Backups",
+        subtitle = "All Clubs ($teamsCount), Scored Games ($gamesCount), Passport Stamps & Ledger • Optional AES-256-GCM Lock",
         onDismiss = onDismiss,
     ) {
+        // Optional AES-256-GCM Passphrase Field (applies to Export, Delta & Encrypted Restore)
+        TonalListTile {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Optional AES-256-GCM Passphrase Lock",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    StatusCapsule(
+                        text = if (vaultPassphrase.isNotBlank()) "🔒 AES-256-GCM ON" else "PLAIN .DSKBACKUP",
+                        containerColor = if (vaultPassphrase.isNotBlank()) BallEmerald else Gold400,
+                        contentColor = Turf950,
+                    )
+                }
+                Text(
+                    text = "Leave blank for standard plain JSON backups (compatible with Web Companion drag-and-drop), or enter a passphrase to encrypt/decrypt with PBKDF2-HMAC-SHA256 + AES-256-GCM.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ModernTextField(
+                    value = vaultPassphrase,
+                    onValueChange = { vaultPassphrase = it },
+                    label = "Passphrase (optional for export; required to unlock encrypted files)",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
         TonalListTile {
             Text(
-                text = "1. Export Full SQLite Vault",
+                text = "1. Export Full SQLite Vault (.dskbackup)",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.ExtraBold,
             )
             Text(
-                text = "Saves every organization, roster, headshot link, play-by-play game, Pitch Smart tier, Ballpark Passport visit, expense entry, and skill log into one portable .dskbackup file.",
+                text = "Saves every club, roster, play-by-play game, Pitch Smart tier, Ballpark Passport visit, expense entry, and skill log into one portable .dskbackup file (private CCMA First-Aid notes stay on-device by default).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -86,19 +125,30 @@ fun VaultBackupSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 ExpressivePrimaryButton(
-                    text = "Save to Files / Drive",
-                    icon = Icons.Rounded.CloudDownload,
+                    text = if (vaultPassphrase.isNotBlank()) "Save AES-256 Vault" else "Save to Files / Drive",
+                    icon = if (vaultPassphrase.isNotBlank()) Icons.Rounded.Lock else Icons.Rounded.CloudDownload,
                     modifier = Modifier.weight(1f),
                     onClick = {
-                        saveDocLauncher.launch("DiamondScorekeeper_Vault_${ScoreEngine.todayIso()}.dskbackup")
+                        val encTag = if (vaultPassphrase.isNotBlank()) "_AES256" else ""
+                        saveDocLauncher.launch("DiamondScorekeeper_Vault${encTag}_${ScoreEngine.todayIso()}.dskbackup")
                     },
                 )
                 SmallActionPill(
-                    text = "Share File",
+                    text = "Share",
                     icon = Icons.Rounded.Share,
                     containerColor = Gold400,
                     contentColor = Turf950,
-                    onClick = onShareVaultFile,
+                    onClick = { onShareVaultFile(vaultPassphrase.trim()) },
+                )
+            }
+            if (hasActiveGame) {
+                ExpressivePrimaryButton(
+                    text = "Share <50 KB Active-Game Delta (.dskdelta)",
+                    icon = Icons.Rounded.Bolt,
+                    containerColor = BallEmerald,
+                    contentColor = Turf950,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { onShareActiveGameDelta(vaultPassphrase.trim()) },
                 )
             }
         }
@@ -106,7 +156,7 @@ fun VaultBackupSheet(
         TonalListTile {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "2. Restore or Merge from .dskbackup",
+                    text = "2. Restore or Merge (.dskbackup or .dskdelta)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.ExtraBold,
                 )
@@ -120,15 +170,15 @@ fun VaultBackupSheet(
                 )
                 Text(
                     text = if (restoreMode == "merge") {
-                        "Smart Merge keeps all current clubs & games on this Pixel and adds/updates records from the backup file."
+                        "Smart Merge keeps all current clubs & games on this Pixel and merges plain, AES-256-GCM encrypted, or <50 KB .dskdelta snapshots."
                     } else {
-                        "Full Vault Replace wipes current local clubs & games and restores an exact mirror of the selected .dskbackup file."
+                        "Full Vault Replace wipes current local clubs & games and restores an exact mirror of the selected .dskbackup file (.dskdelta files always merge safely)."
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 ExpressivePrimaryButton(
-                    text = "Choose .dskbackup File to Restore",
+                    text = "Choose .dskbackup or .dskdelta File",
                     icon = Icons.Rounded.CloudUpload,
                     containerColor = BallEmerald,
                     contentColor = Turf950,
@@ -148,7 +198,7 @@ fun VaultBackupSheet(
                     fontWeight = FontWeight.ExtraBold,
                 )
                 Text(
-                    text = "Prunes dead undo/redo branches on finalized games, strips redundant default JSON keys with 100% lossless play-by-play fidelity, and runs SQLite B-Tree index & WAL optimization. Tip: Drop any .dskbackup file onto the Desktop Web Companion (github.io) to browse multi-year archives & print wide-format scorebooks!",
+                    text = "Prunes dead undo/redo branches on finalized games, strips redundant default JSON keys with 100% lossless play-by-play fidelity, and runs SQLite B-Tree index & WAL optimization.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

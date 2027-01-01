@@ -25,8 +25,9 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 
 /**
- * Quick-Glance Live Ballpark Scoreboard Tile for Pixel Watch 4.
- * Swipe once from your watch face to check score, count, and pitch count, or tap to open the wrist scorepad!
+ * v28.0.0 Major Wave 5 — Pixel Watch 4 Live Tile 2.0:
+ * Displays Active Score + B-S-O + Pitch Smart Arm Gauge + Untethered Queue Status +
+ * Starred Phillies/Pirates Live Score & Protected-Day-Safe Next Open Practice Date!
  */
 class DiamondWearTileService : TileService() {
 
@@ -73,25 +74,39 @@ class DiamondWearTileService : TileService() {
                     .setCorner(Corner.Builder().setRadius(dp(999f)).build())
                     .build()
             )
-            .setPadding(Padding.Builder().setAll(dp(16f)).build())
+            .setPadding(Padding.Builder().setAll(dp(14f)).build())
             .build()
 
         val statusLine = when {
-            !st.hasActiveGame -> "DIAMOND WATCH"
+            !st.hasActiveGame -> if (st.standaloneMode) "⌚ UNTETHERED READY" else "DIAMOND WATCH 2.0"
             st.isOver -> "FINAL"
-            else -> "${if (st.half == "top") "▲" else "▼"}${st.inning} • ${st.outs} OUT • ${st.balls}-${st.strikes}"
+            else -> {
+                val qTag = if (st.pendingOfflineEventsCount > 0) " • ⌚+${st.pendingOfflineEventsCount}" else ""
+                "${if (st.half == "top") "▲" else "▼"}${st.inning} • ${st.outs} OUT • ${st.balls}-${st.strikes}$qTag"
+            }
         }
 
         val scoreLine = if (st.hasActiveGame) {
             "${st.awayShort} ${st.awayRuns} — ${st.homeRuns} ${st.homeShort}"
         } else {
-            "Tap to Score"
+            st.featuredProSummary.ifBlank { "Tap to Score" }
         }
 
-        val subLine = if (st.hasActiveGame) {
-            "${st.pitches}P (${st.pitchAlert.ifBlank { "Live" }})"
+        val pitchColor = when (st.pitchLevel) {
+            "danger" -> 0xFFEF4444.toInt()
+            "warn" -> 0xFFF59E0B.toInt()
+            else -> 0xFF6EE7B7.toInt()
+        }
+        val armLine = if (st.hasActiveGame) {
+            "${st.pitches}/${st.maxPitches}P (${st.pitchAlert.ifBlank { "OK" }})"
         } else {
-            "Synced w/ Pixel 10"
+            "Untethered Wrist Scorer Ready"
+        }
+
+        val footerLine = when {
+            st.hasActiveGame && st.featuredProSummary.isNotBlank() -> st.featuredProSummary
+            st.nextOpenPracticeIso.isNotBlank() -> "Open Day: ${st.nextOpenPracticeIso}"
+            else -> "Synced w/ Pixel 10 Pro XL"
         }
 
         val col = Column.Builder()
@@ -102,34 +117,47 @@ class DiamondWearTileService : TileService() {
                     .setText(statusLine)
                     .setFontStyle(
                         FontStyle.Builder()
-                            .setSize(sp(11f))
+                            .setSize(sp(10.5f))
                             .setWeight(LayoutElementBuilders.FONT_WEIGHT_BOLD)
                             .setColor(argb(0xFFF3BE58.toInt()))
                             .build()
                     )
                     .build()
             )
-            .addContent(Spacer.Builder().setHeight(dp(6f)).build())
+            .addContent(Spacer.Builder().setHeight(dp(4f)).build())
             .addContent(
                 Text.Builder()
                     .setText(scoreLine)
                     .setFontStyle(
                         FontStyle.Builder()
-                            .setSize(sp(20f))
+                            .setSize(sp(18.5f))
                             .setWeight(LayoutElementBuilders.FONT_WEIGHT_BOLD)
                             .setColor(argb(0xFFFFFFFF.toInt()))
                             .build()
                     )
                     .build()
             )
-            .addContent(Spacer.Builder().setHeight(dp(6f)).build())
+            .addContent(Spacer.Builder().setHeight(dp(4f)).build())
             .addContent(
                 Text.Builder()
-                    .setText(subLine)
+                    .setText(armLine)
                     .setFontStyle(
                         FontStyle.Builder()
-                            .setSize(sp(12f))
-                            .setColor(argb(0xFF6EE7B7.toInt()))
+                            .setSize(sp(11.5f))
+                            .setWeight(LayoutElementBuilders.FONT_WEIGHT_BOLD)
+                            .setColor(argb(pitchColor))
+                            .build()
+                    )
+                    .build()
+            )
+            .addContent(Spacer.Builder().setHeight(dp(3f)).build())
+            .addContent(
+                Text.Builder()
+                    .setText(footerLine)
+                    .setFontStyle(
+                        FontStyle.Builder()
+                            .setSize(sp(10f))
+                            .setColor(argb(0xFFA7C7B8.toInt()))
                             .build()
                     )
                     .build()
@@ -147,6 +175,6 @@ class DiamondWearTileService : TileService() {
     }
 
     companion object {
-        private const val RES_VER = "1"
+        private const val RES_VER = "2"
     }
 }

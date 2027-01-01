@@ -5,8 +5,8 @@ import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
 import com.chadgeist.diamondscorekeeper.domain.GameModel
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
@@ -38,6 +38,35 @@ object LocalStadiumTvServer {
 
     @Volatile
     var activeBroadcastSkin: String = BroadcastScorebugSkin.EMERALD_CLASSIC
+
+    // v28.0.0 Major Wave 5: Offline Local Hotspot 2-Camera Dugout Switcher (Angle 1 Dugout + Angle 2 Backstop)
+    private val latestCam2JpegRef = AtomicReference<ByteArray?>(null)
+
+    @Volatile
+    var latestCam2FrameEpochMs: Long = 0L
+        private set
+
+    @Volatile
+    var cam2HighlightTriggerSeq: Int = 0
+        private set
+
+    @Volatile
+    var cam2HighlightTriggerLabel: String = ""
+        private set
+
+    fun peekLatestCam2Jpeg(): ByteArray? {
+        val ageMs = System.currentTimeMillis() - latestCam2FrameEpochMs
+        return if (ageMs in 0..12_000L) latestCam2JpegRef.get() else null
+    }
+
+    fun isCam2Connected(): Boolean =
+        latestCam2JpegRef.get() != null && (System.currentTimeMillis() - latestCam2FrameEpochMs) in 0..12_000L
+
+    fun triggerSyncedCam2Highlight(label: String): Int {
+        cam2HighlightTriggerSeq += 1
+        cam2HighlightTriggerLabel = label
+        return cam2HighlightTriggerSeq
+    }
 
     private val latestJsonRef = AtomicReference(buildIdleJson())
     private var acceptThread: Thread? = null
@@ -209,23 +238,93 @@ object LocalStadiumTvServer {
         return urls.toList()
     }
 
+    private fun readAsciiLine(ins: BufferedInputStream): String {
+        val baos = ByteArrayOutputStream(128)
+        while (true) {
+            val b = ins.read()
+            if (b < 0) break
+            if (b == '\n'.code) break
+            if (b != '\r'.code) baos.write(b)
+            if (baos.size() > 8192) break
+        }
+        return baos.toString("UTF-8")
+    }
+
     private fun handleClient(socket: Socket) {
         socket.use { client ->
             client.soTimeout = 4000
-            val reader = BufferedReader(InputStreamReader(client.getInputStream(), Charsets.UTF_8))
-            val requestLine = reader.readLine().orEmpty()
-            val path = requestLine.split(" ").getOrNull(1)?.substringBefore("?").orEmpty()
+            val ins = BufferedInputStream(client.getInputStream())
+            val requestLine = readAsciiLine(ins)
+            val parts = requestLine.split(" ")
+            val method = parts.getOrNull(0)?.uppercase().orEmpty()
+            val path = parts.getOrNull(1)?.substringBefore("?").orEmpty()
 
-            val (status, contentType, bodyBytes) = when (path) {
-                "/api/live" -> Triple(
+            var contentLength = 0
+            while (true) {
+                val hdr = readAsciiLine(ins)
+                if (hdr.isEmpty()) break
+                if (hdr.startsWith("Content-Length:", ignoreCase = true)) {
+                    contentLength = hdr.substringAfter(":").trim().toIntOrNull()?.coerceIn(0, 2_500_000) ?: 0
+                }
+            }
+
+            val reqBody = if (contentLength > 0) {
+                val buf = ByteArray(contentLength)
+                var readTotal = 0
+                while (readTotal < contentLength) {
+                    val r = ins.read(buf, readTotal, contentLength - readTotal)
+                    if (r <= 0) break
+                    readTotal += r
+                }
+                if (readTotal == contentLength) buf else buf.copyOf(readTotal)
+            } else ByteArray(0)
+
+            val (status, contentType, bodyBytes) = when {
+                path == "/api/live" -> Triple(
                     "200 OK",
                     "application/json; charset=utf-8",
                     latestJsonRef.get().toByteArray(Charsets.UTF_8),
                 )
-                "/health" -> Triple(
+                path == "/cam2" -> Triple(
+                    "200 OK",
+                    "text/html; charset=utf-8",
+                    BACKSTOP_CAM2_HTML.toByteArray(Charsets.UTF_8),
+                )
+                path == "/api/cam2/frame" && method == "POST" -> {
+                    if (reqBody.size > 256) {
+                        latestCam2JpegRef.set(reqBody)
+                        latestCam2FrameEpochMs = System.currentTimeMillis()
+                    }
+                    val resp = JSONObject()
+                        .put("ok", true)
+                        .put("bytes", reqBody.size)
+                        .put("clipSeq", cam2HighlightTriggerSeq)
+                        .put("clipLabel", cam2HighlightTriggerLabel)
+                        .toString()
+                    Triple("200 OK", "application/json; charset=utf-8", resp.toByteArray(Charsets.UTF_8))
+                }
+                path == "/api/cam2/latest.jpg" -> {
+                    val jpg = peekLatestCam2Jpeg()
+                    if (jpg != null) {
+                        Triple("200 OK", "image/jpeg", jpg)
+                    } else {
+                        Triple("204 No Content", "text/plain; charset=utf-8", ByteArray(0))
+                    }
+                }
+                path == "/api/cam2/status" -> {
+                    val stJson = JSONObject()
+                        .put("ok", true)
+                        .put("connected", isCam2Connected())
+                        .put("lastFrameMs", latestCam2FrameEpochMs)
+                        .put("clipSeq", cam2HighlightTriggerSeq)
+                        .put("clipLabel", cam2HighlightTriggerLabel)
+                        .toString()
+                    Triple("200 OK", "application/json; charset=utf-8", stJson.toByteArray(Charsets.UTF_8))
+                }
+                path == "/health" -> Triple(
                     "200 OK",
                     "application/json; charset=utf-8",
-                    """{"ok":true,"app":"Diamond Scorekeeper","mode":"local-stadium-tv"}""".toByteArray(Charsets.UTF_8),
+                    """{"ok":true,"app":"Diamond Scorekeeper","mode":"local-stadium-tv-2cam"}""".toByteArray(Charsets.UTF_8),
                 )
                 else -> Triple(
                     "200 OK",
@@ -473,6 +572,84 @@ async function poll(){
 }
 poll();
 setInterval(poll,1200);
+</script>
+</body>
+</html>
+""".trimIndent()
+
+    private val BACKSTOP_CAM2_HTML = """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
+<title>Diamond Scorekeeper • Angle 2 Backstop Camera</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #040D09; color: #fff; font-family: system-ui, sans-serif; height: 100vh; display: flex; flex-direction: column; }
+  .bar { padding: 12px 16px; background: #0B2319; border-bottom: 2px solid #F3BE58; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .badge { background: #22C55E; color: #05160E; font-weight: 900; padding: 5px 12px; border-radius: 999px; font-size: 0.85rem; }
+  .btn { background: #F3BE58; color: #071912; border: none; font-weight: 900; padding: 8px 16px; border-radius: 999px; cursor: pointer; }
+  .stage { flex: 1; position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #000; }
+  video { width: 100%; height: 100%; object-fit: cover; }
+  .tally { position: absolute; bottom: 16px; left: 16px; right: 16px; background: rgba(7,22,16,0.86); border: 1.5px solid #F3BE58; border-radius: 16px; padding: 10px 14px; font-weight: 800; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <div>
+      <span class="badge" id="statusBadge">ANGLE 2 • BACKSTOP CAM</span>
+      <span id="fpsLabel" style="margin-left:8px;color:#AED4C1;font-size:0.85rem;font-weight:700;">Tap Start Camera</span>
+    </div>
+    <button class="btn" id="startBtn" onclick="startBackstopStream()">▶ Start Backstop Feed</button>
+  </div>
+  <div class="stage">
+    <video id="vid" autoplay playsinline muted></video>
+    <canvas id="cap" width="640" height="360" style="display:none;"></canvas>
+    <div class="tally" id="tallyBox">Offline Local Hotspot 2-Cam Switcher • Zero cell data required. Mount on backstop fence and tap Start.</div>
+  </div>
+<script>
+let streaming = false;
+let lastClipSeq = 0;
+async function startBackstopStream() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 960 }, height: { ideal: 540 } },
+      audio: false
+    });
+    const vid = document.getElementById('vid');
+    vid.srcObject = stream;
+    document.getElementById('startBtn').textContent = '● STREAMING TO DUGOUT';
+    document.getElementById('statusBadge').textContent = '● ON AIR (CAM 2)';
+    streaming = true;
+    pumpFrames();
+  } catch (e) {
+    document.getElementById('tallyBox').textContent = 'Camera permission note: ' + e.message + ' (On non-HTTPS LAN IPs, allow camera or enable insecure origins treated as secure in Chrome flags, or use Dugout Wi-Fi preview).';
+  }
+}
+async function pumpFrames() {
+  const vid = document.getElementById('vid');
+  const cap = document.getElementById('cap');
+  const ctx = cap.getContext('2d');
+  while (streaming) {
+    if (vid.readyState >= 2) {
+      ctx.drawImage(vid, 0, 0, cap.width, cap.height);
+      const blob = await new Promise(r => cap.toBlob(r, 'image/jpeg', 0.56));
+      if (blob) {
+        try {
+          const res = await fetch('/api/cam2/frame', { method: 'POST', body: blob });
+          const j = await res.json();
+          document.getElementById('fpsLabel').textContent = Math.round(blob.size / 1024) + ' KB/frame • Linked';
+          if (j.clipSeq && j.clipSeq !== lastClipSeq) {
+            lastClipSeq = j.clipSeq;
+            document.getElementById('tallyBox').textContent = '★ SYNCED HIGHLIGHT MARKED FROM DUGOUT (#' + j.clipSeq + '): ' + (j.clipLabel || 'Clip');
+          }
+        } catch (_) {}
+      }
+    }
+    await new Promise(r => setTimeout(r, 240));
+  }
+}
 </script>
 </body>
 </html>

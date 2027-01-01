@@ -363,10 +363,13 @@ private fun WristLivePitchPage(st: WearLiveState) {
                     },
                 )
                 WristSmallPill(
-                    label = if (st.standaloneMode) "⌚" else "⟳",
-                    modifier = Modifier.weight(0.65f),
+                    label = if (st.pendingOfflineEventsCount > 0) "⌚+${st.pendingOfflineEventsCount}" else if (st.standaloneMode) "⌚" else "⟳",
+                    bg = if (st.pendingOfflineEventsCount > 0) GoldAccent.copy(alpha = 0.28f) else TurfSurface,
+                    fg = if (st.pendingOfflineEventsCount > 0) GoldAccent else Color.White,
+                    modifier = Modifier.weight(0.78f),
                     onClick = {
                         WearStateStore.buzzTick(context)
+                        WearStateStore.flushPendingStandaloneQueueToPhone(context)
                         WearStateStore.requestSyncFromPhone(context)
                     },
                 )
@@ -440,7 +443,7 @@ private fun WristQuickOutcomesPage(st: WearLiveState) {
             }
         }
 
-        // Walks & Steal
+        // Walks, Error, Double Play & Steal
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 WristSmallPill(
@@ -458,6 +461,35 @@ private fun WristQuickOutcomesPage(st: WearLiveState) {
                     bg = GoldAccent.copy(alpha = 0.28f),
                     modifier = Modifier.weight(1.2f),
                     onClick = { WearStateStore.dispatchAction(context, "STEAL_LEAD") },
+                )
+            }
+        }
+
+        // v28.0.0 Untethered Full-Game Extras: Double Play, Error, Advance Runners & Pitcher Sub
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                WristSmallPill(
+                    label = "DP",
+                    bg = OutRed.copy(alpha = 0.25f),
+                    modifier = Modifier.weight(0.9f),
+                    onClick = { WearStateStore.dispatchAction(context, "QUICK_PLAY", "code", "DP") },
+                )
+                WristSmallPill(
+                    label = "ROE",
+                    modifier = Modifier.weight(0.95f),
+                    onClick = { WearStateStore.dispatchAction(context, "QUICK_PLAY", "code", "ROE") },
+                )
+                WristSmallPill(
+                    label = "WP/PB",
+                    modifier = Modifier.weight(1.05f),
+                    onClick = { WearStateStore.dispatchAction(context, "ADVANCE_RUNNERS") },
+                )
+                WristSmallPill(
+                    label = "New P",
+                    bg = GoldAccent.copy(alpha = 0.24f),
+                    fg = GoldAccent,
+                    modifier = Modifier.weight(1.1f),
+                    onClick = { WearStateStore.dispatchAction(context, "PITCHER_SUB") },
                 )
             }
         }
@@ -793,6 +825,20 @@ private fun WristModeSettingsPage(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = { WearStateStore.setStandaloneMode(context, true) },
             )
+        }
+        if (st.pendingOfflineEventsCount > 0) {
+            item {
+                WristActionButton(
+                    label = "⬆ Merge ${st.pendingOfflineEventsCount} Wrist Events to Pixel",
+                    bg = BallGreen,
+                    fg = TurfBg,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        WearStateStore.buzzTick(context)
+                        WearStateStore.flushPendingStandaloneQueueToPhone(context)
+                    },
+                )
+            }
         }
         if (st.standaloneMode) {
             item {
