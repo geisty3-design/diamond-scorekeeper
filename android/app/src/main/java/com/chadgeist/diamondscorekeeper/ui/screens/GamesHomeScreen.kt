@@ -338,6 +338,30 @@ fun GamesHomeScreen(
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 onClick = { showImportAndLimitsSheet = true },
             )
+            SmallActionPill(
+                text = "Complex & Affidavit",
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                onClick = { vm.openEpoch2Sheet("tourney") },
+            )
+            SmallActionPill(
+                text = "50-Rule & IQ Lab",
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                onClick = { vm.openEpoch2Sheet("academy") },
+            )
+            SmallActionPill(
+                text = "v29 Voice & Mesh",
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                onClick = { vm.openWave10StudioSheet("voice") },
+            )
+            SmallActionPill(
+                text = "Fastpitch Lab",
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                onClick = { vm.openFastpitchSuiteSheet("dpflex") },
+            )
         }
 
         if (state.coPilotJoinedCode.length == 6 || state.coPilotHostCode.length == 6) {

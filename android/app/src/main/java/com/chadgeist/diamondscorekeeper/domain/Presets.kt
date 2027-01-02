@@ -609,6 +609,36 @@ object Presets {
             ),
         ),
         RulePreset(
+            id = "sb-showcase-pool",
+            sport = "softball",
+            level = "hs",
+            name = "Showcase Pool Play — Bat Entire 14+ Roster (70m Drop-Dead, Free Defense)",
+            badge = "Showcase Pool 14+",
+            governingBody = "USA / USSSA Travel",
+            rules = GameRules(
+                innings = 7,
+                lineupMode = "continuous",
+                twoWayDH = false,
+                allowReEntry = true,
+                freeDefensiveSubs = true,
+                fourOutfielders = false,
+                runCapPerInning = 0,
+                uncappedFinalInning = true,
+                coachPitch = false,
+                allowWalks = true,
+                allowSteals = true,
+                droppedThirdStrike = true,
+                infieldFly = true,
+                courtesyRunner = true,
+                tiebreakerRunnerOn2nd = false,
+                mercyRules = listOf(MercyRule(3, 12), MercyRule(4, 10), MercyRule(5, 8)),
+                trackPitchLimits = false,
+                proRules = false,
+                noNewInningMin = 65,
+                dropDeadMin = 70,
+            ),
+        ),
+        RulePreset(
             id = "sb-nfhs-varsity",
             sport = "softball",
             level = "hs",
@@ -713,11 +743,13 @@ object Presets {
     val HIT_ZONES = listOf("LF", "LCF", "CF", "RCF", "RF", "3B", "SS", "2B", "1B", "P", "C")
 
     val BASEBALL_PITCH_TYPES = listOf("4SFB", "2SFB", "CUT", "SL", "SWP", "CB", "CH", "SPL")
-    val SOFTBALL_PITCH_TYPES = listOf("FAST", "RISE", "DROP", "SCREW", "CURVE", "CHANGE")
+    val SOFTBALL_PITCH_TYPES = listOf("FAST", "RISE", "DROP", "PEEL", "ROLLOVER", "SCREW", "CURVE", "CHANGE")
 
     val SHORT_GAME_STYLES = listOf(
-        "BOUNCE_SLAP" to "Bounce Slap",
-        "POWER_SLAP" to "Power Slap",
+        "SOFT_SLAP" to "Soft Slap",
+        "BOUNCE_SLAP" to "Chop / Bounce Slap",
+        "POWER_SLAP" to "Power Gap Slap",
+        "FAKE_BUNT_SLASH" to "Fake-Bunt Slash",
         "DRAG" to "Drag Bunt",
         "SLASH" to "Slash",
         "PUSH_BUNT" to "Push / Sac Bunt",

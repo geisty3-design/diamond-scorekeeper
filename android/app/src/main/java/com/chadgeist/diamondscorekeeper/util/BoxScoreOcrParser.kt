@@ -434,4 +434,242 @@ object BoxScoreOcrParser {
             events = events,
         )
     }
+
+    // =========================================================================
+    // v29.0.0 MAJOR WAVE 10.5: HANDWRITTEN PAPER SCOREBOOK SHEET RECONSTRUCTOR
+    // =========================================================================
+
+    data class HandwrittenScorebookBatterRow(
+        val slotNum: Int,
+        val number: String,
+        val name: String,
+        val pos: String,
+        val playTokens: List<String>,
+    )
+
+    data class HandwrittenScorebookSheetDraft(
+        val rows: List<HandwrittenScorebookBatterRow>,
+        val totalHitsDetected: Int,
+        val totalRunsEstimated: Int,
+        val rawTranscript: String,
+    )
+
+    private val PAPER_PLAY_REGEX = Regex(
+        "^(1B|2B|3B|HR|BB|IBB|HBP|K|KC|ꓘ|SAC|SF|FC|DP|ROE|D3K|[1-9]-[1-9](?:-[1-9])?|[FLP][1-9]|E[1-9]|3U)$",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val PAPER_POS_CODES = setOf("P", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF", "DH", "EH", "DP", "FLEX", "SF")
+
+    fun parseHandwrittenScorebookSheetLines(lines: List<String>): HandwrittenScorebookSheetDraft {
+        val parsedRows = mutableListOf<HandwrittenScorebookBatterRow>()
+
+        lines.forEach { raw ->
+            val clean = raw.replace("|", " ").replace(",", " ").replace("/", " ").trim()
+            if (clean.length < 3) return@forEach
+            val tokens = clean.split(Regex("\\s+")).filter { it.isNotBlank() }
+            if (tokens.size < 2) return@forEach
+            if (tokens.first().uppercase() in HEADER_WORDS) return@forEach
+
+            val playTokens = mutableListOf<String>()
+            val headerTokens = mutableListOf<String>()
+
+            tokens.forEachIndexed { idx, tok ->
+                val normTok = tok.trim('.', ';', ':').uppercase()
+                // After at least 1 name token is seen, capture paper diamond notation tokens
+                if (headerTokens.any { it.any(Char::isLetter) } && PAPER_PLAY_REGEX.matches(normTok) &&
+                    !(idx <= 2 && normTok in setOf("1B", "2B", "3B") && headerTokens.none { it.uppercase() in PAPER_POS_CODES } && tokens.drop(idx + 1).any { PAPER_PLAY_REGEX.matches(it.uppercase()) })
+                ) {
+                    playTokens.add(normTok)
+                } else if (playTokens.isEmpty()) {
+                    headerTokens.add(tok)
+                } else if (PAPER_PLAY_REGEX.matches(normTok)) {
+                    playTokens.add(normTok)
+                }
+            }
+
+            if (playTokens.isEmpty() || headerTokens.isEmpty()) return@forEach
+
+            var jersey = ""
+            var pos = ""
+            val nameParts = mutableListOf<String>()
+            headerTokens.forEach { ht ->
+                val stripped = ht.trimStart('#').trimEnd('.', ')')
+                val up = stripped.uppercase()
+                when {
+                    jersey.isBlank() && stripped.all(Char::isDigit) && stripped.length in 1..2 -> jersey = stripped
+                    pos.isBlank() && up in PAPER_POS_CODES && nameParts.isNotEmpty() -> pos = up
+                    stripped.any(Char::isLetter) && up !in HEADER_WORDS -> nameParts.add(stripped)
+                }
+            }
+            val playerName = nameParts.joinToString(" ").trim()
+            if (playerName.isBlank()) return@forEach
+
+            parsedRows.add(
+                HandwrittenScorebookBatterRow(
+                    slotNum = parsedRows.size + 1,
+                    number = jersey.ifBlank { "${parsedRows.size + 1}" },
+                    name = playerName,
+                    pos = pos.ifBlank { Presets.POSITIONS[parsedRows.size % 9].code },
+                    playTokens = playTokens,
+                )
+            )
+        }
+
+        val hits = parsedRows.sumOf { r -> r.playTokens.count { it in setOf("1B", "2B", "3B", "HR") } }
+        val hrs = parsedRows.sumOf { r -> r.playTokens.count { it == "HR" } }
+        val onBaseCount = parsedRows.sumOf { r -> r.playTokens.count { it in setOf("1B", "2B", "3B", "BB", "HBP") || it.startsWith("E") } }
+        val estRuns = hrs + (onBaseCount / 3)
+
+        return HandwrittenScorebookSheetDraft(
+            rows = parsedRows.take(16),
+            totalHitsDetected = hits,
+            totalRunsEstimated = estRuns,
+            rawTranscript = lines.joinToString("\n"),
+        )
+    }
+
+    /**
+     * Reconstructs a full playable/audited `GameModel` directly from handwritten paper scorebook
+     * diamond cells (`1B`, `2B`, `6-3`, `F8`, `K`, `BB`, `E6`, `HR`) in batting-order sequence!
+     */
+    fun reconstructHandwrittenPaperGameModel(
+        dateIso: String,
+        location: String,
+        myTeam: TeamModel,
+        myTeamIsHome: Boolean,
+        opponentName: String,
+        myRunsFinal: Int,
+        oppRunsFinal: Int,
+        draft: HandwrittenScorebookSheetDraft,
+    ): GameModel {
+        val preset = Presets.RULE_PRESETS.firstOrNull { it.sport == myTeam.sport && !it.rules.proRules }
+            ?: Presets.RULE_PRESETS.first()
+        val rules = preset.rules.copy(
+            lineupMode = "continuous",
+            seasonTag = "Paper Scorebook OCR",
+        )
+
+        val mySlots = if (draft.rows.isNotEmpty()) {
+            draft.rows.mapIndexed { idx, row ->
+                val matched = myTeam.players.find {
+                    it.number == row.number || it.name.equals(row.name, ignoreCase = true)
+                }
+                LineupSlot(
+                    playerId = matched?.id ?: "paper_b_${System.nanoTime()}_$idx",
+                    number = matched?.number ?: row.number,
+                    name = matched?.name ?: row.name,
+                    age = matched?.age ?: 12,
+                    bats = matched?.bats ?: "R",
+                    throwsHand = matched?.throwsHand ?: "R",
+                    primaryPos = matched?.primaryPos ?: row.pos,
+                    startPos = row.pos,
+                )
+            }
+        } else {
+            myTeam.players.take(9).mapIndexed { idx, pl ->
+                LineupSlot.fromPlayer(pl, Presets.POSITIONS[idx % 9].code)
+            }
+        }
+
+        val myDef = mutableMapOf<String, String>()
+        mySlots.take(9).forEachIndexed { idx, sl ->
+            val pCode = sl.startPos.takeIf { it in Presets.POSITIONS.map { p -> p.code } && !myDef.containsKey(it) }
+                ?: Presets.POSITIONS.firstOrNull { !myDef.containsKey(it.code) }?.code
+                ?: Presets.POSITIONS[idx % 9].code
+            myDef[pCode] = sl.playerId
+        }
+
+        val mySetup = GameSideSetup(
+            teamId = myTeam.id,
+            name = myTeam.name,
+            shortName = myTeam.shortName,
+            colorHex = myTeam.colorHex,
+            lineup = mySlots,
+            roster = (mySlots + myTeam.players.map { LineupSlot.fromPlayer(it) }).distinctBy { it.playerId },
+            defense = myDef,
+        )
+
+        val oppShort = opponentName.filter(Char::isLetterOrDigit).take(4).uppercase().ifBlank { "OPP" }
+        val oppSlots = (1..9).map { idx ->
+            LineupSlot("paper_opp_$idx", "$idx", "$oppShort Player $idx", 12, startPos = Presets.POSITIONS[idx - 1].code)
+        }
+        val oppSetup = GameSideSetup(
+            teamId = null,
+            name = opponentName.ifBlank { "Opponent" },
+            shortName = oppShort,
+            colorHex = "#1E3A8A",
+            lineup = oppSlots,
+            roster = oppSlots,
+            defense = oppSlots.associate { it.startPos to it.playerId },
+        )
+
+        val events = mutableListOf<GameEvent>()
+
+        fun mapTokenToEvent(tok: String): GameEvent = when {
+            tok == "1B" -> GameEvent(type = "PLAY", code = "1B", notation = "1B", batterTo = 1)
+            tok == "2B" -> GameEvent(type = "PLAY", code = "2B", notation = "2B", batterTo = 2)
+            tok == "3B" -> GameEvent(type = "PLAY", code = "3B", notation = "3B", batterTo = 3)
+            tok == "HR" -> GameEvent(type = "PLAY", code = "HR", notation = "HR", batterTo = 4)
+            tok == "BB" || tok == "IBB" -> GameEvent(type = "PLAY", code = tok, notation = tok, batterTo = 1)
+            tok == "HBP" -> GameEvent(type = "PLAY", code = "HBP", notation = "HBP", batterTo = 1)
+            tok == "K" -> GameEvent(type = "PLAY", code = "K", notation = "K", batterOut = true)
+            tok == "KC" || tok == "ꓘ" -> GameEvent(type = "PLAY", code = "KC", notation = "ꓘ", batterOut = true)
+            tok.startsWith("E") -> GameEvent(type = "PLAY", code = "ROE", notation = tok, batterTo = 1)
+            tok.startsWith("F") -> GameEvent(type = "PLAY", code = "FO", notation = tok, batterOut = true)
+            tok.startsWith("L") -> GameEvent(type = "PLAY", code = "LO", notation = tok, batterOut = true)
+            tok.startsWith("P") -> GameEvent(type = "PLAY", code = "PO", notation = tok, batterOut = true)
+            tok == "SAC" -> GameEvent(type = "PLAY", code = "SAC", notation = "SAC", batterOut = true)
+            tok == "SF" -> GameEvent(type = "PLAY", code = "SF", notation = "SF8", batterOut = true)
+            else -> GameEvent(type = "PLAY", code = "GO", notation = tok, batterOut = true)
+        }
+
+        fun emitHandwrittenColumns() {
+            val maxCols = draft.rows.maxOfOrNull { it.playTokens.size } ?: 0
+            for (col in 0 until maxCols) {
+                draft.rows.forEach { row ->
+                    val tok = row.playTokens.getOrNull(col)
+                    if (tok != null) {
+                        val ev = mapTokenToEvent(tok)
+                        events.add(ev)
+                        // Reset bases/outs cleanly inside reconstruction half so exact slot order & final runs align
+                        events.add(GameEvent(type = "OVERRIDE", overrideBases = emptyMap(), overrideOuts = 0))
+                    }
+                }
+            }
+        }
+
+        if (myTeamIsHome) {
+            if (oppRunsFinal > 0) events.add(GameEvent(type = "BOOTH_ADJUST", target = "AWAY_RUN", delta = oppRunsFinal))
+            events.add(GameEvent(type = "END_HALF"))
+            emitHandwrittenColumns()
+            // Align exact home score to official final runs
+            val preModel = GameModel(away = oppSetup, home = mySetup, rules = rules, events = events.toList())
+            val curHomeRuns = ScoreEngine.deriveGameState(preModel).home.runs
+            val diff = myRunsFinal - curHomeRuns
+            if (diff != 0) events.add(GameEvent(type = "BOOTH_ADJUST", target = "HOME_RUN", delta = diff))
+        } else {
+            emitHandwrittenColumns()
+            val preModel = GameModel(away = mySetup, home = oppSetup, rules = rules, events = events.toList())
+            val curAwayRuns = ScoreEngine.deriveGameState(preModel).away.runs
+            val diff = myRunsFinal - curAwayRuns
+            if (diff != 0) events.add(GameEvent(type = "BOOTH_ADJUST", target = "AWAY_RUN", delta = diff))
+            events.add(GameEvent(type = "END_HALF"))
+            if (oppRunsFinal > 0) events.add(GameEvent(type = "BOOTH_ADJUST", target = "HOME_RUN", delta = oppRunsFinal))
+        }
+        events.add(GameEvent(type = "END_GAME", note = "Paper Scorebook Reconstructed Final"))
+
+        return GameModel(
+            id = "g_paper_${System.currentTimeMillis()}",
+            sport = myTeam.sport,
+            presetId = preset.id,
+            rules = rules,
+            date = dateIso,
+            location = location,
+            status = "final",
+            away = if (myTeamIsHome) oppSetup else mySetup,
+            home = if (myTeamIsHome) mySetup else oppSetup,
+            events = events,
+        )
+    }
 }

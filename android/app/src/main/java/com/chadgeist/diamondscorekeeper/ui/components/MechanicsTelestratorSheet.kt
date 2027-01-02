@@ -49,6 +49,9 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Undo
 import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
+import com.chadgeist.diamondscorekeeper.util.MajorWave10Systems
+import com.chadgeist.diamondscorekeeper.util.NormJointPt
+import com.chadgeist.diamondscorekeeper.util.PoseSkeletonLandmarks
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -152,7 +155,11 @@ fun MechanicsTelestratorSheet(
     var playerA by remember { mutableStateOf<MediaPlayer?>(null) }
     var playerB by remember { mutableStateOf<MediaPlayer?>(null) }
 
-    var activeTool by remember { mutableStateOf("line") } // "line" | "circle" | "angle" | "free"
+    var activeTool by remember { mutableStateOf("line") } // "line" | "circle" | "angle" | "free" | "pose"
+    var poseOverlayEnabled by remember { mutableStateOf(false) }
+    var posePitcherPreset by remember { mutableStateOf(false) }
+    var poseLandmarks by remember { mutableStateOf(PoseSkeletonLandmarks.defaultAthleticStance(isPitcher = false)) }
+    var draggingJointIdx by remember { mutableIntStateOf(-1) }
     val palette = remember {
         listOf(
             Color(0xFFF3BE58) to "Gold",
@@ -282,6 +289,7 @@ fun MechanicsTelestratorSheet(
                             clipBUriStr = if (compareMode == "dual") clipBUri else "",
                             posBMs = posBMs,
                             shapes = shapes.toList(),
+                            poseSkeleton = if (poseOverlayEnabled) poseLandmarks else null,
                         )
                     }
                 },
@@ -428,8 +436,30 @@ fun MechanicsTelestratorSheet(
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(activeTool, strokeColor) {
-                        if (activeTool == "angle") {
+                    .pointerInput(activeTool, strokeColor, poseOverlayEnabled) {
+                        if (activeTool == "pose" && poseOverlayEnabled) {
+                            detectDragGestures(
+                                onDragStart = { start ->
+                                    val w = size.width.coerceAtLeast(1).toFloat()
+                                    val h = size.height.coerceAtLeast(1).toFloat()
+                                    val joints = poseLandmarks.jointsAsIndexedList()
+                                    val nearest = joints.indices.minByOrNull { idx ->
+                                        val jp = joints[idx].second
+                                        hypot(start.x - jp.x * w, start.y - jp.y * h)
+                                    } ?: -1
+                                    draggingJointIdx = nearest
+                                },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    if (draggingJointIdx in 0..12) {
+                                        val normX = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0.03f, 0.97f)
+                                        val normY = (change.position.y / size.height.coerceAtLeast(1)).coerceIn(0.03f, 0.97f)
+                                        poseLandmarks = poseLandmarks.withUpdatedJoint(draggingJointIdx, NormJointPt(normX, normY))
+                                    }
+                                },
+                                onDragEnd = { draggingJointIdx = -1 },
+                            )
+                        } else if (activeTool == "angle") {
                             detectTapGestures { tapOffset ->
                                 val norm = Offset(
                                     (tapOffset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f),
@@ -497,6 +527,9 @@ fun MechanicsTelestratorSheet(
                     },
             ) {
                 shapes.forEach { drawTelestratorShape(it, anglePaint) }
+                if (poseOverlayEnabled) {
+                    drawBiomechanicalPoseOverlay(poseLandmarks)
+                }
 
                 // Live preview while dragging or tapping 3-point angle
                 val s = dragStart
@@ -688,16 +721,85 @@ fun MechanicsTelestratorSheet(
                     "circle" to "⭕ Head/Zone",
                     "angle" to "📐 3-Pt Angle",
                     "free" to "✏️ Path",
+                    "pose" to "🦴 Pose AI",
                 ).forEach { (tool, lbl) ->
                     FilterChip(
                         selected = activeTool == tool,
                         onClick = {
                             angleTapBuffer.clear()
                             activeTool = tool
+                            if (tool == "pose") {
+                                poseOverlayEnabled = true
+                            }
                         },
                         label = { Text(lbl) },
                     )
                 }
+            }
+
+            if (poseOverlayEnabled) {
+                val poseReport = remember(poseLandmarks) {
+                    MajorWave10Systems.computeBiomechanicalPoseAngles(poseLandmarks)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SmallActionPill(
+                        text = "Auto-Fit Frame",
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                        onClick = {
+                            scope.launch {
+                                val snapped = withContext(Dispatchers.IO) {
+                                    var bmp: Bitmap? = null
+                                    if (clipAUri.isNotBlank()) {
+                                        runCatching {
+                                            val mmr = MediaMetadataRetriever()
+                                            mmr.setDataSource(context.applicationContext, Uri.parse(clipAUri))
+                                            bmp = mmr.getFrameAtTime(posAMs.toLong() * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                                                ?: mmr.getFrameAtTime()
+                                            mmr.release()
+                                        }
+                                    }
+                                    val est = MajorWave10Systems.estimateOnDeviceFramePoseLandmarks(bmp, posePitcherPreset)
+                                    bmp?.recycle()
+                                    est
+                                }
+                                poseLandmarks = snapped
+                                activeTool = "pose"
+                            }
+                        },
+                    )
+                    SmallActionPill(
+                        text = if (posePitcherPreset) "Pitcher Pose" else "Hitter Pose",
+                        onClick = {
+                            posePitcherPreset = !posePitcherPreset
+                            poseLandmarks = PoseSkeletonLandmarks.defaultAthleticStance(isPitcher = posePitcherPreset)
+                        },
+                    )
+                    SmallActionPill(
+                        text = "Hide Pose",
+                        onClick = {
+                            poseOverlayEnabled = false
+                            if (activeTool == "pose") activeTool = "line"
+                        },
+                    )
+                }
+                Text(
+                    text = "🦴 Elbow Slot: ${poseReport.rearOrThrowingElbowDeg}° • Lead Knee: ${poseReport.leadKneeFlexionDeg}° • Shoulder Tilt: ${poseReport.shoulderTiltDeg}° • Hip-Hinge: ${poseReport.hipHingeSpineDeg}° • Stride: ${poseReport.strideToHeightPct}% Ht",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Gold400,
+                )
+                Text(
+                    text = "${poseReport.coachingCueSummary} (Drag any joint handle on video to refine!)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = BallEmerald,
+                )
             }
 
             Row(
@@ -749,6 +851,36 @@ fun MechanicsTelestratorSheet(
                 )
             }
         }
+    }
+}
+
+private fun DrawScope.drawBiomechanicalPoseOverlay(pose: PoseSkeletonLandmarks) {
+    val w = size.width
+    val h = size.height
+    fun pt(j: NormJointPt) = Offset(j.x * w, j.y * h)
+    val bones = listOf(
+        pose.leftShoulder to pose.rightShoulder,
+        pose.leftShoulder to pose.leftElbow,
+        pose.leftElbow to pose.leftWrist,
+        pose.rightShoulder to pose.rightElbow,
+        pose.rightElbow to pose.rightWrist,
+        pose.leftShoulder to pose.leftHip,
+        pose.rightShoulder to pose.rightHip,
+        pose.leftHip to pose.rightHip,
+        pose.leftHip to pose.leftKnee,
+        pose.leftKnee to pose.leftAnkle,
+        pose.rightHip to pose.rightKnee,
+        pose.rightKnee to pose.rightAnkle,
+    )
+    val midShoulder = Offset((pose.leftShoulder.x + pose.rightShoulder.x) * 0.5f * w, (pose.leftShoulder.y + pose.rightShoulder.y) * 0.5f * h)
+    drawLine(Color(0xFF38BDF8), pt(pose.head), midShoulder, strokeWidth = 5.5f, cap = StrokeCap.Round)
+    bones.forEach { (a, b) ->
+        drawLine(Color(0xFF22C55E), pt(a), pt(b), strokeWidth = 5.5f, cap = StrokeCap.Round)
+    }
+    drawCircle(Gold400.copy(alpha = 0.35f), radius = 19f, center = pt(pose.head))
+    pose.jointsAsIndexedList().forEach { (_, jp) ->
+        drawCircle(Gold400, radius = 8.5f, center = pt(jp))
+        drawCircle(Color(0xFF06150E), radius = 3.5f, center = pt(jp))
     }
 }
 
@@ -949,6 +1081,7 @@ private suspend fun exportAnnotatedCoachingPng(
     clipBUriStr: String = "",
     posBMs: Int = 0,
     shapes: List<TelestratorShape>,
+    poseSkeleton: PoseSkeletonLandmarks? = null,
 ) {
     withContext(Dispatchers.IO) {
         runCatching {
@@ -1069,6 +1202,51 @@ private suspend fun exportAnnotatedCoachingPng(
             }
 
             // Header & Footer stamps
+            if (poseSkeleton != null) {
+                val bonePaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(34, 197, 94)
+                    style = AndroidPaint.Style.STROKE
+                    strokeWidth = 8f
+                    strokeCap = AndroidPaint.Cap.ROUND
+                }
+                val jointPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(243, 190, 88)
+                    style = AndroidPaint.Style.FILL
+                }
+                fun jx(j: NormJointPt) = frameRect.left + j.x * fw
+                fun jy(j: NormJointPt) = frameRect.top + j.y * fh
+                val bones = listOf(
+                    poseSkeleton.leftShoulder to poseSkeleton.rightShoulder,
+                    poseSkeleton.leftShoulder to poseSkeleton.leftElbow,
+                    poseSkeleton.leftElbow to poseSkeleton.leftWrist,
+                    poseSkeleton.rightShoulder to poseSkeleton.rightElbow,
+                    poseSkeleton.rightElbow to poseSkeleton.rightWrist,
+                    poseSkeleton.leftShoulder to poseSkeleton.leftHip,
+                    poseSkeleton.rightShoulder to poseSkeleton.rightHip,
+                    poseSkeleton.leftHip to poseSkeleton.rightHip,
+                    poseSkeleton.leftHip to poseSkeleton.leftKnee,
+                    poseSkeleton.leftKnee to poseSkeleton.leftAnkle,
+                    poseSkeleton.rightHip to poseSkeleton.rightKnee,
+                    poseSkeleton.rightKnee to poseSkeleton.rightAnkle,
+                )
+                bones.forEach { (a, b) -> canvas.drawLine(jx(a), jy(a), jx(b), jy(b), bonePaint) }
+                poseSkeleton.jointsAsIndexedList().forEach { (_, jp) ->
+                    canvas.drawCircle(jx(jp), jy(jp), 11f, jointPaint)
+                }
+                val rep = MajorWave10Systems.computeBiomechanicalPoseAngles(poseSkeleton)
+                val poseHudPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(243, 190, 88)
+                    typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    textSize = 28f
+                    setShadowLayer(4f, 0f, 2f, AndroidColor.BLACK)
+                }
+                canvas.drawText(
+                    "POSE AI • Elbow ${rep.rearOrThrowingElbowDeg}° • Lead Knee ${rep.leadKneeFlexionDeg}° • Shoulder Tilt ${rep.shoulderTiltDeg}° • Hip-Hinge ${rep.hipHingeSpineDeg}° • Stride ${rep.strideToHeightPct}%",
+                    44f,
+                    outH - 36f,
+                    poseHudPaint,
+                )
+            }
             val hdrPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
                 color = AndroidColor.rgb(243, 190, 88)
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)

@@ -54,6 +54,8 @@ object CommandCenterBridge {
         scheduledProGames: List<ScheduledProGame> = emptyList(),
         favoriteMlbIds: Set<Int> = MlbStatsClient.DEFAULT_FAVORITE_CLUB_IDS,
         mlbDirectory: List<MlbDirectoryClub> = emptyList(),
+        bicyflCrossoverEntries: List<MultiSportArmCrossoverEntry> = emptyList(),
+        bullpenLogs: List<com.chadgeist.diamondscorekeeper.domain.BullpenSessionLog> = emptyList(),
         referenceDateIso: String = ScoreEngine.todayIso(),
         seasonFilter: String = "",
     ): CommandCenterLiveBridgePacket {
@@ -117,9 +119,13 @@ object CommandCenterBridge {
             "[${g.levelCode}] $scorePart"
         }
 
+        val bicyflReports = bicyflCrossoverEntries.map { entry ->
+            MajorWave10Systems.evaluateMultiSportArmCrossover(entry, scopedGames, bullpenLogs)
+        }
+
         val jsonObj = JSONObject().apply {
             put("source", "com.chadgeist.diamondscorekeeper")
-            put("bridgeSchema", 27)
+            put("bridgeSchema", 29)
             put("syncedAt", System.currentTimeMillis())
             put("seasonTag", seasonFilter)
             put("gamesCount", scopedGames.size)
@@ -128,6 +134,24 @@ object CommandCenterBridge {
             put("returnDeepLink", returnDeepLink)
             put("nextOpenPracticeDate", nextOpenPracticeIso)
             put("nextPracticeOrEventLine", nextPracticeLine)
+            put(
+                "bicyflArmCrossover",
+                JSONArray().apply {
+                    bicyflReports.forEach { rep ->
+                        put(
+                            JSONObject().apply {
+                                put("athleteName", rep.entry.athleteName)
+                                put("footballRole", rep.entry.footballRole)
+                                put("playsBicyfl", rep.entry.playsFallBicyflFootball)
+                                put("baseballPitches", rep.totalTrackedBaseballPitches)
+                                put("noThrowWeeks", rep.recommendedNoThrowWeeks)
+                                put("safeRampUpDate", rep.safeRampUpOpenDateIso)
+                                put("alertLevel", rep.alertLevel)
+                            }
+                        )
+                    }
+                }
+            )
             if (resolvedGame != null && derived != null) {
                 put(
                     "activeGame",
@@ -304,6 +328,8 @@ object CommandCenterBridge {
         scheduledProGames: List<ScheduledProGame> = emptyList(),
         favoriteMlbIds: Set<Int> = MlbStatsClient.DEFAULT_FAVORITE_CLUB_IDS,
         mlbDirectory: List<MlbDirectoryClub> = emptyList(),
+        bicyflCrossoverEntries: List<MultiSportArmCrossoverEntry> = emptyList(),
+        bullpenLogs: List<com.chadgeist.diamondscorekeeper.domain.BullpenSessionLog> = emptyList(),
         seasonFilter: String = "",
         onToast: (String) -> Unit,
     ) {
@@ -315,6 +341,8 @@ object CommandCenterBridge {
             scheduledProGames = scheduledProGames,
             favoriteMlbIds = favoriteMlbIds,
             mlbDirectory = mlbDirectory,
+            bicyflCrossoverEntries = bicyflCrossoverEntries,
+            bullpenLogs = bullpenLogs,
             seasonFilter = seasonFilter,
         )
         broadcastSilentStatusToCommandCenter(context, pkt)

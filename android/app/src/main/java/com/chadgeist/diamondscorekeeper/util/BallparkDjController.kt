@@ -59,6 +59,9 @@ object BallparkDjController {
         Triple("strikeout_whistle", "🔔 Strikeout K", "Corner-paint strikeout stadium chime"),
         Triple("seventh_stretch", "⚾ 7th Stretch", "Take Me Out to the Ball Game organ intro"),
         Triple("hype_beat", "🔥 Hype Drop", "High-energy walk-up synth riff"),
+        Triple("spirit_clap_pulse", "🥁 Clap Pulse", "Clean team-spirit dugout clap cadence (auto-cuts on pitch)"),
+        Triple("drumline_two_out", "🥁 2-Out Drums", "Fastpitch dugout 2-out drumline rhythm (auto-cuts on pitch)"),
+        Triple("showcase_rally_stomp", "⚡ Stomp-Clap", "Stomp-stomp-clap dugout energy beat (auto-cuts on pitch)"),
         Triple("inning_break_mix", "🎵 Inning Mix", "Between-innings organ groove (auto-fades on 1st pitch)"),
     )
 
@@ -234,6 +237,9 @@ object BallparkDjController {
                 track.write(pcm, 0, pcm.size)
                 activeTrack = track
                 masterGain = 1.0f
+                if (stingerKey in setOf("spirit_clap_pulse", "drumline_two_out", "showcase_rally_stomp")) {
+                    inningBreakPlaying = true
+                }
                 applyCurrentVolume()
                 _nowPlaying.value = title
                 _isPlaying.value = true
@@ -430,6 +436,41 @@ object BallparkDjController {
             NoteStep(440.00, 160, 659.25),
             NoteStep(523.25, 580, 783.99),
         )
+        // v29.4.0 Wave 14.5: Clean Team-Spirit Percussion & Rhythm Stingers (auto-cut on pitch!)
+        "spirit_clap_pulse" -> listOf(
+            NoteStep(110.00, 110, 220.00, brassMode = true),
+            NoteStep(0.0, 90),
+            NoteStep(110.00, 110, 220.00, brassMode = true),
+            NoteStep(0.0, 90),
+            NoteStep(196.00, 95, 392.00, brassMode = true),
+            NoteStep(196.00, 95, 392.00, brassMode = true),
+            NoteStep(220.00, 180, 440.00, brassMode = true),
+            NoteStep(0.0, 110),
+            NoteStep(146.83, 105, 293.66, brassMode = true),
+            NoteStep(164.81, 105, 329.63, brassMode = true),
+            NoteStep(220.00, 240, 440.00, brassMode = true),
+        )
+        "drumline_two_out" -> listOf(
+            NoteStep(98.00, 85, 196.00, brassMode = true),
+            NoteStep(98.00, 85, 196.00, brassMode = true),
+            NoteStep(0.0, 50),
+            NoteStep(146.83, 110, 293.66, brassMode = true),
+            NoteStep(0.0, 50),
+            NoteStep(98.00, 85, 196.00, brassMode = true),
+            NoteStep(130.81, 85, 261.63, brassMode = true),
+            NoteStep(196.00, 220, 392.00, brassMode = true),
+        )
+        "showcase_rally_stomp" -> buildList {
+            val stompClap = listOf(
+                NoteStep(82.41, 145, 164.81, brassMode = true),
+                NoteStep(0.0, 45),
+                NoteStep(82.41, 145, 164.81, brassMode = true),
+                NoteStep(0.0, 55),
+                NoteStep(329.63, 190, 659.25, brassMode = true),
+                NoteStep(0.0, 140),
+            )
+            repeat(3) { addAll(stompClap) }
+        }
         // v17.0.0: Multi-bar upbeat ballpark organ warmup groove between half-innings (~22s, auto-fades on 1st pitch!)
         "inning_break_mix" -> buildList {
             val bar = listOf(

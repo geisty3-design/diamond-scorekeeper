@@ -11,11 +11,14 @@ import com.chadgeist.diamondscorekeeper.data.SeedData
 import com.chadgeist.diamondscorekeeper.data.SettingEntity
 import com.chadgeist.diamondscorekeeper.data.TeamEntity
 import com.chadgeist.diamondscorekeeper.domain.AgePitchMax
+import com.chadgeist.diamondscorekeeper.domain.AthleteRecruitingDossierMeta
 import com.chadgeist.diamondscorekeeper.domain.BallparkDimensionsCatalog
 import com.chadgeist.diamondscorekeeper.domain.BallparkPassportVisit
 import com.chadgeist.diamondscorekeeper.domain.BroadcastScorebugSkin
 import com.chadgeist.diamondscorekeeper.domain.PrivateFirstAidIncidentEntry
 import com.chadgeist.diamondscorekeeper.domain.StarredProspectWatchEntry
+import com.chadgeist.diamondscorekeeper.domain.TournamentFieldSlotState
+import com.chadgeist.diamondscorekeeper.domain.TournamentUmpireSlot
 import com.chadgeist.diamondscorekeeper.domain.BracketMatchupNode
 import com.chadgeist.diamondscorekeeper.domain.BullpenSessionLog
 import com.chadgeist.diamondscorekeeper.domain.CageHittingSessionLog
@@ -81,6 +84,7 @@ import com.chadgeist.diamondscorekeeper.util.GameHandoffManager
 import com.chadgeist.diamondscorekeeper.util.GamedayCastPublisher
 import com.chadgeist.diamondscorekeeper.util.LiveScoreNotifier
 import com.chadgeist.diamondscorekeeper.util.LocalStadiumTvServer
+import com.chadgeist.diamondscorekeeper.util.MultiSportArmCrossoverEntry
 import com.chadgeist.diamondscorekeeper.util.NfcLineupTapManager
 import com.chadgeist.diamondscorekeeper.util.PdfScorebookExporter
 import com.chadgeist.diamondscorekeeper.util.VaultBackupManager
@@ -247,6 +251,15 @@ data class DiamondUiState(
     val workspaceRoleProfile: String = WorkspaceRoleProfile.ALL_TOOLS,
     val pressBoxThreePaneEnabled: Boolean = false,
     val requestOpenRulebookSheet: Boolean = false,
+    // v28.1.0 -> v29.4.0 Waves 6-14: Complex Ops, Umpire Grid, Recruiting Dossiers, BICYFL Arm Bridge & Suite Modals
+    val complexFields: List<TournamentFieldSlotState> = TournamentFieldSlotState.defaultSixFields(),
+    val tournamentUmpireSlots: List<TournamentUmpireSlot> = emptyList(),
+    val recruitingDossiersByPlayerId: Map<String, AthleteRecruitingDossierMeta> = emptyMap(),
+    val bicyflArmCrossoverEntries: List<MultiSportArmCrossoverEntry> = emptyList(),
+    val activeEpoch2SheetTab: String? = null,
+    val activeWave9ProSheetTab: String? = null,
+    val activeWave10StudioTab: String? = null,
+    val activeFastpitchSuiteTab: String? = null,
     val connectedWatches: List<String> = emptyList(),
     val pairedWatchVersion: String = "",
     val postGameReport: PostGameAutopilotReport? = null,
@@ -367,6 +380,10 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                 val decodedFirstAid = decodePrivateFirstAidJson(settingsMap["private_first_aid_logs_json"])
                 val resolvedRoleProfile = WorkspaceRoleProfile.normalize(settingsMap["workspace_role_profile"])
                 val resolvedPressBox3Pane = (settingsMap["pressbox_three_pane"] ?: "false") == "true"
+                val decodedComplexFields = decodeComplexFieldsJson(settingsMap["complex_fields_json"])
+                val decodedUmpireSlots = decodeTournamentUmpireSlotsJson(settingsMap["tournament_umpire_slots_json"])
+                val decodedRecruitingDossiers = decodeRecruitingDossiersJson(settingsMap["recruiting_dossiers_json"])
+                val decodedBicyflCrossovers = decodeBicyflCrossoverJson(settingsMap["bicyfl_arm_crossover_json"])
 
                 _state.update { prev ->
                     prev.copy(
@@ -411,6 +428,10 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
                         privateFirstAidLogs = decodedFirstAid,
                         workspaceRoleProfile = resolvedRoleProfile,
                         pressBoxThreePaneEnabled = resolvedPressBox3Pane,
+                        complexFields = decodedComplexFields,
+                        tournamentUmpireSlots = decodedUmpireSlots,
+                        recruitingDossiersByPlayerId = decodedRecruitingDossiers,
+                        bicyflArmCrossoverEntries = decodedBicyflCrossovers,
                         lastStarredAlertWorkerNote = settingsMap["pro_alerts_last_worker_check"]?.substringAfter("|", "").orEmpty(),
                         coPilotHostCode = settingsMap["copilot_host_code"].orEmpty(),
                         batterySaverMode = (settingsMap["battery_saver_mode"] ?: "false") == "true",
@@ -4007,6 +4028,183 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             if (next) "🖥 3-Pane Press-Box Master Desk ON (Lineups + Diamond + Paper Book)"
             else "Switched to Standard Adaptive Cockpit"
         )
+    }
+
+    // ---- v28.1.0 -> v29.4.0 Waves 6-14 State Persistence & Global Categorized Sheet Triggers ----
+
+    fun openEpoch2Sheet(tab: String = "tourney") {
+        _state.update { it.copy(activeEpoch2SheetTab = tab) }
+    }
+
+    fun closeEpoch2Sheet() {
+        _state.update { it.copy(activeEpoch2SheetTab = null) }
+    }
+
+    fun openWave9ProSheet(tab: String = "armchair") {
+        _state.update { it.copy(activeWave9ProSheetTab = tab) }
+    }
+
+    fun closeWave9ProSheet() {
+        _state.update { it.copy(activeWave9ProSheetTab = null) }
+    }
+
+    fun openWave10StudioSheet(tab: String = "voice") {
+        _state.update { it.copy(activeWave10StudioTab = tab) }
+    }
+
+    fun closeWave10StudioSheet() {
+        _state.update { it.copy(activeWave10StudioTab = null) }
+    }
+
+    fun openFastpitchSuiteSheet(tab: String = "dpflex") {
+        _state.update { it.copy(activeFastpitchSuiteTab = tab) }
+    }
+
+    fun closeFastpitchSuiteSheet() {
+        _state.update { it.copy(activeFastpitchSuiteTab = null) }
+    }
+
+    fun appendLiveGameEvent(event: GameEvent) {
+        pushEvent(event)
+    }
+
+    fun importOrMergePeerGameSnapshot(incoming: GameModel) {
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.upsertGame(GameEntity.fromModel(incoming))
+            dao.setSetting(SettingEntity("active_game_id", incoming.id))
+        }
+        _state.update { st ->
+            val updatedGames = listOf(incoming) + st.games.filterNot { it.id == incoming.id }
+            st.copy(games = updatedGames, activeGameId = incoming.id)
+        }
+    }
+
+    fun openProClubRosterStatusById(mlbTeamId: Int) {
+        val dirClub = _state.value.mlbDirectory.firstOrNull { it.mlbId == mlbTeamId }
+            ?: Presets.OFFLINE_MLB_30.firstOrNull { it.mlbId == mlbTeamId }?.let { off ->
+                MlbDirectoryClub(
+                    mlbId = off.mlbId,
+                    sportId = 1,
+                    levelCode = "MLB",
+                    name = off.name,
+                    abbreviation = off.abbr,
+                    divisionName = off.div,
+                    parentOrgId = off.mlbId,
+                    parentOrgName = off.name,
+                    colorHex = off.colorHex,
+                )
+            }
+        if (dirClub != null) {
+            openClubRosterStatus(dirClub)
+        }
+    }
+
+    private fun decodeComplexFieldsJson(raw: String?): List<TournamentFieldSlotState> {
+        if (raw.isNullOrBlank()) return TournamentFieldSlotState.defaultSixFields()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val parsed = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(TournamentFieldSlotState::fromJson) }
+            parsed.ifEmpty { TournamentFieldSlotState.defaultSixFields() }
+        }.getOrElse { TournamentFieldSlotState.defaultSixFields() }
+    }
+
+    fun updateTournamentComplexField(updated: TournamentFieldSlotState) {
+        val next = _state.value.complexFields.map {
+            if (it.fieldNumber == updated.fieldNumber) updated else it
+        }
+        _state.update { it.copy(complexFields = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("complex_fields_json", json))
+        }
+    }
+
+    private fun decodeTournamentUmpireSlotsJson(raw: String?): List<TournamentUmpireSlot> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(TournamentUmpireSlot::fromJson) }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveTournamentUmpireSlot(slot: TournamentUmpireSlot) {
+        val next = listOf(slot) + _state.value.tournamentUmpireSlots.filterNot { it.id == slot.id }
+        _state.update { it.copy(tournamentUmpireSlots = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("tournament_umpire_slots_json", json))
+        }
+    }
+
+    fun deleteTournamentUmpireSlot(slotId: String) {
+        val next = _state.value.tournamentUmpireSlots.filterNot { it.id == slotId }
+        _state.update { it.copy(tournamentUmpireSlots = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("tournament_umpire_slots_json", json))
+        }
+    }
+
+    fun pushUmpireFeesToExpenseLedger(entries: List<TeamExpenseEntry>) {
+        if (entries.isEmpty()) return
+        entries.forEach { saveTeamExpense(it) }
+        val updatedSlots = _state.value.tournamentUmpireSlots.map { it.copy(pushedToLedger = true) }
+        _state.update { it.copy(tournamentUmpireSlots = updatedSlots) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { updatedSlots.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("tournament_umpire_slots_json", json))
+        }
+        showToast("Pushed ${entries.size} umpire assignment fee(s) to Expense Ledger!")
+    }
+
+    private fun decodeRecruitingDossiersJson(raw: String?): Map<String, AthleteRecruitingDossierMeta> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length())
+                .mapNotNull { arr.optJSONObject(it)?.let(AthleteRecruitingDossierMeta::fromJson) }
+                .filter { it.playerId.isNotBlank() }
+                .associateBy { it.playerId }
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveAthleteRecruitingDossier(dossier: AthleteRecruitingDossierMeta) {
+        if (dossier.playerId.isBlank()) return
+        val next = _state.value.recruitingDossiersByPlayerId + (dossier.playerId to dossier)
+        _state.update { it.copy(recruitingDossiersByPlayerId = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.values.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("recruiting_dossiers_json", json))
+        }
+        showToast("Saved Verified Recruiting Dossier!")
+    }
+
+    private fun decodeBicyflCrossoverJson(raw: String?): List<MultiSportArmCrossoverEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(MultiSportArmCrossoverEntry::fromJson) }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveBicyflArmCrossoverEntry(entry: MultiSportArmCrossoverEntry) {
+        val next = listOf(entry) + _state.value.bicyflArmCrossoverEntries.filterNot { it.id == entry.id }
+        _state.update { it.copy(bicyflArmCrossoverEntries = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("bicyfl_arm_crossover_json", json))
+        }
+        showToast("Saved Multi-Sport BICYFL Arm-Care Profile (${entry.athleteName})!")
+    }
+
+    fun deleteBicyflArmCrossoverEntry(entryId: String) {
+        val next = _state.value.bicyflArmCrossoverEntries.filterNot { it.id == entryId }
+        _state.update { it.copy(bicyflArmCrossoverEntries = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val json = JSONArray().apply { next.forEach { put(it.toJson()) } }.toString()
+            dao.setSetting(SettingEntity("bicyfl_arm_crossover_json", json))
+        }
+        showToast("Removed Multi-Sport profile")
     }
 
     override fun onCleared() {

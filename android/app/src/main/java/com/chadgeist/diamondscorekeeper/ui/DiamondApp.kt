@@ -99,7 +99,10 @@ import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.domain.WorkspaceRoleProfile
 import com.chadgeist.diamondscorekeeper.network.AppUpdater
 import com.chadgeist.diamondscorekeeper.ui.components.AndroidAutoAudioHubSheet
+import com.chadgeist.diamondscorekeeper.ui.components.Epoch2OpsRecruitingAcademySheet
 import com.chadgeist.diamondscorekeeper.ui.components.ExpressivePrimaryButton
+import com.chadgeist.diamondscorekeeper.ui.components.FastpitchChampionshipSuiteSheet
+import com.chadgeist.diamondscorekeeper.ui.components.MajorWave10StudioSheet
 import com.chadgeist.diamondscorekeeper.ui.components.ModernTextField
 import com.chadgeist.diamondscorekeeper.ui.components.PlayerPortraitAvatar
 import com.chadgeist.diamondscorekeeper.ui.components.ProBottomSheet
@@ -109,6 +112,7 @@ import com.chadgeist.diamondscorekeeper.ui.components.StatusCapsule
 import com.chadgeist.diamondscorekeeper.ui.components.TonalListTile
 import com.chadgeist.diamondscorekeeper.ui.components.UniversalQuickJumpSheet
 import com.chadgeist.diamondscorekeeper.ui.components.VaultBackupSheet
+import com.chadgeist.diamondscorekeeper.ui.components.Wave9ProArmchairGmAndMapSheet
 import com.chadgeist.diamondscorekeeper.ui.components.rememberHapticTap
 import com.chadgeist.diamondscorekeeper.ui.screens.GamesHomeScreen
 import com.chadgeist.diamondscorekeeper.ui.screens.LiveScoringScreen
@@ -1145,6 +1149,10 @@ fun DiamondApp(
                     item.actionKey == "OPEN_AUTO_AUDIO" -> showAutoAudioHubSheet = true
                     item.actionKey == "OPEN_VAULT" -> showVaultBackupSheet = true
                     item.actionKey == "OPEN_RULEBOOK" -> vm.handleLauncherShortcut("rules")
+                    item.actionKey.startsWith("OPEN_EPOCH2:") -> vm.openEpoch2Sheet(item.actionKey.substringAfter(":"))
+                    item.actionKey.startsWith("OPEN_WAVE9:") -> vm.openWave9ProSheet(item.actionKey.substringAfter(":"))
+                    item.actionKey.startsWith("OPEN_WAVE10:") -> vm.openWave10StudioSheet(item.actionKey.substringAfter(":"))
+                    item.actionKey.startsWith("OPEN_FASTPITCH:") -> vm.openFastpitchSuiteSheet(item.actionKey.substringAfter(":"))
                     item.actionKey.startsWith("OPEN_SCOREBOOK:") -> {
                         vm.selectGame(item.actionKey.substringAfter(":"), DiamondTab.SCOREBOOK)
                     }
@@ -1197,6 +1205,55 @@ fun DiamondApp(
             onCompactArchive = { vm.compactVaultArchive() },
             onToast = { vm.showToast(it) },
             onDismiss = { showVaultBackupSheet = false },
+        )
+    }
+
+    state.activeEpoch2SheetTab?.let { tab ->
+        Epoch2OpsRecruitingAcademySheet(
+            initialTab = tab,
+            teams = state.teams,
+            games = state.games,
+            activeGame = state.activeGame,
+            pitchRules = state.pitchRules,
+            divisionResults = state.localDivisionResults,
+            skillLogs = state.youthSkillProgressLogs,
+            complexFields = state.complexFields,
+            umpireSlots = state.tournamentUmpireSlots,
+            dossiersByPlayerId = state.recruitingDossiersByPlayerId,
+            onUpdateComplexField = { vm.updateTournamentComplexField(it) },
+            onSaveUmpireSlot = { vm.saveTournamentUmpireSlot(it) },
+            onDeleteUmpireSlot = { vm.deleteTournamentUmpireSlot(it) },
+            onPushUmpiresToExpenseLedger = { vm.pushUmpireFeesToExpenseLedger(it) },
+            onSaveRecruitingDossier = { vm.saveAthleteRecruitingDossier(it) },
+            onToast = { vm.showToast(it) },
+            onDismiss = { vm.closeEpoch2Sheet() },
+        )
+    }
+
+    state.activeWave9ProSheetTab?.let { tab ->
+        Wave9ProArmchairGmAndMapSheet(
+            state = state,
+            vm = vm,
+            initialTab = tab,
+            onDismiss = { vm.closeWave9ProSheet() },
+        )
+    }
+
+    state.activeWave10StudioTab?.let { tab ->
+        MajorWave10StudioSheet(
+            state = state,
+            vm = vm,
+            initialTab = tab,
+            onDismiss = { vm.closeWave10StudioSheet() },
+        )
+    }
+
+    state.activeFastpitchSuiteTab?.let { tab ->
+        FastpitchChampionshipSuiteSheet(
+            state = state,
+            vm = vm,
+            initialTab = tab,
+            onDismiss = { vm.closeFastpitchSuiteSheet() },
         )
     }
 

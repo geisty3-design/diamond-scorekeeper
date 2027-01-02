@@ -290,6 +290,11 @@ object LocalStadiumTvServer {
                     "text/html; charset=utf-8",
                     BACKSTOP_CAM2_HTML.toByteArray(Charsets.UTF_8),
                 )
+                path == "/obs" -> Triple(
+                    "200 OK",
+                    "text/html; charset=utf-8",
+                    OBS_TRANSPARENT_OVERLAY_HTML.toByteArray(Charsets.UTF_8),
+                )
                 path == "/api/cam2/frame" && method == "POST" -> {
                     if (reqBody.size > 256) {
                         latestCam2JpegRef.set(reqBody)
@@ -650,6 +655,123 @@ async function pumpFrames() {
     await new Promise(r => setTimeout(r, 240));
   }
 }
+</script>
+</body>
+</html>
+""".trimIndent()
+
+    // v29.0.0 Major Wave 10.6: Chroma-Free Transparent 1080p OBS / YouTube Live Browser Source Overlay
+    val OBS_TRANSPARENT_OVERLAY_HTML = """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=1920,height=1080,initial-scale=1"/>
+<title>Diamond Scorekeeper • OBS Transparent Broadcast Overlay</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: transparent !important;
+    background-color: rgba(0,0,0,0) !important;
+    overflow: hidden;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    color: #fff;
+  }
+  .bug {
+    position: fixed; top: 34px; left: 42px;
+    display: flex; align-items: stretch; gap: 0;
+    background: rgba(6, 21, 14, 0.92);
+    border: 2px solid #F3BE58;
+    border-radius: 18px;
+    overflow: hidden;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.62);
+  }
+  .bug.retro_1980s { background: rgba(12, 28, 74, 0.94); border-color: #FBBF24; border-radius: 4px; font-family: monospace; }
+  .bug.varsity_network { background: rgba(248, 250, 252, 0.95); color: #0F172A; border-color: #1E293B; }
+  .bug.compact_pill { border-radius: 999px; padding: 0 10px; }
+  .teams { display: flex; flex-direction: column; min-width: 245px; }
+  .trow {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 8px 14px; font-weight: 900; font-size: 1.25rem;
+    border-bottom: 1px solid rgba(255,255,255,0.12);
+  }
+  .trow:last-child { border-bottom: none; }
+  .swatch { display: inline-block; width: 10px; height: 20px; border-radius: 4px; margin-right: 10px; vertical-align: middle; }
+  .runs { font-size: 1.45rem; font-weight: 900; color: #F3BE58; margin-left: 18px; }
+  .bug.varsity_network .runs { color: #0F172A; }
+  .state {
+    display: flex; align-items: center; gap: 16px;
+    padding: 10px 18px;
+    border-left: 2px solid rgba(243,190,88,0.35);
+    font-weight: 800;
+  }
+  .inn { font-size: 1.25rem; color: #F3BE58; }
+  .bug.varsity_network .inn { color: #1D4ED8; }
+  .cnt { font-size: 1.15rem; letter-spacing: 0.5px; }
+  .outs { font-size: 0.95rem; opacity: 0.9; }
+  .lower-third {
+    position: fixed; bottom: 38px; left: 42px;
+    background: linear-gradient(90deg, rgba(6,21,14,0.94) 0%, rgba(16,46,32,0.88) 100%);
+    border-left: 6px solid #F3BE58;
+    border-radius: 12px;
+    padding: 10px 22px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.55);
+  }
+  .lt-bat { font-size: 1.15rem; font-weight: 900; color: #FFFFFF; }
+  .lt-pit { font-size: 0.92rem; font-weight: 700; color: #A7F3D0; margin-top: 2px; }
+</style>
+</head>
+<body>
+  <div class="bug" id="bugRoot">
+    <div class="teams">
+      <div class="trow"><div><span class="swatch" id="aSw" style="background:#1E3A8A;"></span><span id="aShort">VIS</span></div><span class="runs" id="aRuns">0</span></div>
+      <div class="trow"><div><span class="swatch" id="hSw" style="background:#183829;"></span><span id="hShort">HOME</span></div><span class="runs" id="hRuns">0</span></div>
+    </div>
+    <div class="state">
+      <div>
+        <div class="inn" id="innTxt">▲ 1</div>
+        <div class="outs" id="outTxt">0 OUT</div>
+      </div>
+      <div class="cnt" id="cntTxt">0-0</div>
+      <svg width="54" height="54" viewBox="0 0 60 60">
+        <polygon id="b2" points="30,6 40,16 30,26 20,16" fill="none" stroke="#F3BE58" stroke-width="2.5"/>
+        <polygon id="b3" points="14,22 24,32 14,42 4,32" fill="none" stroke="#F3BE58" stroke-width="2.5"/>
+        <polygon id="b1" points="46,22 56,32 46,42 36,32" fill="none" stroke="#F3BE58" stroke-width="2.5"/>
+      </svg>
+    </div>
+  </div>
+
+  <div class="lower-third">
+    <div class="lt-bat" id="batTxt">AB: Waiting on First Pitch</div>
+    <div class="lt-pit" id="pitTxt">P: —</div>
+  </div>
+
+<script>
+async function pollObs() {
+  try {
+    const r = await fetch('/api/live', { cache: 'no-store' });
+    const d = await r.json();
+    const bug = document.getElementById('bugRoot');
+    bug.className = 'bug ' + (d.skin || 'emerald_classic');
+    document.getElementById('aShort').textContent = d.aS || 'VIS';
+    document.getElementById('hShort').textContent = d.hS || 'HOME';
+    document.getElementById('aRuns').textContent = d.aR ?? 0;
+    document.getElementById('hRuns').textContent = d.hR ?? 0;
+    document.getElementById('aSw').style.background = d.aC || '#1E3A8A';
+    document.getElementById('hSw').style.background = d.hC || '#183829';
+    const arrow = (d.hlf === 'bottom') ? '▼ ' : '▲ ';
+    document.getElementById('innTxt').textContent = d.over ? 'FINAL' : (arrow + (d.inn || 1));
+    document.getElementById('outTxt').textContent = (d.o ?? 0) + ' OUT';
+    document.getElementById('cntTxt').textContent = (d.b ?? 0) + '-' + (d.s ?? 0);
+    document.getElementById('b1').setAttribute('fill', d.b1 ? '#F3BE58' : 'none');
+    document.getElementById('b2').setAttribute('fill', d.b2 ? '#F3BE58' : 'none');
+    document.getElementById('b3').setAttribute('fill', d.b3 ? '#F3BE58' : 'none');
+    document.getElementById('batTxt').textContent = 'AB: ' + (d.bat || '—');
+    document.getElementById('pitTxt').textContent = 'P: ' + (d.pit || '—');
+  } catch (_) {}
+}
+setInterval(pollObs, 800);
+pollObs();
 </script>
 </body>
 </html>

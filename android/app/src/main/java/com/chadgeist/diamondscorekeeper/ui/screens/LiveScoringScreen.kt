@@ -124,6 +124,7 @@ import androidx.core.content.ContextCompat
 import com.chadgeist.diamondscorekeeper.R
 import com.chadgeist.diamondscorekeeper.domain.BattingOutOfOrderResolution
 import com.chadgeist.diamondscorekeeper.domain.DerivedGameState
+import com.chadgeist.diamondscorekeeper.domain.FastpitchChampionshipEngine
 import com.chadgeist.diamondscorekeeper.domain.GameEvent
 import com.chadgeist.diamondscorekeeper.domain.GameModel
 import com.chadgeist.diamondscorekeeper.domain.LineupSlot
@@ -625,6 +626,45 @@ fun LiveScoringScreen(
             )
         }
 
+        // Wave 12.6: Live Opponent Short-Game (Slap / Drag Bunt) Threat Alert Banner
+        val shortGameThreat = remember(st.currentBatter?.playerId, game.events.size, state.games.size) {
+            FastpitchChampionshipEngine.checkLiveBatterShortGameThreat(
+                batter = st.currentBatter,
+                activeGame = game,
+                allGames = state.games,
+            )
+        }
+        if (shortGameThreat.isThreatActive && !st.isOver) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Gold400.copy(alpha = 0.20f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.2.dp, Gold400, RoundedCornerShape(18.dp))
+                    .clickable { vm.openFastpitchSuiteSheet("slap") },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = shortGameThreat.bannerHeadline,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Gold400,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    StatusCapsule(
+                        text = "5-ZONE →",
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                    )
+                }
+            }
+        }
+
         // Wave 6: Real-Data Pitcher Command / Velocity Drop-Off Early Warning Pill
         val activeScout = st.pitcherScouting
         if (activeScout != null && activeScout.isFatiguing && !st.isOver) {
@@ -1004,6 +1044,17 @@ fun LiveScoringScreen(
                 containerColor = Gold400,
                 contentColor = Turf950,
                 onClick = { showToolsDrawer = true },
+            )
+            SmallActionPill(
+                text = "🎙 Q&A",
+                onClick = { vm.openWave10StudioSheet("voice") },
+            )
+            SmallActionPill(
+                text = if (game.sport == "softball") "🥎 FP Lab" else "📘 IQ & Affidavit",
+                onClick = {
+                    if (game.sport == "softball") vm.openFastpitchSuiteSheet("dpflex")
+                    else vm.openEpoch2Sheet("tourney")
+                },
             )
             if (isWideLandscape) {
                 SmallActionPill(

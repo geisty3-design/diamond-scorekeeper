@@ -944,6 +944,62 @@ fun TeamsScreen(
                         }
                     }
                 }
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
+                        vm.openEpoch2Sheet("recruiting")
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = Gold400)
+                        Column {
+                            Text("Showcase Recruiting Dossier (.PDF), Combine Curves & Record Book", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("1-page college/HS dossier + QR, all-time club records, streaks & 2-strike toughness.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
+                        vm.openEpoch2Sheet("academy")
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = BallEmerald)
+                        Column {
+                            Text("50-Rule Quiz Academy, Cutoff Drag Lab & 3B Sign Flashcards", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Interactive OBR/LL/NFHS/USA quiz, stolen-base attribution & Dugout IQ chart .PDF.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
+                        vm.openFastpitchSuiteSheet("slap")
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.Videocam, contentDescription = null, tint = Gold400)
+                        Column {
+                            Text("Fastpitch Championship Lab: Slap Triangle, Spin & Fence Banner (.PDF)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("DP/FLEX wizard, 5-zone short-game heat triangle, 35'/40'/43' equiv MPH & PGF banner.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                TonalListTile(
+                    onClick = {
+                        showClubToolsDrawer = false
+                        vm.openWave10StudioSheet("bicyfl")
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = BallEmerald)
+                        Column {
+                            Text("BICYFL Football Arm-Care Bridge, Paper OCR & 25-Yr HTML5 Time Capsule", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Dual-overhead QB/pitcher rest planner, handwritten scorebook OCR & 1,000-game SHA-256 audit.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
             }
 
             // 3. TRADING CARDS, BOOKS & PRINTABLES

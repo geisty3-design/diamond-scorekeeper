@@ -3927,4 +3927,410 @@ class ScoreEngineTest {
         )
         assertEquals("TOGGLE_PRESSBOX", pressBoxHits.first().actionKey)
     }
+
+    @Test
+    fun epoch2Waves6To8_tourneyTiebreakersClinch_recruitingStreaksToughness_and50RulesAcademy() {
+        val rules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules.copy(seasonTag = "Frontier Cup")
+        val away = sampleSide("Frontier Hawks", "FRN")
+        val home = sampleSide("Valley Eagles", "VAL")
+
+        // Game 1: FRN beats VAL 5-2; home pitcher throws 42 pitches (crosses 40P catcher limit & 1-day/2-day rest!)
+        val g1Events = mutableListOf<GameEvent>()
+        repeat(2) {
+            g1Events.add(GameEvent(type = "PITCH", call = "FOUL", epochMs = 1_000_000L + it * 14_000L))
+        }
+        g1Events.add(GameEvent(type = "PLAY", code = "HR", notation = "HR", batterTo = 4, pitchesAdded = 40, strikesAdded = 26, epochMs = 1_030_000L))
+        g1Events.add(GameEvent(type = "BOOTH_ADJUST", target = "AWAY_RUN", delta = 4))
+        g1Events.add(GameEvent(type = "BOOTH_ADJUST", target = "HOME_RUN", delta = 2))
+        g1Events.add(GameEvent(type = "END_GAME"))
+        val g1 = GameModel(
+            id = "w6_g1",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = rules,
+            date = "2026-07-11",
+            location = "Field 1",
+            status = "final",
+            away = away,
+            home = home,
+            events = g1Events,
+        )
+
+        // Wave 6.1: Official Pitch-Count Verification Affidavit lines
+        val affLines = com.chadgeist.diamondscorekeeper.domain.Epoch2TournamentAndRecruitingEngine.buildPitchCountAffidavitLines(g1)
+        assertTrue(affLines.isNotEmpty())
+        val homeStarterAff = affLines.first { it.sideLabel == "HOME" }
+        assertEquals(42, homeStarterAff.actualPitches)
+        assertFalse(homeStarterAff.catcherEligibleRemainderOfDay) // 42 > 40 Little League Reg VI catcher cutoff!
+        assertEquals(2, homeStarterAff.mandatoryRestDays)
+
+        // Wave 6.3 & 6.6: Governing-Body Tiebreaker Switcher & Clinch Math
+        val divExtra = listOf(
+            com.chadgeist.diamondscorekeeper.domain.LocalDivisionGameResult(
+                id = "d1",
+                divisionName = "Frontier Cup",
+                date = "2026-07-11",
+                awayTeamName = "Keystone Rebels",
+                awayRuns = 14,
+                homeTeamName = "Valley Eagles",
+                homeRuns = 1,
+            )
+        )
+        val llStandings = com.chadgeist.diamondscorekeeper.domain.Epoch2TournamentAndRecruitingEngine.computeStandingsWithGoverningFormula(
+            games = listOf(g1),
+            divisionResults = divExtra,
+            seasonTagFilter = "Frontier Cup",
+            rawFormula = com.chadgeist.diamondscorekeeper.domain.GoverningTiebreakerFormula.LITTLE_LEAGUE,
+        )
+        val usssaStandings = com.chadgeist.diamondscorekeeper.domain.Epoch2TournamentAndRecruitingEngine.computeStandingsWithGoverningFormula(
+            games = listOf(g1),
+            divisionResults = divExtra,
+            seasonTagFilter = "Frontier Cup",
+            rawFormula = com.chadgeist.diamondscorekeeper.domain.GoverningTiebreakerFormula.USSSA,
+        )
+        assertEquals(3, llStandings.size)
+        assertTrue(usssaStandings.all { kotlin.math.abs(it.cappedRunDiff) <= 16 })
+        val clinch = com.chadgeist.diamondscorekeeper.domain.Epoch2TournamentAndRecruitingEngine.computePoolClinchScenarios(llStandings, "FRN")
+        assertTrue(clinch.bulletScenarios.isNotEmpty())
+
+        // Wave 6.4: Umpire Assignment Double-Book & Protected-Day Checker (Wednesday 2026-07-15 = Roundtable Protected Day!)
+        val umpConflict = com.chadgeist.diamondscorekeeper.domain.Epoch2TournamentAndRecruitingEngine.auditUmpireAssignments(
+            listOf(
+                com.chadgeist.diamondscorekeeper.domain.TournamentUmpireSlot("u1", "2026-07-15", "09:00 AM", 1, "Mike Blue", "Tom Base", 65),
+                com.chadgeist.diamondscorekeeper.domain.TournamentUmpireSlot("u2", "2026-07-15", "09:00 AM", 2, "Mike Blue", "Dan Crew", 65),
+            )
+        )
+        assertEquals(1, umpConflict.doubleBookedAlerts.size)
+        assertTrue(umpConflict.protectedDayAlerts.isNotEmpty())
+        assertEquals(260, umpConflict.totalWeekendFeeDollars)
+
+        // Wave 7: Combine Growth Curves, All-Time Record Book, Hitting Streaks (OBR 9.23) & Two-Strike Toughness
+        val teamModel = TeamModel(
+            id = away.teamId!!,
+            name = away.name,
+            shortName = away.shortName,
+            players = away.lineup.map { sl ->
+                PlayerModel(id = sl.playerId, number = sl.number, name = sl.name, bestHomeToFirstSec = 3.12)
+            },
+        )
+        val g2 = g1.copy(
+            id = "w6_g2",
+            date = "2026-07-13",
+            events = listOf(
+                GameEvent(type = "PITCH", call = "CALLED_STRIKE"),
+                GameEvent(type = "PITCH", call = "CALLED_STRIKE"),
+                GameEvent(type = "PITCH", call = "FOUL"),
+                GameEvent(type = "PITCH", call = "FOUL"),
+                GameEvent(type = "PLAY", code = "1B", notation = "1B", batterTo = 1),
+                GameEvent(type = "END_GAME"),
+            ),
+        )
+        val curves = com.chadgeist.diamondscorekeeper.domain.Epoch2TournamentAndRecruitingEngine.buildAthleteCombineGrowthCurves(
+            player = teamModel.players.first(),
+            skillLogs = listOf(
+                com.chadgeist.diamondscorekeeper.domain.YouthSkillProgressEntry(
+                    id = "sk1",
+                    athleteName = teamModel.players.first().name,
+                    skillCategory = "Sprint (60-Yd / H-1B)",
+                    baselineDate = "2025-04-10",
+                    baselineValue = "8.10s",
+                    latestDate = "2026-06-20",
+                    latestValue = "7.62s",
+                )
+            ),
+        )
+        assertTrue(curves.any { it.deltaImprovementLabel.contains("faster") })
+        val records = com.chadgeist.diamondscorekeeper.domain.Epoch2TournamentAndRecruitingEngine.buildClubAllTimeRecordBook(teamModel, listOf(g1, g2))
+        assertTrue(records.any { it.category == "CAREER" })
+        val streaks = com.chadgeist.diamondscorekeeper.domain.Epoch2TournamentAndRecruitingEngine.computeActiveTeamStreaks(teamModel, listOf(g1, g2))
+        assertTrue(streaks.any { it.streakType == "HITTING" && it.numericLength >= 2.0 })
+        val toughness = com.chadgeist.diamondscorekeeper.domain.Epoch2TournamentAndRecruitingEngine.computeTwoStrikeToughnessLeaderboard(teamModel, listOf(g2))
+        assertEquals(2, toughness.first().twoStrikeFoulSpoils)
+        assertEquals("100%", toughness.first().putAwayResistancePctText)
+
+        // Wave 8: 50-Scenario Rules Quiz Academy, SB Attribution, Cutoff Drag Grade, Sign Flashcards & Mound Tempo
+        val scenarios = com.chadgeist.diamondscorekeeper.domain.RulesAndCutoffAcademyEngine.FIFTY_RULES_SCENARIOS
+        assertEquals(50, scenarios.size)
+        assertEquals(50, scenarios.map { it.id }.distinct().size)
+        assertTrue(scenarios.all { it.correctChoiceIndex in it.choices.indices && it.officialCitation.isNotBlank() })
+
+        val sbAttr = com.chadgeist.diamondscorekeeper.domain.RulesAndCutoffAcademyEngine.evaluateStolenBaseBatteryAttribution(1.62, 1.94, 90)
+        assertTrue(sbAttr.primaryAttributionHeadline.contains("MOUND"))
+
+        val cutoffGrade = com.chadgeist.diamondscorekeeper.domain.RulesAndCutoffAcademyEngine.gradeCutoffDragPosition("rcf_double_r1", "2B", 0.61f, 0.36f)
+        assertEquals(100, cutoffGrade.scoreOutOf100)
+
+        val signSys = com.chadgeist.diamondscorekeeper.domain.ThirdBaseSignSystem()
+        val flashcard = com.chadgeist.diamondscorekeeper.domain.RulesAndCutoffAcademyEngine.generateSignFlashcardChallenge(signSys, 1)
+        assertEquals("STEAL", flashcard.correctCall)
+
+        val tempo = com.chadgeist.diamondscorekeeper.domain.RulesAndCutoffAcademyEngine.computePitcherMoundTempoReport(g1)
+        assertTrue(tempo.isNotEmpty())
+    }
+
+    @Test
+    fun wave9AndMajorWave10_armchairGmBullpenMap_poseAnglesMeshBicyflVoiceOcrAnd1000GameAudit() {
+        // Wave 9.1: Armchair GM Platoon Alternation
+        val armchairSlots = listOf(
+            com.chadgeist.diamondscorekeeper.domain.ArmchairGmPlayerSlot(1, "12", "Kyle Schwarber", "DH", "L", "MLB", ".850"),
+            com.chadgeist.diamondscorekeeper.domain.ArmchairGmPlayerSlot(2, "7", "Trea Turner", "SS", "R", "MLB", ".810"),
+            com.chadgeist.diamondscorekeeper.domain.ArmchairGmPlayerSlot(3, "3", "Bryce Harper", "1B", "L", "MLB", ".910"),
+            com.chadgeist.diamondscorekeeper.domain.ArmchairGmPlayerSlot(4, "28", "Alec Bohm", "3B", "R", "MLB", ".790"),
+        )
+        val zigZag = com.chadgeist.diamondscorekeeper.domain.Wave9ProArmchairAndMapEngine.autoAlternatePlatoonOrder(armchairSlots)
+        val eval = com.chadgeist.diamondscorekeeper.domain.Wave9ProArmchairAndMapEngine.evaluateArmchairLineup(143, "Philadelphia Phillies", "PHI", zigZag, emptyList())
+        assertEquals(100, eval.platoonAlternationPct)
+        assertEquals("0.840", eval.trackedOpsAverageText)
+
+        // Wave 9.2: 3-Day Bullpen Fatigue Matrix
+        val bpMatrix = com.chadgeist.diamondscorekeeper.domain.Wave9ProArmchairAndMapEngine.buildBullpenThreeDayFatigueMatrix(
+            teamMlbId = 143,
+            teamAbbr = "PHI",
+            dayMinus1Pitchers = mapOf(101 to Triple("Setup Ace", "40", 18), 102 to Triple("Closer", "58", 34)),
+            dayMinus2Pitchers = mapOf(101 to Triple("Setup Ace", "40", 16)),
+            dayMinus3Pitchers = mapOf(103 to Triple("Long Reliever", "44", 15)),
+        )
+        assertEquals("REST_NEEDED", bpMatrix.first { it.mlbPersonId == 101 }.availabilityCode) // Back-to-back!
+        assertEquals("REST_NEEDED", bpMatrix.first { it.mlbPersonId == 102 }.availabilityCode) // 34P yesterday!
+        assertEquals("AVAILABLE", bpMatrix.first { it.mlbPersonId == 103 }.availabilityCode)
+
+        // Wave 9.3: Interactive Vector Scratch-Off US & Keystone PA Ballpark Map (38 total = 30 MLB + 8 PA MiLB/LLWS)
+        val pins = com.chadgeist.diamondscorekeeper.domain.Wave9ProArmchairAndMapEngine.buildScratchOffBallparkMapPins(
+            listOf(
+                com.chadgeist.diamondscorekeeper.domain.BallparkPassportVisit(
+                    venueId = "mlb_phi",
+                    levelBadge = "MLB",
+                    clubName = "Philadelphia Phillies",
+                    ballparkName = "Citizens Bank Park",
+                    cityState = "Philadelphia, PA",
+                    visitedDate = "2026-07-04",
+                )
+            )
+        )
+        assertEquals(38, pins.size)
+        assertEquals(10, pins.count { it.isKeystonePa })
+        assertTrue(pins.first { it.venueId == "mlb_phi" }.isVisited)
+
+        // Wave 9.4 & 9.5: Daily Statcast Physics Leaderboard (honest "—" when empty) & Historical Rivalry Lookup
+        val emptyBoard = com.chadgeist.diamondscorekeeper.domain.Wave9ProArmchairAndMapEngine.buildStatcastDailyPhysicsLeaderboard(emptyList())
+        assertTrue(emptyBoard.emptyStateNote.startsWith("—"))
+        val philliesHistory = com.chadgeist.diamondscorekeeper.domain.Wave9ProArmchairAndMapEngine.filterHistoricalSeries("Phillies", keystoneOnly = true)
+        assertTrue(philliesHistory.any { it.year == 2008 } && philliesHistory.any { it.year == 1980 })
+
+        // Major Wave 10.1: 13-Joint Biomechanical Pose-Skeleton Angles
+        val pose = com.chadgeist.diamondscorekeeper.util.PoseSkeletonLandmarks.defaultAthleticStance(isPitcher = false)
+        val angles = com.chadgeist.diamondscorekeeper.util.MajorWave10Systems.computeBiomechanicalPoseAngles(pose)
+        assertTrue(angles.rearOrThrowingElbowDeg in 40..170)
+        assertTrue(angles.leadKneeFlexionDeg in 90..180)
+        assertTrue(angles.strideToHeightPct in 20..120)
+
+        // Major Wave 10.2: Zero-Router AES-256-GCM Encrypted Dugout Mesh Packet Auth
+        val cipherPkt = com.chadgeist.diamondscorekeeper.util.MajorWave10Systems.DugoutZeroRouterMeshManager.encryptMeshPacket("FRONTIER-29", """{"hello":"dugout"}""")
+        assertFalse(cipherPkt.contains("dugout"))
+        assertTrue(com.chadgeist.diamondscorekeeper.util.MajorWave10Systems.DugoutZeroRouterMeshManager.decryptMeshPacket("WRONG-KEY", cipherPkt).isFailure)
+        val plainPkt = com.chadgeist.diamondscorekeeper.util.MajorWave10Systems.DugoutZeroRouterMeshManager.decryptMeshPacket("FRONTIER-29", cipherPkt).getOrThrow()
+        assertTrue(plainPkt.contains("dugout"))
+
+        // Major Wave 10.3: Multi-Sport Geist Command Center & BICYFL Football QB Arm-Care Crossover
+        val bicyflEntry = com.chadgeist.diamondscorekeeper.util.MultiSportArmCrossoverEntry(
+            id = "b1",
+            athleteName = "Chase Geist",
+            springClubName = "Frontier Hawks",
+            playsFallBicyflFootball = true,
+            footballRole = "QB (Dual Overhead)",
+            offSeasonRestStartIso = "2026-11-01",
+        )
+        val armReport = com.chadgeist.diamondscorekeeper.util.MajorWave10Systems.evaluateMultiSportArmCrossover(
+            entry = bicyflEntry,
+            games = emptyList(),
+            bullpenLogs = listOf(
+                com.chadgeist.diamondscorekeeper.domain.BullpenSessionLog(
+                    id = "bp1",
+                    date = "2026-06-08",
+                    teamId = "tm1",
+                    teamShort = "FRN",
+                    pitcherId = "p1",
+                    pitcherNumber = "7",
+                    pitcherName = "Chase Geist",
+                    pitches = 45,
+                    strikes = 30,
+                    balls = 15,
+                )
+            ),
+        )
+        assertTrue(armReport.isDualOverheadQb)
+        assertEquals(45, armReport.springBullpenPitchesTracked)
+        assertNull(ScoreEngine.isProtectedScheduleDay(armReport.safeRampUpOpenDateIso)) // Never Wed/Thu/Fri/Sun!
+
+        // Major Wave 10.4: Hands-Free Conversational Dugout Voice Q&A
+        val away = sampleSide("Frontier Hawks", "FRN")
+        val home = sampleSide("Valley Eagles", "VAL")
+        val liveGm = GameModel(
+            id = "w10_live",
+            sport = "baseball",
+            presetId = "bb-ll-majors",
+            rules = Presets.RULE_PRESETS.first { it.id == "bb-ll-majors" }.rules,
+            date = "2026-07-18",
+            away = away,
+            home = home,
+            events = listOf(GameEvent(type = "PLAY", code = "2B", location = "LCF", batterTo = 2, pitchesAdded = 18, strikesAdded = 12)),
+        )
+        val dueAns = com.chadgeist.diamondscorekeeper.util.MajorWave10Systems.answerDugoutVoiceQuestion("Who's due up?", liveGm, listOf(liveGm), Presets.DEFAULT_PITCH_RULES)
+        assertEquals("DUE UP", dueAns.categoryBadge)
+        assertTrue(dueAns.spokenAnswer.contains("FRN Batter 2"))
+        val pitchAns = com.chadgeist.diamondscorekeeper.util.MajorWave10Systems.answerDugoutVoiceQuestion("How many pitches left before rest?", liveGm, listOf(liveGm), Presets.DEFAULT_PITCH_RULES)
+        assertEquals("PITCH SMART", pitchAns.categoryBadge)
+        assertTrue(pitchAns.spokenAnswer.contains("18 pitches"))
+
+        // Major Wave 10.5: Handwritten Paper Scorebook Page OCR Reconstructor
+        val paperDraft = com.chadgeist.diamondscorekeeper.util.BoxScoreOcrParser.parseHandwrittenScorebookSheetLines(
+            listOf(
+                "#7 Chase Geist SS 1B 6-3 2B",
+                "#12 Aubree Geist CF BB F8 HR",
+            )
+        )
+        assertEquals(2, paperDraft.rows.size)
+        assertEquals(3, paperDraft.totalHitsDetected)
+        val myClub = TeamModel(id = "tm_frn", name = "Frontier Hawks", shortName = "FRN", players = listOf(PlayerModel("p7", "7", "Chase Geist")))
+        val reconstructed = com.chadgeist.diamondscorekeeper.util.BoxScoreOcrParser.reconstructHandwrittenPaperGameModel(
+            dateIso = "2026-07-18",
+            location = "Frontier Park",
+            myTeam = myClub,
+            myTeamIsHome = true,
+            opponentName = "Rivals",
+            myRunsFinal = 4,
+            oppRunsFinal = 2,
+            draft = paperDraft,
+        )
+        val recSt = ScoreEngine.deriveGameState(reconstructed)
+        assertEquals(4, recSt.home.runs)
+        assertEquals(2, recSt.away.runs)
+
+        // Major Wave 10.6, 10.7 & 10.8: OBS Transparent Overlay, 25-Yr HTML5 Time Capsule & 1,000-Game SHA-256 Audit
+        assertTrue(com.chadgeist.diamondscorekeeper.util.LocalStadiumTvServer.OBS_TRANSPARENT_OVERLAY_HTML.contains("rgba(0,0,0,0)"))
+        val capsuleHtml = com.chadgeist.diamondscorekeeper.util.MajorWave10Systems.buildStandaloneTimeCapsuleHtml(
+            teams = listOf(myClub),
+            games = listOf(reconstructed),
+            trophySummary = ScoreEngine.buildTrophyVaultSummary(listOf(reconstructed), listOf(myClub)),
+            passportVisits = emptyList(),
+            meritBadges = emptyList(),
+            generatedDateIso = "2026-07-18",
+        )
+        assertTrue(capsuleHtml.contains("25-Year Family &amp; Club Time Capsule") && capsuleHtml.contains("Frontier Hawks"))
+
+        val scaleAudit = com.chadgeist.diamondscorekeeper.util.MajorWave10Systems.runVaultIntegrityAuditAnd1000GameBenchmark(
+            realTeams = listOf(myClub),
+            realGames = listOf(reconstructed),
+        )
+        assertTrue(scaleAudit.allRealEntitiesValid)
+        assertEquals(64, scaleAudit.vaultSha256Hex.length)
+        assertEquals(1000, scaleAudit.syntheticBenchmarkGamesIndexed)
+        assertTrue("1,000-game indexed sweep took ${scaleAudit.avgSingleQueryMillis}ms", scaleAudit.avgSingleQueryMillis < 25.0)
+    }
+
+    @Test
+    fun epoch3Waves11To14_fastpitchDpFlexRules_slapHeatTriangle_windmillEquivMph_andDropDeadRevert() {
+        // Wave 14.3: Verify Free-Sub Showcase Pool 14+ Preset exists
+        val showcasePreset = Presets.RULE_PRESETS.firstOrNull { it.id == "sb-showcase-pool" }
+        assertNotNull(showcasePreset)
+        assertEquals("continuous", showcasePreset!!.rules.lineupMode)
+        assertEquals(70, showcasePreset.rules.dropDeadMin)
+
+        // Wave 11: DP/FLEX Wizard, Illegal Pitch Modern vs Legacy, Look-Back Out, Obstruction & Multi-Inning ITB
+        val fpRules = Presets.RULE_PRESETS.first { it.id == "sb-12u-plus" }.rules
+        val fpSlots = (1..9).map { idx ->
+            LineupSlot("fp_$idx", "$idx", "Slapper $idx", 14, bats = "L", startPos = if (idx == 4) "DP" else Presets.POSITIONS[idx - 1].code)
+        } + listOf(LineupSlot("fp_flex", "99", "Flex Pitcher", 14, startPos = "1B", isFlexOnly = true))
+        val fpDef = fpSlots.filter { it.startPos != "DP" }.associate { it.startPos to it.playerId }
+        val fpBench = fpSlots + listOf(LineupSlot("fp_sub1", "22", "Fresh Runner", 14, startPos = ""))
+        val fpSide = GameSideSetup("tm_fp", "Keystone Fastpitch", "KFP", lineup = fpSlots, roster = fpBench, defense = fpDef)
+
+        val fpGame = GameModel(
+            id = "fp_g1",
+            sport = "softball",
+            presetId = "sb-12u-plus",
+            rules = fpRules,
+            date = "2026-07-18",
+            away = fpSide,
+            home = fpSide.copy(teamId = "tm_fp2", shortName = "OPP"),
+            events = listOf(
+                GameEvent(type = "PLAY", code = "BUNT1B", location = "3B", shortGameStyle = "SOFT_SLAP", homeToFirstSec = 2.74, batterTo = 1),
+                GameEvent(type = "PLAY", code = "SAC", notation = "SAC 5-4", location = "3B", shortGameStyle = "DRAG", batterOut = true, runnerMoves = listOf(RunnerMove(1, 2))),
+            ),
+        )
+        val fpDerived = ScoreEngine.deriveGameState(fpGame)
+        val dpStatus = ScoreEngine.computeDpFlexLinkageStatus(fpGame, fpDerived, "away")
+        val wizOpts = com.chadgeist.diamondscorekeeper.domain.FastpitchChampionshipEngine.buildDpFlexWizardOptions(dpStatus)
+        assertEquals(4, wizOpts.size)
+
+        val crCands = com.chadgeist.diamondscorekeeper.domain.FastpitchChampionshipEngine.evaluateFastpitchCourtesyRunners(fpGame, fpDerived, "away", "P")
+        assertTrue(crCands.first().isEligibleUnderStrictFp)
+        assertEquals("fp_sub1", crCands.first().slot.playerId)
+
+        val modernIp = com.chadgeist.diamondscorekeeper.domain.FastpitchChampionshipEngine.buildFastpitchIllegalPitchEvents(
+            mode = com.chadgeist.diamondscorekeeper.domain.FastpitchIllegalPitchRuleMode.MODERN_BALL_ONLY,
+            currentBases = fpDerived.bases,
+        )
+        assertEquals(1, modernIp.size) // Ball only!
+        val legacyIp = com.chadgeist.diamondscorekeeper.domain.FastpitchChampionshipEngine.buildFastpitchIllegalPitchEvents(
+            mode = com.chadgeist.diamondscorekeeper.domain.FastpitchIllegalPitchRuleMode.LEGACY_BALL_PLUS_ADVANCE,
+            currentBases = fpDerived.bases,
+        )
+        assertEquals(2, legacyIp.size) // Runner advance + Ball!
+
+        val obsRuling = com.chadgeist.diamondscorekeeper.domain.FastpitchChampionshipEngine.adjudicateObstructionOrInterference(true, 2, "fp_1")
+        assertEquals("DELAYED DEAD BALL", obsRuling.ballStatusBadge)
+
+        // Wave 12: 5-Zone Short-Game Heat Triangle, Sac Scorecard & Live Opponent Short-Game Threat Alert
+        val triangle = com.chadgeist.diamondscorekeeper.domain.FastpitchChampionshipEngine.computeShortGameFiveZoneTriangle(listOf(fpGame))
+        assertEquals(5, triangle.size)
+        assertEquals(2, triangle.first { it.zoneCode == "3B_LINE" }.attempts)
+        val sacCard = com.chadgeist.diamondscorekeeper.domain.FastpitchChampionshipEngine.computeSacBuntAndSqueezeScorecard(listOf(fpGame))
+        assertEquals("100%", sacCard.executionPctText)
+
+        // Give Slapper 1 a 2nd short-game play so live dugout threat alert fires!
+        val fpGame2 = fpGame.copy(id = "fp_g2")
+        val threat = com.chadgeist.diamondscorekeeper.domain.FastpitchChampionshipEngine.checkLiveBatterShortGameThreat(
+            batter = fpSlots.first(),
+            activeGame = fpGame,
+            allGames = listOf(fpGame, fpGame2),
+        )
+        assertTrue(threat.isThreatActive)
+        assertTrue(threat.bannerHeadline.contains("Pull Corners In"))
+
+        // Wave 13: 43-ft Windmill Reaction-Time Equivalent MPH & Protected-Day-Safe Spinner Drills
+        val equiv63 = com.chadgeist.diamondscorekeeper.domain.FastpitchChampionshipEngine.computeFastpitchReactionEquivalentMph(63.0, 43, 12)
+        assertTrue("Expected 63mph @ 43ft >= 88mph MLB equiv, got ${equiv63.equivalentBaseball60Ft6Mph}", equiv63.equivalentBaseball60Ft6Mph >= 88.0)
+        val (safeSpinnerDate, drills) = com.chadgeist.diamondscorekeeper.domain.FastpitchChampionshipEngine.buildProtectedDaySafeSpinnerDrillCard("2026-07-16") // Thursday -> Saturday 2026-07-18!
+        assertNull(ScoreEngine.isProtectedScheduleDay(safeSpinnerDate))
+        assertEquals(5, drills.size)
+
+        // Wave 14: Timed Showcase Drop-Dead Revert Auditor, 60-ft Catcher Pop-Time & Percussion Stingers
+        val incompleteTop2Game = fpGame.copy(
+            events = listOf(
+                GameEvent(type = "BOOTH_ADJUST", target = "AWAY_RUN", delta = 2),
+                GameEvent(type = "END_HALF"),
+                GameEvent(type = "BOOTH_ADJUST", target = "HOME_RUN", delta = 3),
+                GameEvent(type = "END_HALF"),
+                // Top 2: Visitor scores 4 in incomplete Top 2 before drop-dead horn!
+                GameEvent(type = "BOOTH_ADJUST", target = "AWAY_RUN", delta = 4),
+            )
+        )
+        val incDerived = ScoreEngine.deriveGameState(incompleteTop2Game)
+        val revertAudit = com.chadgeist.diamondscorekeeper.domain.FastpitchChampionshipEngine.computeDropDeadRevertScoreAudit(incompleteTop2Game, incDerived)
+        assertEquals(6, revertAudit.liveAwayRuns)
+        assertEquals(3, revertAudit.liveHomeRuns)
+        assertEquals(1, revertAudit.lastCompletedFullInning)
+        assertEquals(2, revertAudit.revertedAwayRuns) // Reverts to End of Inning 1 (2-3)!
+        assertEquals(3, revertAudit.revertedHomeRuns)
+        assertTrue(revertAudit.revertChangesScore)
+
+        val pop60 = com.chadgeist.diamondscorekeeper.domain.FastpitchChampionshipEngine.evaluateFastpitch60FtPopTime(1.75)
+        assertTrue(pop60.benchmarkTier.contains("Elite"))
+
+        listOf("spirit_clap_pulse", "drumline_two_out", "showcase_rally_stomp").forEach { key ->
+            val pcm = com.chadgeist.diamondscorekeeper.util.BallparkDjController.synthesizeRiffPcmSamples(key)
+            assertTrue("Expected non-silent PCM for $key", pcm.size > 4000 && pcm.any { it.toInt() != 0 })
+        }
+    }
 }

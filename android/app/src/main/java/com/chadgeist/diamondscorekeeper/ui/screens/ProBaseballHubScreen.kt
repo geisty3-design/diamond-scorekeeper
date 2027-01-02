@@ -241,6 +241,13 @@ fun ProBaseballHubScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     SmallActionPill(
+                        text = "GM & Map",
+                        icon = Icons.Rounded.GridView,
+                        containerColor = Gold400,
+                        contentColor = Turf950,
+                        onClick = { vm.openWave9ProSheet("armchair") },
+                    )
+                    SmallActionPill(
                         text = "Passport (${state.ballparkPassportVisits.size})",
                         icon = Icons.Rounded.Place,
                         containerColor = BallEmerald,
