@@ -11,6 +11,7 @@ import com.chadgeist.diamondscorekeeper.domain.LineupSlot
 import com.chadgeist.diamondscorekeeper.domain.PlayerModel
 import com.chadgeist.diamondscorekeeper.domain.Presets
 import com.chadgeist.diamondscorekeeper.domain.RunnerMove
+import com.chadgeist.diamondscorekeeper.domain.ScoreEngine
 import com.chadgeist.diamondscorekeeper.domain.TeamModel
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -644,13 +645,31 @@ object BoxScoreOcrParser {
             events.add(GameEvent(type = "END_HALF"))
             emitHandwrittenColumns()
             // Align exact home score to official final runs
-            val preModel = GameModel(away = oppSetup, home = mySetup, rules = rules, events = events.toList())
+            val preModel = GameModel(
+                id = "tmp_paper_home",
+                sport = myTeam.sport,
+                presetId = preset.id,
+                rules = rules,
+                date = dateIso,
+                away = oppSetup,
+                home = mySetup,
+                events = events.toList(),
+            )
             val curHomeRuns = ScoreEngine.deriveGameState(preModel).home.runs
             val diff = myRunsFinal - curHomeRuns
             if (diff != 0) events.add(GameEvent(type = "BOOTH_ADJUST", target = "HOME_RUN", delta = diff))
         } else {
             emitHandwrittenColumns()
-            val preModel = GameModel(away = mySetup, home = oppSetup, rules = rules, events = events.toList())
+            val preModel = GameModel(
+                id = "tmp_paper_away",
+                sport = myTeam.sport,
+                presetId = preset.id,
+                rules = rules,
+                date = dateIso,
+                away = mySetup,
+                home = oppSetup,
+                events = events.toList(),
+            )
             val curAwayRuns = ScoreEngine.deriveGameState(preModel).away.runs
             val diff = myRunsFinal - curAwayRuns
             if (diff != 0) events.add(GameEvent(type = "BOOTH_ADJUST", target = "AWAY_RUN", delta = diff))

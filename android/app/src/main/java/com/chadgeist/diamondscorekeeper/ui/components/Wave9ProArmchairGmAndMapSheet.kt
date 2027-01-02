@@ -736,7 +736,7 @@ fun Wave9ProArmchairGmAndMapSheet(
                                         .take(6)
                                     val fetched = withContext(Dispatchers.IO) {
                                         targets.mapNotNull { g ->
-                                            runCatching { MlbStatsClient.fetchGameCenterDetail(g.gamePk).getOrNull() }.getOrNull()
+                                            runCatching { MlbStatsClient.fetchProGameCenter(g.gamePk).getOrNull() }.getOrNull()
                                         }
                                     }
                                     scannedStatcastFeeds = fetched

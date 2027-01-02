@@ -904,7 +904,7 @@ object Wave9ProArmchairAndMapEngine {
 
         val farmLines = buildList {
             prospectWatchLiveLines.take(4).forEach { pl ->
-                add("★ ${pl.fullName} (${pl.affiliateAbbr} ${pl.levelCode}): ${pl.liveLineText}")
+                add("★ ${pl.entry.fullName} (${pl.currentTeamAbbr} ${pl.currentLevelCode}): ${pl.latestGameLine}")
             }
             if (isEmpty()) {
                 farmStandouts.take(4).forEach { fs ->

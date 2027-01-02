@@ -4211,7 +4211,7 @@ class ScoreEngineTest {
         val capsuleHtml = com.chadgeist.diamondscorekeeper.util.MajorWave10Systems.buildStandaloneTimeCapsuleHtml(
             teams = listOf(myClub),
             games = listOf(reconstructed),
-            trophySummary = ScoreEngine.buildTrophyVaultSummary(listOf(reconstructed), listOf(myClub)),
+            trophySummary = ScoreEngine.buildCareerTrophyVault(listOf(reconstructed), listOf(myClub)),
             passportVisits = emptyList(),
             meritBadges = emptyList(),
             generatedDateIso = "2026-07-18",
@@ -4259,7 +4259,7 @@ class ScoreEngineTest {
             ),
         )
         val fpDerived = ScoreEngine.deriveGameState(fpGame)
-        val dpStatus = ScoreEngine.computeDpFlexLinkageStatus(fpGame, fpDerived, "away")
+        val dpStatus = ScoreEngine.inspectDpFlexLinkage(fpGame, fpDerived, "away")
         val wizOpts = com.chadgeist.diamondscorekeeper.domain.FastpitchChampionshipEngine.buildDpFlexWizardOptions(dpStatus)
         assertEquals(4, wizOpts.size)
 

@@ -527,7 +527,9 @@ object FastpitchChampionshipEngine {
                 bats = pl.bats,
                 totalShortGamePa = pa,
                 shortGameHits = hits,
-                baOnShortGameText = if (pa > 0) ScoreEngine.fmtAvg(hits, pa) else "—",
+                baOnShortGameText = if (pa > 0) {
+                    if (hits >= pa) "1.000" else String.format(Locale.US, ".%03d", ((hits * 1000.0) / pa).roundToInt())
+                } else "—",
                 primaryStyleLabel = domLabel,
                 bestHomeToFirstSecText = bestH2f,
             )
@@ -762,7 +764,9 @@ object FastpitchChampionshipEngine {
         games: List<GameModel>,
         referenceDateIso: String = ScoreEngine.todayIso(),
     ): List<FastpitchWeekendCircleWorkloadRow> {
-        val cutoffIso = ScoreEngine.addCalendarDays(referenceDateIso, -6)
+        val cutoffIso = runCatching {
+            java.time.LocalDate.parse(referenceDateIso).minusDays(6).toString()
+        }.getOrDefault(referenceDateIso)
         data class Acc(
             val name: String,
             val teamShort: String,

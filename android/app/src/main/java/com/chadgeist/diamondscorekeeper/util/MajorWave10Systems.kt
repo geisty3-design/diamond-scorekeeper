@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import androidx.core.content.FileProvider
+import com.chadgeist.diamondscorekeeper.data.GameEntity
 import com.chadgeist.diamondscorekeeper.domain.BallparkPassportVisit
 import com.chadgeist.diamondscorekeeper.domain.BullpenSessionLog
 import com.chadgeist.diamondscorekeeper.domain.GameModel
@@ -486,7 +487,7 @@ object MajorWave10Systems {
                             val line = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8)).readLine()
                             if (!line.isNullOrBlank()) {
                                 decryptMeshPacket(normRoom, line).onSuccess { plain ->
-                                    val gm = GameModel.fromJson(JSONObject(plain))
+                                    val gm = GameEntity.fromBackupJson(JSONObject(plain)).toModel()
                                     val hostIp = sock.inetAddress?.hostAddress.orEmpty()
                                     if (hostIp.isNotBlank() && hostIp !in discoveredPeers) discoveredPeers.add(hostIp)
                                     lastMeshEventNote = "Synced encrypted snapshot '${gm.away.shortName}@${gm.home.shortName}' (${gm.events.size} events)"
@@ -550,7 +551,7 @@ object MajorWave10Systems {
                 if (explicitPeerIp.isNotBlank()) add(explicitPeerIp.trim())
             }
             if (targets.isEmpty()) return
-            val cipherLine = encryptMeshPacket(activeRoomCode, game.toJson().toString())
+            val cipherLine = encryptMeshPacket(activeRoomCode, GameEntity.fromModel(game).toBackupJson().toString())
             meshPool.execute {
                 targets.forEach { ip ->
                     runCatching {
@@ -612,7 +613,11 @@ object MajorWave10Systems {
         }
 
         // Advance from offSeasonRestStartIso by recWeeks * 7 days, then snap to next Protected-Day-safe open day (never Wed/Thu/Fri/Sun!)
-        val rawResumeIso = ScoreEngine.addCalendarDays(entry.offSeasonRestStartIso.ifBlank { ScoreEngine.todayIso() }, recWeeks * 7)
+        val rawResumeIso = runCatching {
+            java.time.LocalDate.parse(entry.offSeasonRestStartIso.ifBlank { ScoreEngine.todayIso() })
+                .plusDays((recWeeks * 7).toLong())
+                .toString()
+        }.getOrElse { ScoreEngine.todayIso() }
         val safeOpenDateIso = ScoreEngine.nextOpenPracticeDate(rawResumeIso)
 
         val alertLevel = when {
@@ -738,7 +743,7 @@ object MajorWave10Systems {
 
         // 4. Mandatory Play Compliance
         if (low.contains("mandatory") || low.contains("minimum play") || low.contains("needs innings") || low.contains("fair play")) {
-            val mp = ScoreEngine.buildMandatoryPlayReport(game, st)
+            val mp = ScoreEngine.computeMandatoryPlayCompliance(game, st)
             return DugoutVoiceQaAnswer(
                 question = q,
                 categoryBadge = "MANDATORY PLAY",
@@ -909,7 +914,7 @@ object MajorWave10Systems {
         onToast: (String) -> Unit,
     ) {
         runCatching {
-            val trophy = ScoreEngine.buildTrophyVaultSummary(games, teams)
+            val trophy = ScoreEngine.buildCareerTrophyVault(games, teams)
             val html = buildStandaloneTimeCapsuleHtml(
                 teams = teams,
                 games = games,

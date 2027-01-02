@@ -136,7 +136,7 @@ fun FastpitchChampionshipSuiteSheet(
                         onSelect = { dpFlexSide = it },
                     )
                     val dpStatus = remember(activeGame, activeDerived, dpFlexSide) {
-                        ScoreEngine.computeDpFlexLinkageStatus(activeGame, activeDerived, dpFlexSide)
+                        ScoreEngine.inspectDpFlexLinkage(activeGame, activeDerived, dpFlexSide)
                     }
                     TonalListTile {
                         Text(
