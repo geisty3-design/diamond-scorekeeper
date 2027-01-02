@@ -13,7 +13,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -79,7 +78,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,7 +86,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.chadgeist.diamondscorekeeper.R
 import com.chadgeist.diamondscorekeeper.domain.SavantZoneCell
 import com.chadgeist.diamondscorekeeper.domain.SavantZoneHeatmap
 import com.chadgeist.diamondscorekeeper.ui.theme.Gold400
@@ -114,19 +111,25 @@ fun rememberHapticTap(): () -> Unit {
 fun BentoCard(
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
-    cornerRadius: Dp = 26.dp,
+    cornerRadius: Dp = 20.dp,
     contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(cornerRadius),
+            ),
         shape = RoundedCornerShape(cornerRadius),
         color = containerColor,
-        shadowElevation = 1.dp,
+        shadowElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier.padding(contentPadding),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content,
         )
     }
@@ -135,38 +138,34 @@ fun BentoCard(
 @Composable
 fun ExpressiveHeroCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 28.dp,
+    cornerRadius: Dp = 22.dp,
     contentPadding: PaddingValues = PaddingValues(18.dp),
-    useMacroBaseballPhoto: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") useMacroBaseballPhoto: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val scrimBrush = Brush.verticalGradient(
+    val slateBrush = Brush.linearGradient(
         colors = listOf(
-            Turf950.copy(alpha = 0.48f),
-            Turf950.copy(alpha = 0.80f),
-            Turf950.copy(alpha = 0.94f),
+            Color(0xFF0F172A),
+            Color(0xFF1E293B),
         ),
     )
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = Color.White.copy(alpha = 0.12f),
+                shape = RoundedCornerShape(cornerRadius),
+            ),
         shape = RoundedCornerShape(cornerRadius),
-        color = Turf950,
-        shadowElevation = 8.dp,
+        color = Color(0xFF0F172A),
+        shadowElevation = 2.dp,
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Image(
-                painter = painterResource(
-                    id = if (useMacroBaseballPhoto) R.drawable.bg_baseball_turf else R.drawable.bg_stadium_hero
-                ),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize(),
-            )
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(scrimBrush),
-            )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(slateBrush),
+        ) {
             Column(
                 modifier = Modifier.padding(contentPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -184,15 +183,16 @@ fun ExpressiveHeroCard(
 fun PlayerPortraitAvatar(
     playerId: String,
     number: String,
-    teamColorHex: String = "#183829",
+    teamColorHex: String = "#1E293B",
     photoUri: String = "",
     modifier: Modifier = Modifier,
     size: Dp = 54.dp,
-    cornerRadius: Dp = 16.dp,
+    cornerRadius: Dp = 14.dp,
     showNumberPill: Boolean = true,
 ) {
     val context = LocalContext.current
-    val base = parseHexColor(teamColorHex, Turf800)
+    val normalizedHex = if (teamColorHex.equals("#183829", ignoreCase = true)) "#1E293B" else teamColorHex
+    val base = parseHexColor(normalizedHex, Turf800)
     val lighter = lerp(base, Color.White, 0.22f)
     val darker = lerp(base, Color.Black, 0.48f)
     val model = remember(playerId, photoUri) {
@@ -331,7 +331,8 @@ fun TeamCrestBadge(
     modifier: Modifier = Modifier,
     size: Dp = 38.dp,
 ) {
-    val base = parseHexColor(colorHex, Turf800)
+    val normalizedHex = if (colorHex.equals("#183829", ignoreCase = true)) "#1E293B" else colorHex
+    val base = parseHexColor(normalizedHex, Turf800)
     val lighter = lerp(base, Color.White, 0.16f)
     val darker = lerp(base, Color.Black, 0.28f)
     val code = shortName.trim().uppercase().take(4).ifBlank { "TM" }
@@ -366,12 +367,13 @@ fun TeamCrestBadge(
 @Composable
 fun JerseyAvatarBadge(
     number: String,
-    teamColorHex: String = "#183829",
+    teamColorHex: String = "#1E293B",
     modifier: Modifier = Modifier,
     size: Dp = 40.dp,
 ) {
-    val base = parseHexColor(teamColorHex, Turf800)
-    val darker = lerp(base, Color.Black, 0.32f)
+    val normalizedHex = if (teamColorHex.equals("#183829", ignoreCase = true)) "#1E293B" else teamColorHex
+    val base = parseHexColor(normalizedHex, Turf800)
+    val darker = lerp(base, Color.Black, 0.28f)
     val numClean = number.trim().ifBlank { "0" }
 
     Box(
@@ -379,7 +381,7 @@ fun JerseyAvatarBadge(
             .size(size)
             .clip(CircleShape)
             .background(Brush.radialGradient(listOf(base, darker)))
-            .border(1.5.dp, Gold400.copy(alpha = 0.65f), CircleShape),
+            .border(1.2.dp, Color.White.copy(alpha = 0.35f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -572,18 +574,18 @@ fun DatePickerPillField(
 }
 
 val PRO_TEAM_COLOR_SWATCHES = listOf(
+    "#1D4ED8" to "Sports Royal",
     "#E81828" to "Crimson",
-    "#183829" to "Ballpark Turf",
-    "#005A9C" to "Dodger Royal",
-    "#27251F" to "Pirate Black",
-    "#002D72" to "Stadium Navy",
-    "#EB6E1F" to "Sunset Orange",
-    "#6D28D9" to "Fastpitch Violet",
-    "#B45309" to "Gold Amber",
-    "#0D746D" to "Teal",
-    "#8B1D24" to "Maroon",
-    "#1E3A8A" to "Cobalt",
-    "#334155" to "Slate",
+    "#0F172A" to "Carbon Navy",
+    "#005A9C" to "Dodger Blue",
+    "#27251F" to "Obsidian",
+    "#0284C7" to "Sky Blue",
+    "#EA580C" to "Blaze Orange",
+    "#7C3AED" to "Fastpitch Violet",
+    "#059669" to "Emerald",
+    "#0D9488" to "Teal",
+    "#991B1B" to "Cardinal",
+    "#475569" to "Cool Slate",
 )
 
 /**
@@ -864,7 +866,7 @@ fun SmallActionPill(
 fun TonalListTile(
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
-    cornerRadius: Dp = 20.dp,
+    cornerRadius: Dp = 16.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -880,8 +882,8 @@ fun TonalListTile(
         color = containerColor,
     ) {
         Column(
-            modifier = Modifier.padding(13.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
             content = content,
         )
     }
@@ -890,8 +892,8 @@ fun TonalListTile(
 @Composable
 fun StatusCapsule(
     text: String,
-    containerColor: Color = Gold500,
-    contentColor: Color = Color(0xFF102019),
+    containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -901,7 +903,7 @@ fun StatusCapsule(
     ) {
         Text(
             text = text,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.5.dp),
             style = MaterialTheme.typography.labelSmall,
             color = contentColor,
             fontWeight = FontWeight.Bold,
@@ -989,8 +991,8 @@ fun SavantZoneHeatmapCard(
                 modifier = Modifier
                     .width(214.dp)
                     .height(238.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFF0A1712))
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF0F172A))
                     .padding(10.dp),
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {

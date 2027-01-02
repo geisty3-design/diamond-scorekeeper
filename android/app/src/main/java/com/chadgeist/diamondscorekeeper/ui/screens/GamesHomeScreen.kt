@@ -1616,7 +1616,7 @@ private fun EmptyVisualPlaceholder(
 }
 
 @Composable
-private fun PitchRulesEditorSheet(
+internal fun PitchRulesEditorSheet(
     initial: PitchRulesConfig,
     onDismiss: () -> Unit,
     onResetDefaults: () -> Unit,
@@ -1899,7 +1899,7 @@ private fun WeekendScheduleAndArmPlannerView(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ScheduleEventEditorSheet(
+internal fun ScheduleEventEditorSheet(
     initial: ScheduledTeamEvent,
     teams: List<TeamModel>,
     onDismiss: () -> Unit,
@@ -2045,7 +2045,7 @@ private fun ScheduleEventEditorSheet(
 }
 
 @Composable
-private fun AttendanceRsvpSheet(
+internal fun AttendanceRsvpSheet(
     event: ScheduledTeamEvent,
     team: TeamModel,
     onTogglePlayer: (String) -> Unit,

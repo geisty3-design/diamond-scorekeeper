@@ -70,7 +70,7 @@ class DiamondWearTileService : TileService() {
             .setClickable(launchClickable)
             .setBackground(
                 Background.Builder()
-                    .setColor(argb(0xFF0A2118.toInt()))
+                    .setColor(argb(0xFF090D16.toInt()))
                     .setCorner(Corner.Builder().setRadius(dp(999f)).build())
                     .build()
             )
@@ -119,7 +119,7 @@ class DiamondWearTileService : TileService() {
                         FontStyle.Builder()
                             .setSize(sp(10.5f))
                             .setWeight(LayoutElementBuilders.FONT_WEIGHT_BOLD)
-                            .setColor(argb(0xFFF3BE58.toInt()))
+                            .setColor(argb(0xFF38BDF8.toInt()))
                             .build()
                     )
                     .build()
@@ -157,7 +157,7 @@ class DiamondWearTileService : TileService() {
                     .setFontStyle(
                         FontStyle.Builder()
                             .setSize(sp(10f))
-                            .setColor(argb(0xFFA7C7B8.toInt()))
+                            .setColor(argb(0xFF94A3B8.toInt()))
                             .build()
                     )
                     .build()
@@ -175,6 +175,6 @@ class DiamondWearTileService : TileService() {
     }
 
     companion object {
-        private const val RES_VER = "2"
+        private const val RES_VER = "3"
     }
 }

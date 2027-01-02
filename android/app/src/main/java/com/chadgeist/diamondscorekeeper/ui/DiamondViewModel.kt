@@ -113,6 +113,7 @@ enum class DiamondTab {
     LIVE,
     SCOREBOOK,
     TEAMS,
+    TOOLKIT,
 }
 
 data class UpdateUiState(
@@ -260,6 +261,7 @@ data class DiamondUiState(
     val activeWave9ProSheetTab: String? = null,
     val activeWave10StudioTab: String? = null,
     val activeFastpitchSuiteTab: String? = null,
+    val useAdvancedScorekeeperDesk: Boolean = false,
     val connectedWatches: List<String> = emptyList(),
     val pairedWatchVersion: String = "",
     val postGameReport: PostGameAutopilotReport? = null,
@@ -644,10 +646,10 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             dao.setSetting(SettingEntity("theme_mode", clean))
         }
         val label = when (clean) {
-            "bleacher" -> "1000-Nit Noon Bleacher Daylight"
-            "dark" -> "OLED Stadium Night"
-            "light" -> "Turf Daylight"
-            else -> "System Auto"
+            "bleacher" -> "Sunlight High-Contrast"
+            "dark" -> "Carbon Dark"
+            "light" -> "Crisp Light"
+            else -> "Follow Pixel System"
         }
         showToast("Theme: $label")
     }
@@ -684,6 +686,10 @@ class DiamondViewModel(app: Application) : AndroidViewModel(app) {
             dao.setSetting(SettingEntity("dynamic_color", next.toString()))
         }
         showToast(if (next) "Pixel Material You Wallpaper Palette ON" else "Ballpark Emerald Palette ON")
+    }
+
+    fun setAdvancedScorekeeperDesk(enabled: Boolean) {
+        _state.update { it.copy(useAdvancedScorekeeperDesk = enabled) }
     }
 
     fun selectGame(gameId: String, goToTab: DiamondTab = DiamondTab.LIVE) {

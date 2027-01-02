@@ -69,14 +69,14 @@ import androidx.wear.compose.material.VignettePosition
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val TurfBg = Color(0xFF071610)
-private val TurfSurface = Color(0xFF112A1F)
-private val TurfCard = Color(0xFF17382A)
-private val GoldAccent = Color(0xFFF3BE58)
-private val BallGreen = Color(0xFF22C55E)
+private val TurfBg = Color(0xFF090D16)
+private val TurfSurface = Color(0xFF111827)
+private val TurfCard = Color(0xFF1E293B)
+private val GoldAccent = Color(0xFF38BDF8)
+private val BallGreen = Color(0xFF10B981)
 private val StrikeGold = Color(0xFFF59E0B)
 private val OutRed = Color(0xFFEF4444)
-private val MutedMint = Color(0xFFA7C7B8)
+private val MutedMint = Color(0xFF94A3B8)
 
 class WearMainActivity : ComponentActivity() {
 

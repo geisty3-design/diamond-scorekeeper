@@ -4762,7 +4762,7 @@ private fun LiveGameToolsSheet(
 }
 
 @Composable
-private fun InPlayOutcomePickerSheet(
+internal fun InPlayOutcomePickerSheet(
     st: DerivedGameState,
     onDismiss: () -> Unit,
     onPick: (String) -> Unit,
@@ -4790,7 +4790,7 @@ private fun InPlayOutcomePickerSheet(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PlayConfirmationSheet(
+internal fun PlayConfirmationSheet(
     code: String,
     st: DerivedGameState,
     fromQuickMode: Boolean,
@@ -5138,7 +5138,7 @@ private fun PlayConfirmationSheet(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RunnerActionSheet(
+internal fun RunnerActionSheet(
     game: GameModel,
     baseNum: Int,
     st: DerivedGameState,
@@ -5390,7 +5390,7 @@ private fun RunnerActionSheet(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SubstitutionsSheet(
+internal fun SubstitutionsSheet(
     game: GameModel,
     st: DerivedGameState,
     initialTab: String,

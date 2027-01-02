@@ -1086,7 +1086,7 @@ private fun ProScoreboardGameCard(
 }
 
 @Composable
-private fun MiniBasesDiamond(
+internal fun MiniBasesDiamond(
     onFirst: Boolean,
     onSecond: Boolean,
     onThird: Boolean,
@@ -1111,7 +1111,7 @@ private fun MiniBasesDiamond(
 }
 
 @Composable
-private fun ProStandingsTabBody(
+internal fun ProStandingsTabBody(
     standings: List<ProDivisionStandings>,
     milbStandingsByLevel: Map<String, List<ProDivisionStandings>>,
     postseasonBracket: com.chadgeist.diamondscorekeeper.network.ProPostseasonBracket? = null,
@@ -1558,7 +1558,7 @@ private fun StandingsTableCard(
 }
 
 @Composable
-private fun ProLeadersTabBody(
+internal fun ProLeadersTabBody(
     categories: List<ProStatLeaderCategory>,
     selectedCode: String,
     onSelectCode: (String) -> Unit,
@@ -1747,7 +1747,7 @@ private fun OffseasonSpringCountdownBanner(
 }
 
 @Composable
-private fun ProTransactionsWireBody(
+internal fun ProTransactionsWireBody(
     items: List<ProTransactionItem>,
     favoriteIds: Set<Int>,
     starredOnly: Boolean,
@@ -2417,7 +2417,7 @@ private fun OrgLeaderPlayerRow(
 }
 
 @Composable
-private fun ProGameCenterSheet(
+internal fun ProGameCenterSheet(
     detail: ProGameCenterDetail,
     isRefreshing: Boolean,
     isPinnedOfflineForever: Boolean = false,
@@ -2963,7 +2963,7 @@ private fun ProPitchZoneMiniCanvas(dots: List<PaPitchDot>) {
 }
 
 @Composable
-private fun ProPlayerProfileSheet(
+internal fun ProPlayerProfileSheet(
     profile: ProPlayerProfileDetail,
     onDismiss: () -> Unit,
 ) {
@@ -3171,7 +3171,7 @@ private val HISTORIC_MLB_MOMENTS = listOf(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ProHistoricalTimeMachineSheet(
+internal fun ProHistoricalTimeMachineSheet(
     currentDate: String,
     passportVisits: List<BallparkPassportVisit>,
     onJumpToDate: (String) -> Unit,

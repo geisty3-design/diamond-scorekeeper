@@ -19,64 +19,64 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Ballpark Turf & Stadium Expressive Tonal Palette (Paired with Geist Command Center)
-val Turf950 = Color(0xFF071912)
-val Turf900 = Color(0xFF0E291E)
-val Turf800 = Color(0xFF163D2C)
-val Turf700 = Color(0xFF1F563E)
-val Turf500 = Color(0xFF2E855E)
-val Turf100 = Color(0xFFD7F2E4)
+// Clean Modern Pro-Sports Carbon-Slate & Electric Royal/Sky Palette (Zero Green/Gold Swamp)
+val Turf950 = Color(0xFF0A0F1A)
+val Turf900 = Color(0xFF0F172A)
+val Turf800 = Color(0xFF1E293B)
+val Turf700 = Color(0xFF334155)
+val Turf500 = Color(0xFF2563EB)
+val Turf100 = Color(0xFFE2E8F0)
 
-val Gold700 = Color(0xFF8A6014)
-val Gold600 = Color(0xFFB47E1B)
-val Gold500 = Color(0xFFD99B26)
-val Gold400 = Color(0xFFF3BE58)
-val Gold100 = Color(0xFFFEF3D6)
+val Gold700 = Color(0xFF1E40AF)
+val Gold600 = Color(0xFF1D4ED8)
+val Gold500 = Color(0xFF38BDF8)
+val Gold400 = Color(0xFF38BDF8)
+val Gold100 = Color(0xFFDBEAFE)
 
-val ClayDirt = Color(0xFFB87947)
-val ClayDirtDark = Color(0xFF8D5830)
+val ClayDirt = Color(0xFFC2855A)
+val ClayDirtDark = Color(0xFF8C5B38)
 val StrikeAmber = Color(0xFFF59E0B)
-val BallEmerald = Color(0xFF22C55E)
+val BallEmerald = Color(0xFF10B981)
 val OutCrimson = Color(0xFFEF4444)
 val ProSapphire = Color(0xFF2563EB)
 
-// Light Tonal Surface Hierarchy
-val CanvasLight = Color(0xFFF3F6F4)
+// Daytime Light Surface Hierarchy (Crisp White Cards on Cool Sports Slate Canvas)
+val CanvasLight = Color(0xFFF5F7FA)
 val ContainerLowestLight = Color(0xFFFFFFFF)
 val ContainerLowLight = Color(0xFFFFFFFF)
-val ContainerLight = Color(0xFFEAF0ED)
-val ContainerHighLight = Color(0xFFE0E8E4)
-val ContainerHighestLight = Color(0xFFD5E0DA)
-val InkLight = Color(0xFF101C17)
-val InkMutedLight = Color(0xFF475A51)
-val OutlineLight = Color(0xFFC4D2CA)
+val ContainerLight = Color(0xFFF1F5F9)
+val ContainerHighLight = Color(0xFFE2E8F0)
+val ContainerHighestLight = Color(0xFFCBD5E1)
+val InkLight = Color(0xFF0F172A)
+val InkMutedLight = Color(0xFF475569)
+val OutlineLight = Color(0xFFE2E8F0)
 
-// Dark OLED Tonal Surface Hierarchy (Pixel 10 Pro XL)
-val SlateCanvasDark = Color(0xFF09100E)
-val SlateCardDark = Color(0xFF111B18)
-val SlateContainerDark = Color(0xFF172320)
-val SlateMutedDark = Color(0xFF1E2D29)
-val SlateHighestDark = Color(0xFF263934)
-val InkDark = Color(0xFFECF4F0)
-val InkMutedDark = Color(0xFF98AFA6)
-val OutlineDark = Color(0xFF2B3F39)
+// Night Carbon-Black OLED Surface Hierarchy (Pixel 10 Pro XL)
+val SlateCanvasDark = Color(0xFF090D16)
+val SlateCardDark = Color(0xFF111827)
+val SlateContainerDark = Color(0xFF162032)
+val SlateMutedDark = Color(0xFF1E293B)
+val SlateHighestDark = Color(0xFF283548)
+val InkDark = Color(0xFFF8FAFC)
+val InkMutedDark = Color(0xFF94A3B8)
+val OutlineDark = Color(0xFF1E293B)
 
 private val LightColors = lightColorScheme(
-    primary = Turf800,
+    primary = Color(0xFF1D4ED8),
     onPrimary = Color.White,
-    primaryContainer = Turf100,
-    onPrimaryContainer = Turf950,
-    secondary = Gold600,
+    primaryContainer = Color(0xFFDBEAFE),
+    onPrimaryContainer = Color(0xFF0F172A),
+    secondary = Color(0xFF0F172A),
     onSecondary = Color.White,
-    secondaryContainer = Gold100,
-    onSecondaryContainer = Turf950,
-    tertiary = Color(0xFF1D4ED8),
+    secondaryContainer = Color(0xFFE2E8F0),
+    onSecondaryContainer = Color(0xFF0F172A),
+    tertiary = Color(0xFF0284C7),
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFDBEAFE),
-    onTertiaryContainer = Color(0xFF1E3A8A),
+    tertiaryContainer = Color(0xFFE0F2FE),
+    onTertiaryContainer = Color(0xFF0C4A6E),
     background = CanvasLight,
     onBackground = InkLight,
-    surface = CanvasLight,
+    surface = ContainerLowestLight,
     onSurface = InkLight,
     surfaceVariant = ContainerHighLight,
     onSurfaceVariant = InkMutedLight,
@@ -86,43 +86,43 @@ private val LightColors = lightColorScheme(
     surfaceContainerHigh = ContainerHighLight,
     surfaceContainerHighest = ContainerHighestLight,
     outline = OutlineLight,
-    outlineVariant = OutlineLight.copy(alpha = 0.55f),
-    error = Color(0xFFBA1A1A),
+    outlineVariant = OutlineLight.copy(alpha = 0.7f),
+    error = Color(0xFFDC2626),
     onError = Color.White,
-    errorContainer = Color(0xFFFFDAD6),
-    onErrorContainer = Color(0xFF410002),
+    errorContainer = Color(0xFFFEE2E2),
+    onErrorContainer = Color(0xFF450A0A),
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Gold400,
-    onPrimary = Turf950,
-    primaryContainer = Turf700,
-    onPrimaryContainer = Turf100,
-    secondary = Color(0xFF6EE7B7),
-    onSecondary = Turf950,
-    secondaryContainer = Color(0xFF1E372D),
-    onSecondaryContainer = Color(0xFFD1FAE5),
-    tertiary = Color(0xFF93C5FD),
-    onTertiary = Color(0xFF0F295C),
-    tertiaryContainer = Color(0xFF1E3A8A),
-    onTertiaryContainer = Color(0xFFDBEAFE),
+    primary = Color(0xFF3B82F6),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF1E3A8A),
+    onPrimaryContainer = Color(0xFFDBEAFE),
+    secondary = Color(0xFF38BDF8),
+    onSecondary = Color(0xFF0A0F1A),
+    secondaryContainer = Color(0xFF1E293B),
+    onSecondaryContainer = Color(0xFFE2E8F0),
+    tertiary = Color(0xFF34D399),
+    onTertiary = Color(0xFF06291D),
+    tertiaryContainer = Color(0xFF064E3B),
+    onTertiaryContainer = Color(0xFFD1FAE5),
     background = SlateCanvasDark,
     onBackground = InkDark,
     surface = SlateCanvasDark,
     onSurface = InkDark,
     surfaceVariant = SlateMutedDark,
     onSurfaceVariant = InkMutedDark,
-    surfaceContainerLowest = Color(0xFF060B0A),
+    surfaceContainerLowest = Color(0xFF05080F),
     surfaceContainerLow = SlateCardDark,
     surfaceContainer = SlateContainerDark,
     surfaceContainerHigh = SlateMutedDark,
     surfaceContainerHighest = SlateHighestDark,
     outline = OutlineDark,
-    outlineVariant = OutlineDark.copy(alpha = 0.6f),
-    error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005),
-    errorContainer = Color(0xFF93000A),
-    onErrorContainer = Color(0xFFFFDAD6),
+    outlineVariant = OutlineDark.copy(alpha = 0.75f),
+    error = Color(0xFFF87171),
+    onError = Color(0xFF450A0A),
+    errorContainer = Color(0xFF7F1D1D),
+    onErrorContainer = Color(0xFFFEE2E2),
 )
 
 private val DiamondTypography = Typography(
@@ -208,28 +208,28 @@ private val DiamondTypography = Typography(
 )
 
 private val DiamondShapes = Shapes(
-    extraSmall = RoundedCornerShape(12.dp),
-    small = RoundedCornerShape(16.dp),
-    medium = RoundedCornerShape(22.dp),
-    large = RoundedCornerShape(28.dp),
-    extraLarge = RoundedCornerShape(34.dp),
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(24.dp),
 )
 
-fun parseHexColor(hex: String, fallback: Color = Turf800): Color {
+fun parseHexColor(hex: String, fallback: Color = Color(0xFF1E293B)): Color {
     return runCatching {
         Color(android.graphics.Color.parseColor(if (hex.startsWith("#")) hex else "#$hex"))
     }.getOrDefault(fallback)
 }
 
 private val NoonBleacherColors = lightColorScheme(
-    primary = Color(0xFF062819),
+    primary = Color(0xFF0F172A),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFD1FAE5),
-    onPrimaryContainer = Color(0xFF02140B),
-    secondary = Color(0xFF92400E),
+    primaryContainer = Color(0xFFDBEAFE),
+    onPrimaryContainer = Color(0xFF090D16),
+    secondary = Color(0xFF1D4ED8),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFFEF08A),
-    onSecondaryContainer = Color(0xFF1C1002),
+    secondaryContainer = Color(0xFFE0F2FE),
+    onSecondaryContainer = Color(0xFF090D16),
     tertiary = Color(0xFF1E3A8A),
     onTertiary = Color.White,
     tertiaryContainer = Color(0xFFBFDBFE),
@@ -254,14 +254,14 @@ private val NoonBleacherColors = lightColorScheme(
 )
 
 private val TripleHeaderBatterySaverColors = darkColorScheme(
-    primary = Gold400,
+    primary = Color(0xFF38BDF8),
     onPrimary = Color.Black,
-    primaryContainer = Color(0xFF0E261C),
-    onPrimaryContainer = Turf100,
+    primaryContainer = Color(0xFF0F172A),
+    onPrimaryContainer = Color(0xFFE2E8F0),
     secondary = BallEmerald,
     onSecondary = Color.Black,
-    secondaryContainer = Color(0xFF0A1F16),
-    onSecondaryContainer = Turf100,
+    secondaryContainer = Color(0xFF06291D),
+    onSecondaryContainer = Color(0xFFD1FAE5),
     tertiary = Color(0xFF93C5FD),
     onTertiary = Color.Black,
     tertiaryContainer = Color(0xFF0C1D3D),
@@ -270,19 +270,19 @@ private val TripleHeaderBatterySaverColors = darkColorScheme(
     onBackground = InkDark,
     surface = Color.Black,
     onSurface = InkDark,
-    surfaceVariant = Color(0xFF0A1210),
+    surfaceVariant = Color(0xFF0D131F),
     onSurfaceVariant = InkMutedDark,
     surfaceContainerLowest = Color.Black,
-    surfaceContainerLow = Color(0xFF050A08),
-    surfaceContainer = Color(0xFF09110E),
-    surfaceContainerHigh = Color(0xFF0F1A16),
-    surfaceContainerHighest = Color(0xFF15241F),
-    outline = Color(0xFF1F302B),
-    outlineVariant = Color(0xFF14211D),
-    error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005),
-    errorContainer = Color(0xFF93000A),
-    onErrorContainer = Color(0xFFFFDAD6),
+    surfaceContainerLow = Color(0xFF080C14),
+    surfaceContainer = Color(0xFF0E1522),
+    surfaceContainerHigh = Color(0xFF151F30),
+    surfaceContainerHighest = Color(0xFF1E293B),
+    outline = Color(0xFF1E293B),
+    outlineVariant = Color(0xFF141D2B),
+    error = Color(0xFFF87171),
+    onError = Color(0xFF450A0A),
+    errorContainer = Color(0xFF7F1D1D),
+    onErrorContainer = Color(0xFFFEE2E2),
 )
 
 @Composable
