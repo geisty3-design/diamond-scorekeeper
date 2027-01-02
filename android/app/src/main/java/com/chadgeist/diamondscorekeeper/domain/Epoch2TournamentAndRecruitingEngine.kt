@@ -98,7 +98,15 @@ object Epoch2TournamentAndRecruitingEngine {
         }
 
         val map = linkedMapOf<String, Acc>()
-        fun keyOf(shortOrName: String): String = shortOrName.trim().uppercase()
+        fun resolveKey(teamName: String, shortHint: String = ""): String {
+            val cleanName = teamName.trim()
+            val cleanShort = shortHint.trim().uppercase()
+            map.entries.firstOrNull { (k, acc) ->
+                (cleanName.isNotEmpty() && acc.name.equals(cleanName, ignoreCase = true)) ||
+                    (cleanShort.isNotEmpty() && (k == cleanShort || acc.short.equals(cleanShort, ignoreCase = true)))
+            }?.let { return it.key }
+            return cleanShort.ifEmpty { cleanName.uppercase() }
+        }
 
         val filteredGames = games.filter { g ->
             val st = ScoreEngine.deriveGameState(g)
@@ -108,8 +116,8 @@ object Epoch2TournamentAndRecruitingEngine {
 
         filteredGames.forEach { g ->
             val st = ScoreEngine.deriveGameState(g)
-            val aKey = keyOf(g.away.shortName.ifBlank { g.away.name })
-            val hKey = keyOf(g.home.shortName.ifBlank { g.home.name })
+            val aKey = resolveKey(g.away.name, g.away.shortName)
+            val hKey = resolveKey(g.home.name, g.home.shortName)
             val aAcc = map.getOrPut(aKey) { Acc(g.away.name, g.away.shortName.ifBlank { aKey.take(4) }) }
             val hAcc = map.getOrPut(hKey) { Acc(g.home.name, g.home.shortName.ifBlank { hKey.take(4) }) }
 
@@ -143,10 +151,10 @@ object Epoch2TournamentAndRecruitingEngine {
         divisionResults
             .filter { seasonTagFilter.isBlank() || it.divisionName.equals(seasonTagFilter, ignoreCase = true) }
             .forEach { dr ->
-                val aKey = keyOf(dr.awayTeamName.take(4))
-                val hKey = keyOf(dr.homeTeamName.take(4))
-                val aAcc = map.getOrPut(aKey) { Acc(dr.awayTeamName, aKey) }
-                val hAcc = map.getOrPut(hKey) { Acc(dr.homeTeamName, hKey) }
+                val aKey = resolveKey(dr.awayTeamName)
+                val hKey = resolveKey(dr.homeTeamName)
+                val aAcc = map.getOrPut(aKey) { Acc(dr.awayTeamName, dr.awayTeamName.trim().take(4).uppercase()) }
+                val hAcc = map.getOrPut(hKey) { Acc(dr.homeTeamName, dr.homeTeamName.trim().take(4).uppercase()) }
                 aAcc.rs += dr.awayRuns; aAcc.ra += dr.homeRuns; aAcc.defOuts += 18
                 hAcc.rs += dr.homeRuns; hAcc.ra += dr.awayRuns; hAcc.defOuts += 18
                 val margin = (dr.awayRuns - dr.homeRuns).coerceIn(-diffCap, diffCap)
